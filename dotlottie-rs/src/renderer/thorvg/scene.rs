@@ -1,9 +1,27 @@
 //! Retained scene graph drawn above the loaded animation, in composition units.
 
-use std::ffi::CStr;
+mod instance;
+mod playback;
+#[cfg(feature = "audio")]
+mod sound;
 
-use super::{tvg, IntoResult, TvgAnimation};
-use crate::renderer::{Animation, AssetResolver, Rgba};
+use std::collections::BTreeMap;
+use std::ffi::CStr;
+#[cfg(feature = "audio")]
+use std::sync::Arc;
+
+use super::{tvg, IntoResult};
+use crate::player::Mode;
+use crate::renderer::{AssetResolver, Marker, Rgba, Segment, SlotType};
+use instance::Instance;
+#[cfg(feature = "audio")]
+pub use sound::SoundId;
+
+/// Resolves the `src` of audio kept outside an animation's data.
+#[cfg(feature = "audio")]
+pub(crate) type AudioLookup = crate::audio::AudioSourceLookup;
+#[cfg(not(feature = "audio"))]
+pub(crate) type AudioLookup = std::convert::Infallible;
 
 const ROOT: u16 = 0;
 const MAX_NODES: usize = 16_384;
@@ -30,8 +48,10 @@ pub enum Error {
     InUse,
     #[error("would create a cycle")]
     Cycle,
-    #[error("invalid animation data")]
+    #[error("invalid data")]
     InvalidData,
+    #[error("sound does not exist")]
+    InvalidSound,
     #[error("renderer error")]
     Renderer,
 }
@@ -242,7 +262,7 @@ enum Role {
 struct Node {
     paint: tvg::Tvg_Paint,
     kind: NodeKind,
-    animation: Option<TvgAnimation>,
+    instance: Option<Box<Instance>>,
     parent: Option<u16>,
     children: Vec<u16>,
     clip: Option<u16>,
@@ -257,7 +277,7 @@ impl Node {
         Self {
             paint,
             kind,
-            animation: None,
+            instance: None,
             parent: None,
             children: Vec::new(),
             clip: None,
@@ -286,7 +306,11 @@ pub struct Scene {
     anchor: tvg::Tvg_Paint,
     slots: Vec<Slot>,
     free: Vec<u16>,
-    animations: usize,
+    animations: Vec<u16>,
+    #[cfg(feature = "audio")]
+    master_volume: f32,
+    #[cfg(feature = "audio")]
+    sounds: sound::SoundBank,
     dirty: bool,
 }
 
@@ -338,7 +362,11 @@ impl Scene {
                 node: Some(Node::new(root, NodeKind::Group)),
             }],
             free: Vec::new(),
-            animations: 0,
+            animations: Vec::new(),
+            #[cfg(feature = "audio")]
+            master_volume: 1.0,
+            #[cfg(feature = "audio")]
+            sounds: sound::SoundBank::new(),
             dirty: false,
         })
     }
@@ -366,8 +394,31 @@ impl Scene {
         self.dirty
     }
 
-    pub(crate) fn take_dirty(&mut self) -> bool {
+    /// Moves every playing animation by `dt` milliseconds.
+    pub(crate) fn advance(&mut self, dt: f32) {
+        for index in 0..self.animations.len() {
+            let Some(instance) = self.instance_at(self.animations[index]) else {
+                continue;
+            };
+            self.dirty |= instance.advance(dt);
+        }
+        #[cfg(feature = "audio")]
+        self.sounds.reap();
+    }
+
+    /// Applies pending slot changes. Returns whether the scene changed since the last call.
+    pub(crate) fn prepare(&mut self) -> bool {
+        for index in 0..self.animations.len() {
+            let Some(instance) = self.instance_at(self.animations[index]) else {
+                continue;
+            };
+            self.dirty |= instance.flush_slots().unwrap_or(false);
+        }
         std::mem::take(&mut self.dirty)
+    }
+
+    fn instance_at(&mut self, index: u16) -> Option<&mut Instance> {
+        self.at_mut(index).ok()?.instance.as_deref_mut()
     }
 
     /// The group every visible node descends from. It cannot be destroyed or moved.
@@ -470,32 +521,31 @@ impl Scene {
         self.insert(Node::new(paint, NodeKind::Shape))
     }
 
-    /// A node showing the Lottie animation `data` at its first frame and natural size.
+    /// A node showing the Lottie animation `data` at its first frame and natural
+    /// size, not playing. Of its audio, only what is embedded in `data` plays.
     pub fn animation(&mut self, data: &CStr, resolver: Option<AssetResolver>) -> Result<NodeId> {
+        self.animation_from(data, resolver, None)
+    }
+
+    pub(crate) fn animation_from(
+        &mut self,
+        data: &CStr,
+        resolver: Option<AssetResolver>,
+        audio: Option<AudioLookup>,
+    ) -> Result<NodeId> {
         self.has_room()?;
-        if self.animations >= MAX_ANIMATIONS {
+        if self.animations.len() >= MAX_ANIMATIONS {
             return Err(Error::LimitReached);
         }
 
-        let mut animation = TvgAnimation::default();
-        if animation.raw_animation.is_null() || animation.raw_paint.is_null() {
-            return Err(Error::Renderer);
-        }
-        animation
-            .install_asset_resolver(resolver.unwrap_or_else(|| Box::new(|_: &str| None)))
-            .map_err(|_| Error::Renderer)?;
-        animation
-            .load_data(data, c"lottie+json")
-            .map_err(|_| Error::InvalidData)?;
-        let (width, height) = animation.get_size().map_err(|_| Error::Renderer)?;
-        animation
-            .set_size(width, height)
-            .map_err(|_| Error::Renderer)?;
-
-        let mut node = Node::new(animation.raw_paint, NodeKind::Animation);
-        node.animation = Some(animation);
+        #[cfg_attr(not(feature = "audio"), allow(unused_mut))]
+        let mut instance = Instance::load(data, resolver, audio)?;
+        #[cfg(feature = "audio")]
+        instance.set_volume(None, self.master_volume);
+        let mut node = Node::new(instance.paint(), NodeKind::Animation);
+        node.instance = Some(Box::new(instance));
         let id = self.insert(node)?;
-        self.animations += 1;
+        self.animations.push(id.index());
         Ok(id)
     }
 
@@ -523,8 +573,8 @@ impl Scene {
             .get_mut(index as usize)
             .ok_or(Error::InvalidNode)?;
         if let Some(node) = slot.node.take() {
-            if node.animation.is_some() {
-                self.animations -= 1;
+            if node.instance.is_some() {
+                self.animations.retain(|&animation| animation != index);
             } else {
                 unsafe { tvg::tvg_paint_unref(node.paint, true) };
             }
@@ -535,9 +585,11 @@ impl Scene {
         Ok(())
     }
 
-    /// Destroys every node but the root.
+    /// Destroys every node but the root, and every sound.
     pub fn clear(&mut self) {
         self.release();
+        #[cfg(feature = "audio")]
+        self.sounds.clear();
         self.dirty = true;
     }
 
@@ -1066,39 +1118,225 @@ impl Scene {
 
     // ── Animation ────────────────────────────────────────────────────────
 
-    fn animation_of(&self, id: NodeId) -> Result<&TvgAnimation> {
-        self.get(id)?.animation.as_ref().ok_or(Error::WrongKind)
+    fn instance(&self, id: NodeId) -> Result<&Instance> {
+        self.get(id)?.instance.as_deref().ok_or(Error::WrongKind)
+    }
+
+    // Runs `change` on the node's clock, then shows the frame it lands on.
+    fn drive(&mut self, id: NodeId, change: impl FnOnce(&mut playback::Playback)) -> Result<()> {
+        let instance = self
+            .node_mut(id)?
+            .instance
+            .as_deref_mut()
+            .ok_or(Error::WrongKind)?;
+        if instance.drive(change)? {
+            self.dirty = true;
+        }
+        Ok(())
     }
 
     pub fn total_frames(&self, id: NodeId) -> Result<f32> {
-        Ok(self.animation_of(id)?.total_frames)
+        Ok(self.instance(id)?.total_frames())
     }
 
     /// In milliseconds.
     pub fn duration(&self, id: NodeId) -> Result<f32> {
-        Ok(self.animation_of(id)?.duration)
+        Ok(self.instance(id)?.duration())
     }
 
     /// Width and height in the animation's own units.
     pub fn animation_size(&self, id: NodeId) -> Result<(f32, f32)> {
-        self.animation_of(id)?
-            .get_size()
-            .map_err(|_| Error::Renderer)
+        self.instance(id)?.size()
     }
 
-    /// `frame` is clamped to the animation's range.
+    pub fn markers(&self, id: NodeId) -> Result<&[Marker]> {
+        Ok(self.instance(id)?.markers())
+    }
+
+    /// Resumes from the current frame, or from the beginning when nothing is left to play.
+    pub fn play(&mut self, id: NodeId) -> Result<()> {
+        self.drive(id, |playback| playback.play())
+    }
+
+    pub fn pause(&mut self, id: NodeId) -> Result<()> {
+        self.drive(id, |playback| playback.pause())
+    }
+
+    /// Pauses on the frame playback starts from.
+    pub fn stop(&mut self, id: NodeId) -> Result<()> {
+        self.drive(id, |playback| playback.stop())
+    }
+
+    /// `frame` is clamped to the segment.
     pub fn set_frame(&mut self, id: NodeId, frame: f32) -> Result<()> {
         finite(&[frame])?;
-        let animation = self.animation_of(id)?;
-        let last = (animation.total_frames - 1.0).max(0.0);
-        let result = unsafe {
-            tvg::tvg_animation_set_frame(animation.raw_animation, frame.clamp(0.0, last))
-        };
-        // ThorVG reports an unchanged frame as an insufficient condition.
-        if result != tvg::Tvg_Result_TVG_RESULT_INSUFFICIENT_CONDITION {
-            check(result)?;
-            self.dirty = true;
+        self.drive(id, |playback| playback.seek(frame))
+    }
+
+    pub fn set_mode(&mut self, id: NodeId, mode: Mode) -> Result<()> {
+        self.drive(id, |playback| playback.set_mode(mode))
+    }
+
+    pub fn set_loop(&mut self, id: NodeId, looping: bool) -> Result<()> {
+        self.drive(id, |playback| playback.set_looping(looping))
+    }
+
+    /// How many passes a looping animation plays; `0` loops forever.
+    pub fn set_loop_count(&mut self, id: NodeId, count: u32) -> Result<()> {
+        self.drive(id, |playback| playback.set_loop_count(count))
+    }
+
+    pub fn set_speed(&mut self, id: NodeId, speed: f32) -> Result<()> {
+        if !speed.is_finite() || speed <= 0.0 {
+            return Err(Error::InvalidArgument);
         }
+        self.drive(id, |playback| playback.set_speed(speed))
+    }
+
+    /// Limits playback to a frame range; `None` plays the whole animation.
+    pub fn set_segment(&mut self, id: NodeId, segment: Option<Segment>) -> Result<()> {
+        if let Some(Segment { start, end }) = segment {
+            finite(&[start, end])?;
+            let last = self.instance(id)?.playback().last_frame();
+            if start < 0.0 || start >= end || end > last {
+                return Err(Error::InvalidArgument);
+            }
+        }
+        self.drive(id, |playback| playback.set_segment(segment))
+    }
+
+    pub fn frame(&self, id: NodeId) -> Result<f32> {
+        Ok(self.instance(id)?.playback().frame())
+    }
+
+    pub fn is_playing(&self, id: NodeId) -> Result<bool> {
+        Ok(self.instance(id)?.playback().is_playing())
+    }
+
+    /// Whether playback ran to its end and stopped there.
+    pub fn is_complete(&self, id: NodeId) -> Result<bool> {
+        Ok(self.instance(id)?.playback().is_complete())
+    }
+
+    /// Passes completed since playback last started from the beginning.
+    pub fn loops(&self, id: NodeId) -> Result<u32> {
+        Ok(self.instance(id)?.playback().loops())
+    }
+
+    /// The volume of the animation's audio, from 0 to 1, under the player's volume.
+    #[cfg(feature = "audio")]
+    pub fn set_volume(&mut self, id: NodeId, volume: f32) -> Result<()> {
+        finite(&[volume])?;
+        let master = self.master_volume;
+        self.instance_mut(id)?.set_volume(Some(volume), master);
+        Ok(())
+    }
+
+    #[cfg(feature = "audio")]
+    pub(crate) fn set_master_volume(&mut self, volume: f32) {
+        let master = if volume > 0.0 { volume.min(1.0) } else { 0.0 };
+        self.master_volume = master;
+        for index in 0..self.animations.len() {
+            if let Some(instance) = self.instance_at(self.animations[index]) {
+                instance.set_volume(None, master);
+            }
+        }
+        self.sounds.set_volume(master);
+    }
+
+    // ── Sounds ───────────────────────────────────────────────────────────
+
+    /// Loads encoded audio (MP3, or another format the build enables) to fire
+    /// with [`Self::play_sound`].
+    #[cfg(feature = "audio")]
+    pub fn sound(&mut self, data: &[u8]) -> Result<SoundId> {
+        self.sounds.load(Arc::from(data))
+    }
+
+    #[cfg(feature = "audio")]
+    pub(crate) fn sound_from(&mut self, data: Arc<[u8]>) -> Result<SoundId> {
+        self.sounds.load(data)
+    }
+
+    /// Stops the sound's voices and frees it.
+    #[cfg(feature = "audio")]
+    pub fn destroy_sound(&mut self, sound: SoundId) -> Result<()> {
+        self.sounds.destroy(sound)
+    }
+
+    /// Plays the sound once from its beginning, over any voices already playing.
+    /// `volume` from 0 to 1, under the player's volume; `rate` 1 is the natural
+    /// speed and pitch. Past 16 voices, the oldest is cut off.
+    #[cfg(feature = "audio")]
+    pub fn play_sound(&mut self, sound: SoundId, volume: f32, rate: f32) -> Result<()> {
+        finite(&[volume, rate])?;
+        if rate <= 0.0 {
+            return Err(Error::InvalidArgument);
+        }
+        self.sounds.play(sound, volume.clamp(0.0, 1.0), rate)
+    }
+
+    /// Stops every voice playing the sound.
+    #[cfg(feature = "audio")]
+    pub fn stop_sound(&mut self, sound: SoundId) -> Result<()> {
+        self.sounds.stop(sound)
+    }
+
+    #[cfg(all(test, feature = "audio"))]
+    fn audio_state(&self, id: NodeId) -> audio_tests::AudioState {
+        let instance = self.instance(id).unwrap();
+        let audio = instance.audio();
+        let mut offsets = audio.layer_offsets();
+        offsets.sort_by(f32::total_cmp);
+        audio_tests::AudioState {
+            active: audio.active_layer_count(),
+            started: audio.started_layer_count(),
+            offsets,
+            rate: audio.rate(),
+            volume: audio.volume(),
+        }
+    }
+
+    // ── Slots ────────────────────────────────────────────────────────────
+
+    fn instance_mut(&mut self, id: NodeId) -> Result<&mut Instance> {
+        self.instance(id)?;
+        self.dirty = true;
+        self.node_mut(id)?
+            .instance
+            .as_deref_mut()
+            .ok_or(Error::WrongKind)
+    }
+
+    /// Overrides one slot of the animation, above its theme.
+    pub fn set_slot(&mut self, id: NodeId, slot_id: &str, slot: SlotType) -> Result<()> {
+        self.instance_mut(id)?.set_slot(slot_id, slot)
+    }
+
+    /// Returns one slot to the theme's value, or to the authored one.
+    pub fn reset_slot(&mut self, id: NodeId, slot_id: &str) -> Result<()> {
+        self.instance_mut(id)?.reset_slot(slot_id);
+        Ok(())
+    }
+
+    pub fn reset_slots(&mut self, id: NodeId) -> Result<()> {
+        self.instance_mut(id)?.reset_slots();
+        Ok(())
+    }
+
+    /// Replaces the animation's theme; an empty `theme` removes it. Slot overrides stay.
+    pub fn set_theme(&mut self, id: NodeId, theme: BTreeMap<String, SlotType>) -> Result<()> {
+        self.instance_mut(id)?.set_theme(theme)
+    }
+
+    #[cfg(all(feature = "dotlottie", feature = "theming"))]
+    pub(crate) fn source(&self, id: NodeId) -> Result<Option<&str>> {
+        Ok(self.instance(id)?.source())
+    }
+
+    #[cfg(all(feature = "dotlottie", feature = "theming"))]
+    pub(crate) fn set_source(&mut self, id: NodeId, source: &str) -> Result<()> {
+        self.instance_mut(id)?.set_source(source);
         Ok(())
     }
 
@@ -1123,14 +1361,14 @@ impl Scene {
         }
         for (index, slot) in self.slots.iter_mut().enumerate().skip(1) {
             if let Some(node) = slot.node.take() {
-                if node.animation.is_none() {
+                if node.instance.is_none() {
                     unsafe { tvg::tvg_paint_unref(node.paint, true) };
                 }
                 slot.generation = slot.generation.wrapping_add(1);
                 self.free.push(index as u16);
             }
         }
-        self.animations = 0;
+        self.animations.clear();
     }
 }
 
@@ -1207,4 +1445,208 @@ fn build_gradient(gradient: &Gradient) -> Result<tvg::Tvg_Gradient> {
         return Err(e);
     }
     Ok(raw)
+}
+
+#[cfg(all(test, feature = "audio", feature = "dotlottie"))]
+mod audio_tests {
+    use super::*;
+    use crate::{ColorSpace, Player};
+
+    pub(super) struct AudioState {
+        /// Audio layers in their range.
+        pub active: usize,
+        /// Those handed to the platform.
+        pub started: usize,
+        pub offsets: Vec<f32>,
+        pub rate: f32,
+        pub volume: f32,
+    }
+
+    const FRAME: f32 = 1000.0 / 30.0;
+
+    struct Stage {
+        player: Player,
+        node: NodeId,
+        _buffer: Vec<u32>,
+    }
+
+    impl Stage {
+        /// The audio animation as a node; the main animation stays paused.
+        fn new() -> Self {
+            let mut buffer = vec![0u32; 256 * 256];
+            let mut player = Player::new();
+            player
+                .set_sw_target(&mut buffer, 256, 256, 256, ColorSpace::ABGR8888)
+                .unwrap();
+            let data = include_bytes!(
+                "../../../assets/animations/dotlottie/v2/happy_birthday_audio.lottie"
+            );
+            player.load_dotlottie_data(data).unwrap();
+
+            let node = player.scene_animation("Main Scene").unwrap();
+            let scene = player.scene_mut().unwrap();
+            scene.add(scene.root(), node).unwrap();
+            Self {
+                player,
+                node,
+                _buffer: buffer,
+            }
+        }
+
+        fn scene(&mut self) -> &mut Scene {
+            self.player.scene_mut().unwrap()
+        }
+
+        fn ticks(&mut self, count: usize) -> AudioState {
+            for _ in 0..count {
+                let _ = self.player.tick(FRAME);
+            }
+            let node = self.node;
+            self.scene().audio_state(node)
+        }
+    }
+
+    #[test]
+    fn audio_follows_the_node_clock() {
+        let mut stage = Stage::new();
+        let node = stage.node;
+
+        let idle = stage.ticks(3);
+        assert_eq!(idle.started, 0, "a paused node is silent");
+
+        stage.scene().play(node).unwrap();
+        let playing = stage.ticks(10);
+        assert!(playing.active > 0);
+        assert_eq!(playing.started, playing.active);
+        assert_eq!(
+            stage.player.audio_started_count(),
+            0,
+            "the main animation is paused"
+        );
+
+        stage.scene().stop(node).unwrap();
+        assert_eq!(stage.ticks(1).started, 0);
+
+        stage.scene().play(node).unwrap();
+        let replayed = stage.ticks(10);
+        assert_eq!(replayed.started, replayed.active);
+        assert!(replayed.started > 0);
+
+        stage.scene().set_mode(node, Mode::Reverse).unwrap();
+        assert_eq!(stage.ticks(2).started, 0, "audio is suspended in reverse");
+        stage.scene().set_mode(node, Mode::Forward).unwrap();
+        let forward = stage.ticks(2);
+        assert!(forward.started > 0);
+    }
+
+    #[test]
+    fn seeking_moves_the_clips() {
+        let mut stage = Stage::new();
+        let node = stage.node;
+        stage.scene().play(node).unwrap();
+        stage.ticks(2);
+
+        // The piano_keys layer covers frames 75..254 at 30 fps.
+        stage.scene().set_frame(node, 105.0).unwrap();
+        let seeked = stage.ticks(1);
+        assert!(
+            seeked
+                .offsets
+                .iter()
+                .any(|offset| (offset - 1.0).abs() < 0.1),
+            "{:?}",
+            seeked.offsets
+        );
+    }
+
+    #[test]
+    fn a_loop_restarts_the_clips_at_the_segment_start() {
+        let mut stage = Stage::new();
+        let node = stage.node;
+        let segment = Segment {
+            start: 90.0,
+            end: 120.0,
+        };
+        let scene = stage.scene();
+        scene.set_segment(node, Some(segment)).unwrap();
+        scene.set_loop(node, true).unwrap();
+        scene.play(node).unwrap();
+        let at_start = stage.ticks(1);
+        assert!(!at_start.offsets.is_empty());
+
+        for _ in 0..200 {
+            if stage.scene().loops(node) == Ok(1) {
+                break;
+            }
+            stage.ticks(1);
+        }
+        assert_eq!(stage.scene().loops(node), Ok(1));
+        // The clips restart on the first frame of the new pass.
+        let wrapped = stage.ticks(1);
+        assert_eq!(at_start.offsets.len(), wrapped.offsets.len());
+        for (start, wrap) in at_start.offsets.iter().zip(&wrapped.offsets) {
+            assert!((start - wrap).abs() < 0.1, "{start} vs {wrap}");
+        }
+    }
+
+    #[test]
+    fn speed_and_volume_reach_the_audio() {
+        let mut stage = Stage::new();
+        let node = stage.node;
+        let scene = stage.scene();
+        scene.set_speed(node, 2.0).unwrap();
+        scene.set_volume(node, 0.5).unwrap();
+        stage.player.set_audio_volume(0.5);
+
+        let state = stage.ticks(1);
+        assert_eq!((state.rate, state.volume), (2.0, 0.25));
+
+        let other = stage.player.scene_animation("Main Scene").unwrap();
+        assert_eq!(stage.scene().audio_state(other).volume, 0.5);
+    }
+
+    #[test]
+    fn sounds_of_the_dotlottie_are_fired_by_handle() {
+        let mut stage = Stage::new();
+        let pop = stage
+            .player
+            .scene_sound("audio_plugin_1773744781684_uzx6h.mp3")
+            .unwrap();
+        // The container path works too.
+        assert!(stage
+            .player
+            .scene_sound("u/audio_plugin_1773744781684_uzx6h.mp3")
+            .is_ok());
+        assert_eq!(
+            stage.player.scene_sound("missing.mp3"),
+            Err(Error::InvalidData)
+        );
+        assert_eq!(
+            stage.player.scene_sound("manifest.json"),
+            Err(Error::InvalidData)
+        );
+
+        // Whether a voice starts depends on the machine's audio device;
+        // `audio::sounds` tests the voices themselves.
+        let scene = stage.scene();
+        scene.play_sound(pop, 0.0, 1.0).unwrap();
+        scene.play_sound(pop, 0.0, 1.5).unwrap();
+        assert_eq!(scene.play_sound(pop, 1.0, 0.0), Err(Error::InvalidArgument));
+        assert_eq!(
+            scene.play_sound(pop, f32::NAN, 1.0),
+            Err(Error::InvalidArgument)
+        );
+        scene.stop_sound(pop).unwrap();
+
+        scene.play_sound(pop, 0.0, 1.0).unwrap();
+        scene.destroy_sound(pop).unwrap();
+        assert_eq!(scene.play_sound(pop, 0.0, 1.0), Err(Error::InvalidSound));
+
+        let again = scene.sound(b"not audio").unwrap();
+        assert_ne!(again, pop);
+        scene.play_sound(again, 0.0, 1.0).unwrap();
+        scene.clear();
+        assert_eq!(scene.stop_sound(again), Err(Error::InvalidSound));
+        assert_eq!(scene.sound(&[]), Err(Error::InvalidData));
+    }
 }

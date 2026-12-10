@@ -54,6 +54,11 @@ impl AudioClip for Clip {
     fn set_rate(&self, rate: f32) {
         self.0.set_speed(rate);
     }
+
+    #[cfg(feature = "scene")]
+    fn is_finished(&self) -> bool {
+        self.0.empty()
+    }
 }
 
 fn player_volume(gain: Gain) -> f32 {

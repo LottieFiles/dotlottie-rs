@@ -252,10 +252,68 @@ impl Player {
             .and_then(|data| CString::new(data).ok())
             .ok_or(Error::InvalidData)?;
         let resolver = self.build_asset_resolver();
+        #[cfg(feature = "audio")]
+        let audio = Some(self.build_audio_lookup());
+        #[cfg(not(feature = "audio"))]
+        let audio = None;
+        let scene = self.renderer.scene_mut().ok_or(Error::Renderer)?;
+        let node = scene.animation_from(&data, resolver, audio)?;
+        #[cfg(feature = "theming")]
+        scene.set_source(node, animation_id)?;
+        Ok(node)
+    }
+
+    /// Loads an audio file of the loaded .lottie by name, such as `pop.mp3`, as
+    /// a sound to fire with [`crate::scene::Scene::play_sound`].
+    #[cfg(all(feature = "scene", feature = "audio"))]
+    pub fn scene_sound(
+        &mut self,
+        src: &str,
+    ) -> std::result::Result<crate::scene::SoundId, crate::scene::Error> {
+        use crate::scene::Error;
+
+        let data = (self.build_audio_lookup())(src).ok_or(Error::InvalidData)?;
         self.renderer
             .scene_mut()
             .ok_or(Error::Renderer)?
-            .animation(&data, resolver)
+            .sound_from(data)
+    }
+
+    /// Applies the theme `theme_id` of the loaded .lottie to an animation node;
+    /// an empty id removes the node's theme.
+    #[cfg(all(feature = "scene", feature = "dotlottie", feature = "theming"))]
+    pub fn scene_set_theme(
+        &mut self,
+        node: crate::scene::NodeId,
+        theme_id: &str,
+    ) -> std::result::Result<(), crate::scene::Error> {
+        use crate::scene::Error;
+
+        let scene = self.renderer.scene().ok_or(Error::Renderer)?;
+        let source = scene.source(node)?.unwrap_or_default();
+        let theme = if theme_id.is_empty() {
+            Default::default()
+        } else {
+            let manager = self.dotlottie_manager.as_ref().ok_or(Error::InvalidData)?;
+            let supported = manager
+                .manifest()
+                .animations
+                .iter()
+                .find(|animation| animation.id == source)
+                .and_then(|animation| animation.themes.as_ref())
+                .is_none_or(|themes| themes.iter().any(|id| id == theme_id));
+            if !supported {
+                return Err(Error::InvalidArgument);
+            }
+            manager
+                .get_theme(theme_id)
+                .map_err(|_| Error::InvalidData)?
+                .to_slot_types(source)
+        };
+        self.renderer
+            .scene_mut()
+            .ok_or(Error::Renderer)?
+            .set_theme(node, theme)
     }
 
     fn build_asset_resolver(&self) -> Option<crate::renderer::AssetResolver> {
@@ -324,6 +382,10 @@ impl Player {
     pub fn set_audio_volume(&mut self, volume: f32) {
         if let Some(am) = &self.audio {
             am.borrow_mut().set_volume(volume);
+        }
+        #[cfg(feature = "scene")]
+        if let Some(scene) = self.renderer.scene_mut() {
+            scene.set_master_volume(volume);
         }
     }
 
@@ -1816,6 +1878,11 @@ impl Player {
     /// frame was unchanged and rendering was skipped.
     pub fn tick(&mut self, dt: f32) -> Result<bool> {
         let dt = dt.max(0.0);
+
+        #[cfg(feature = "scene")]
+        if let Some(scene) = self.renderer.scene_mut() {
+            scene.advance(dt);
+        }
 
         if matches!(self.state, State::Tweening { .. }) {
             match self.tween_advance(dt) {

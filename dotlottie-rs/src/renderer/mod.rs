@@ -647,7 +647,7 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
         if self
             .renderer
             .scene_mut()
-            .is_some_and(|scene| scene.take_dirty())
+            .is_some_and(|scene| scene.prepare())
         {
             self.updated = true;
         }

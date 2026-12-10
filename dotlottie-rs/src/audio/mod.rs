@@ -8,6 +8,11 @@ mod native;
 #[cfg(not(target_arch = "wasm32"))]
 use native::Clip as PlatformClip;
 
+#[cfg(feature = "scene")]
+mod sounds;
+#[cfg(feature = "scene")]
+pub use sounds::Sounds;
+
 #[cfg(any(test, target_arch = "wasm32"))]
 mod web;
 #[cfg(target_arch = "wasm32")]
@@ -26,6 +31,9 @@ pub trait AudioClip: Sized {
     fn resume(&self);
     fn set_gain(&self, gain: Gain);
     fn set_rate(&self, rate: f32);
+    /// Whether the clip played to its end.
+    #[cfg(feature = "scene")]
+    fn is_finished(&self) -> bool;
 }
 
 /// A clip's two volume factors. They stay separate because web mutes when the
@@ -455,6 +463,10 @@ mod tests {
             self.0.borrow_mut().push(Call::Gain(gain));
         }
         fn set_rate(&self, _: f32) {}
+        #[cfg(feature = "scene")]
+        fn is_finished(&self) -> bool {
+            false
+        }
     }
 
     impl Drop for FakeClip {

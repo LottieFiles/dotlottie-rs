@@ -1,7 +1,8 @@
 use dotlottie_rs::scene::{
     Affine, BlendMode, ColorStop, Error, Gradient, MaskMode, NodeId, NodeKind, Scene, Spread,
 };
-use dotlottie_rs::{ColorSpace, Player, Rgba};
+use dotlottie_rs::{ColorSlot, ColorSpace, Mode, Player, Rgba, Segment, SlotType};
+use std::collections::BTreeMap;
 use std::ffi::CString;
 
 const SIZE: u32 = 200;
@@ -10,6 +11,9 @@ const EMPTY: &str = r#"{"v":"5.7.0","fr":30,"ip":0,"op":30,"w":100,"h":100,"laye
 
 // A 100x100 blue square whose layer opacity goes from 100 to 0.
 const FADING_BLUE: &str = r#"{"v":"5.7.0","fr":30,"ip":0,"op":30,"w":100,"h":100,"layers":[{"ty":4,"ip":0,"op":30,"st":0,"ks":{"o":{"a":1,"k":[{"t":0,"s":[100],"i":{"x":[1],"y":[1]},"o":{"x":[0],"y":[0]}},{"t":29,"s":[0]}]},"p":{"a":0,"k":[50,50]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0}},"shapes":[{"ty":"rc","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0}},{"ty":"fl","c":{"a":0,"k":[0,0,1,1]},"o":{"a":0,"k":100}}]}]}"#;
+
+// A 100x100 blue square whose fill color is the slot "fill".
+const SLOTTED_BLUE: &str = r#"{"v":"5.7.0","fr":30,"ip":0,"op":30,"w":100,"h":100,"layers":[{"ty":4,"ip":0,"op":30,"st":0,"ks":{"o":{"a":0,"k":100},"p":{"a":0,"k":[50,50]},"a":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0}},"shapes":[{"ty":"rc","p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[100,100]},"r":{"a":0,"k":0}},{"ty":"fl","c":{"a":0,"k":[0,0,1],"sid":"fill"},"o":{"a":0,"k":100}}]}],"slots":{"fill":{"p":{"a":0,"k":[0,0,1]}}}}"#;
 
 const RED: Rgba = Rgba::new(255, 0, 0, 255);
 const GREEN: Rgba = Rgba::new(0, 255, 0, 255);
@@ -449,6 +453,175 @@ fn animations_of_a_dotlottie_become_nodes() {
         scene.set_frame(node, 10.0).unwrap();
     }
     assert!(player.render().is_ok());
+}
+
+#[test]
+fn animation_nodes_play_on_their_own_clocks() {
+    let mut stage = Stage::new();
+    let data = CString::new(FADING_BLUE).unwrap();
+    let fast = stage.scene().animation(&data, None).unwrap();
+    let idle = stage.scene().animation(&data, None).unwrap();
+    stage.show(fast);
+
+    let scene = stage.scene();
+    scene.set_speed(fast, 2.0).unwrap();
+    scene.play(fast).unwrap();
+    assert_eq!(stage.player.tick(250.0), Ok(true));
+    let scene = stage.scene();
+    assert_eq!((scene.frame(fast), scene.frame(idle)), (Ok(15.0), Ok(0.0)));
+    assert_eq!(scene.is_playing(fast), Ok(true));
+    assert_eq!(scene.is_playing(idle), Ok(false));
+
+    assert_eq!(stage.player.tick(1000.0), Ok(true));
+    let scene = stage.scene();
+    assert_eq!(scene.frame(fast), Ok(29.0));
+    assert_eq!(scene.is_complete(fast), Ok(true));
+    assert_eq!(scene.is_playing(fast), Ok(false));
+    assert_eq!(stage.pixel(50.0, 50.0), CLEAR);
+    assert_eq!(stage.player.tick(100.0), Ok(false));
+
+    stage.scene().play(fast).unwrap();
+    assert_eq!(stage.scene().frame(fast), Ok(0.0));
+    assert_eq!(stage.pixel(50.0, 50.0), BLUE_PX);
+
+    stage.scene().destroy(fast).unwrap();
+    assert_eq!(stage.player.tick(100.0), Ok(true));
+    assert_eq!(stage.scene().play(fast), Err(Error::InvalidNode));
+}
+
+#[test]
+fn animation_node_mode_loop_and_segment() {
+    let mut stage = Stage::new();
+    let data = CString::new(FADING_BLUE).unwrap();
+    let node = stage.scene().animation(&data, None).unwrap();
+    let scene = stage.scene();
+
+    scene.set_mode(node, Mode::Reverse).unwrap();
+    assert_eq!(scene.frame(node), Ok(29.0));
+    let segment = Segment {
+        start: 10.0,
+        end: 20.0,
+    };
+    scene.set_segment(node, Some(segment)).unwrap();
+    assert_eq!(scene.frame(node), Ok(20.0));
+    scene.set_loop(node, true).unwrap();
+    scene.play(node).unwrap();
+
+    let _ = stage.player.tick(200.0);
+    assert_eq!(stage.scene().frame(node), Ok(14.0));
+    let _ = stage.player.tick(200.0);
+    let scene = stage.scene();
+    assert_eq!((scene.frame(node), scene.loops(node)), (Ok(10.0), Ok(1)));
+    let _ = stage.player.tick(100.0);
+    assert_eq!(stage.scene().frame(node), Ok(17.0));
+
+    let scene = stage.scene();
+    scene.stop(node).unwrap();
+    assert_eq!((scene.frame(node), scene.loops(node)), (Ok(20.0), Ok(0)));
+    assert_eq!(scene.is_playing(node), Ok(false));
+    scene.set_frame(node, 0.0).unwrap();
+    assert_eq!(scene.frame(node), Ok(10.0));
+
+    for (start, end) in [(5.0, 5.0), (-1.0, 5.0), (5.0, 30.0), (f32::NAN, 5.0)] {
+        assert_eq!(
+            scene.set_segment(node, Some(Segment { start, end })),
+            Err(Error::InvalidArgument)
+        );
+    }
+    assert_eq!(scene.set_speed(node, 0.0), Err(Error::InvalidArgument));
+    let root = scene.root();
+    assert_eq!(scene.play(root), Err(Error::WrongKind));
+}
+
+fn color(rgb: [f32; 3]) -> SlotType {
+    SlotType::Color(ColorSlot::new(rgb))
+}
+
+#[test]
+fn slots_and_theme_are_per_animation_node() {
+    let mut stage = Stage::new();
+    let data = CString::new(SLOTTED_BLUE).unwrap();
+    let left = stage.scene().animation(&data, None).unwrap();
+    let right = stage.scene().animation(&data, None).unwrap();
+    let half = Affine::scale(0.5, 0.5);
+    stage.scene().set_transform(left, half).unwrap();
+    stage
+        .scene()
+        .set_transform(right, half.then(Affine::translation(50.0, 0.0)))
+        .unwrap();
+    stage.show(left);
+    stage.show(right);
+    assert_eq!(stage.pixel(25.0, 25.0), BLUE_PX);
+
+    let green = BTreeMap::from([("fill".to_string(), color([0.0, 1.0, 0.0]))]);
+    stage.scene().set_theme(left, green).unwrap();
+    assert_eq!(stage.pixel(25.0, 25.0), GREEN_PX);
+    assert_eq!(stage.pixel(75.0, 25.0), BLUE_PX);
+
+    let red = color([1.0, 0.0, 0.0]);
+    stage.scene().set_slot(left, "fill", red.clone()).unwrap();
+    stage.scene().set_slot(left, "missing", red).unwrap();
+    assert_eq!(stage.pixel(25.0, 25.0), RED_PX);
+
+    stage.scene().set_theme(left, BTreeMap::new()).unwrap();
+    assert_eq!(stage.pixel(25.0, 25.0), RED_PX);
+    stage.scene().reset_slot(left, "fill").unwrap();
+    assert_eq!(stage.pixel(25.0, 25.0), BLUE_PX);
+
+    let scene = stage.scene();
+    scene
+        .set_slot(right, "fill", color([1.0, 0.0, 0.0]))
+        .unwrap();
+    scene.reset_slots(right).unwrap();
+    assert_eq!(stage.player.tick(0.0), Ok(true));
+    assert_eq!(stage.pixel(75.0, 25.0), BLUE_PX);
+
+    let shape = stage.rect(0.0, 0.0, 1.0, 1.0, RED);
+    assert_eq!(
+        stage.scene().set_slot(shape, "fill", color([0.0; 3])),
+        Err(Error::WrongKind)
+    );
+}
+
+#[test]
+fn themes_of_a_dotlottie_apply_to_one_node() {
+    let mut player = Player::new();
+    let mut buffer = vec![0u32; (SIZE * SIZE) as usize];
+    player
+        .set_sw_target(&mut buffer, SIZE, SIZE, SIZE, ColorSpace::ABGR8888)
+        .unwrap();
+    let file = std::fs::read("assets/animations/dotlottie/v2/multi_anim_theme.lottie").unwrap();
+    player.load_dotlottie_data(&file).unwrap();
+
+    // The rect is centered on (256, 96) of a 512 composition; the copy sits 250 lower.
+    let (themed, plain) = (
+        player.scene_animation("rect").unwrap(),
+        player.scene_animation("rect").unwrap(),
+    );
+    let scene = player.scene_mut().unwrap();
+    let root = scene.root();
+    scene.add(root, themed).unwrap();
+    scene.add(root, plain).unwrap();
+    scene
+        .set_transform(plain, Affine::translation(0.0, 250.0))
+        .unwrap();
+
+    let pixels = |player: &mut Player, buffer: &[u32]| {
+        player.render().unwrap();
+        let at = |y: usize| buffer[y * SIZE as usize + 100] & 0x00FF_FFFF;
+        (at(37), at(135))
+    };
+    let gray = pixels(&mut player, &buffer).0;
+    assert_ne!(gray, 0x0000FF);
+
+    player.scene_set_theme(themed, "red").unwrap();
+    assert_eq!(pixels(&mut player, &buffer), (0x0000FF, gray));
+    assert_eq!(
+        player.scene_set_theme(themed, "missing"),
+        Err(Error::InvalidData)
+    );
+    player.scene_set_theme(themed, "").unwrap();
+    assert_eq!(pixels(&mut player, &buffer), (gray, gray));
 }
 
 #[test]

@@ -246,7 +246,10 @@ fn write_slot(slot: &SlotType, out: &mut String) {
     }
 }
 
-fn write_slots_map(slots: &BTreeMap<String, SlotType>, out: &mut String) {
+fn write_slots_map<'a>(
+    slots: impl IntoIterator<Item = (&'a String, &'a SlotType)>,
+    out: &mut String,
+) {
     let mut o = ObjWriter::new(out);
     for (id, slot) in slots {
         let out = o.field(id);
@@ -260,6 +263,18 @@ fn write_slots_map(slots: &BTreeMap<String, SlotType>, out: &mut String) {
 pub(crate) fn slots_to_json_string(slots: &BTreeMap<String, SlotType>) -> String {
     let mut out = String::with_capacity(64 * slots.len() + 2);
     write_slots_map(slots, &mut out);
+    out
+}
+
+/// Batch JSON of `lower` with the entries of `upper` laid over it.
+#[cfg(feature = "scene")]
+pub(crate) fn layered_slots_to_json_string(
+    lower: &BTreeMap<String, SlotType>,
+    upper: &BTreeMap<String, SlotType>,
+) -> String {
+    let mut out = String::with_capacity(64 * (lower.len() + upper.len()) + 2);
+    let lower = lower.iter().filter(|(id, _)| !upper.contains_key(*id));
+    write_slots_map(lower.chain(upper), &mut out);
     out
 }
 

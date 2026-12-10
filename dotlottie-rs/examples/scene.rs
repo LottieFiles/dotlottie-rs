@@ -3,19 +3,29 @@
 //!
 //! ```text
 //! cargo run --example scene
+//! cargo run --example scene --features audio    # to hear the audio demo
 //! ```
 
+#[cfg(feature = "audio")]
+use dotlottie_rs::scene::SoundId;
 use dotlottie_rs::scene::{
     Affine, BlendMode, ColorStop, Error, Gradient, MaskMode, NodeId, Result, Scene, Spread,
     StrokeCap,
 };
-use dotlottie_rs::{Player, Rgba};
+use dotlottie_rs::{ColorSlot, DotLottieManager, Mode, Player, Rgba, SlotType};
 use eframe::egui;
 use std::f32::consts::TAU;
+use std::ffi::CString;
 
 mod common;
 
 const EMOJIS: &[u8] = include_bytes!("../assets/animations/dotlottie/v1/emojis.lottie");
+const THEMED: &[u8] = include_bytes!("../assets/animations/dotlottie/v2/themed.lottie");
+const HAPPY_BIRTHDAY: &[u8] =
+    include_bytes!("../assets/animations/dotlottie/v2/happy_birthday_audio.lottie");
+// The shortest audio file in that .lottie.
+#[cfg(feature = "audio")]
+const SOUND_EFFECT: &str = "audio_plugin_1773744781684_uzx6h.mp3";
 
 // The emojis are 512x512, so one composition unit is one canvas pixel.
 const SIZE: f32 = common::CANVAS_SIZE as f32;
@@ -47,10 +57,17 @@ const BLENDS: [BlendMode; 8] = [
     BlendMode::Add,
 ];
 
+// The last node has no theme; one of its slots is overridden every frame.
+const THEMES: [(&str, Mode); 4] = [
+    ("Water", Mode::Forward),
+    ("air", Mode::Reverse),
+    ("earth", Mode::Bounce),
+    ("", Mode::Forward),
+];
+
 struct Card {
     node: NodeId,
     emoji: NodeId,
-    speed: f32,
 }
 
 enum Demo {
@@ -62,10 +79,21 @@ enum Demo {
     },
     Compositing {
         cards: Vec<Card>,
+        paused: bool,
+    },
+    Themes {
+        cycling: NodeId,
+    },
+    Audio {
+        node: NodeId,
+        paused: bool,
+        speed: f32,
+        volume: f32,
+        #[cfg(feature = "audio")]
+        effect: SoundId,
     },
     Mask {
         lit: NodeId,
-        dim: NodeId,
         light: NodeId,
         inverse: bool,
     },
@@ -79,11 +107,14 @@ enum Demo {
 
 type Build = fn(&mut Player) -> Result<Demo>;
 
-const DEMOS: &[(&str, Build)] = &[
-    ("procedural shapes", procedural),
-    ("compositing", compositing),
-    ("mask", mask),
-    ("blend and blur", blend),
+// Name, the .lottie the player has loaded, and what builds the scene.
+const DEMOS: &[(&str, &[u8], Build)] = &[
+    ("procedural shapes", EMOJIS, procedural),
+    ("compositing", EMOJIS, compositing),
+    ("themes and slots", EMOJIS, themes),
+    ("audio", HAPPY_BIRTHDAY, audio),
+    ("mask", EMOJIS, mask),
+    ("blend and blur", EMOJIS, blend),
 ];
 
 fn scene(player: &mut Player) -> Result<&mut Scene> {
@@ -102,9 +133,23 @@ fn hue(turn: f32) -> Rgba {
     Rgba::new(r, g, b, 255)
 }
 
-fn loop_frame(scene: &mut Scene, node: NodeId, seconds: f32, speed: f32) -> Result<()> {
-    let progress = (seconds * 1000.0 * speed / scene.duration(node)?).rem_euclid(1.0);
-    scene.set_frame(node, progress * (scene.total_frames(node)? - 1.0))
+fn play_looping(scene: &mut Scene, node: NodeId, mode: Mode, speed: f32) -> Result<()> {
+    scene.set_mode(node, mode)?;
+    scene.set_speed(node, speed)?;
+    scene.set_loop(node, true)?;
+    scene.play(node)
+}
+
+// Scales an animation node to `side` and centers it on (x, y).
+fn fit(scene: &mut Scene, node: NodeId, side: f32, x: f32, y: f32) -> Result<()> {
+    let (width, height) = scene.animation_size(node)?;
+    let scale = side / width.max(height);
+    scene.set_transform(
+        node,
+        Affine::translation(-width / 2.0, -height / 2.0)
+            .then(Affine::scale(scale, scale))
+            .then(Affine::translation(x, y)),
+    )
 }
 
 // The scene draws above the main animation, so an opaque shape hides it.
@@ -223,25 +268,88 @@ fn compositing(player: &mut Player) -> Result<Demo> {
         scene.append_rect(plate, -66.0, -66.0, 132.0, 132.0, 26.0)?;
         scene.set_fill(plate, Rgba::from(0xffffffff))?;
 
-        let (width, height) = scene.animation_size(emoji)?;
-        let fit = 112.0 / width.max(height);
-        scene.set_transform(
-            emoji,
-            Affine::translation(-width / 2.0, -height / 2.0).then(Affine::scale(fit, fit)),
-        )?;
+        fit(scene, emoji, 112.0, 0.0, 0.0)?;
+        let mode = if speed < 0.0 {
+            Mode::Reverse
+        } else {
+            Mode::Forward
+        };
+        play_looping(scene, emoji, mode, speed.abs())?;
 
         let node = scene.group()?;
         scene.add(node, plate)?;
         scene.add(node, emoji)?;
         scene.add(deck, node)?;
-        cards.push(Card { node, emoji, speed });
+        cards.push(Card { node, emoji });
     }
 
     let scene = scene(player)?;
     scene.add_drop_shadow(deck, Rgba::new(0, 0, 0, 170), 135.0, 10.0, 7.0)?;
     scene.add(scene.root(), deck)?;
 
-    Ok(Demo::Compositing { cards })
+    Ok(Demo::Compositing {
+        cards,
+        paused: false,
+    })
+}
+
+// Nodes are not limited to the loaded file: these come from a second .lottie.
+fn themes(player: &mut Player) -> Result<Demo> {
+    let scene = scene(player)?;
+    backdrop(scene)?;
+    let root = scene.root();
+
+    let pack = DotLottieManager::new(THEMED).map_err(|_| Error::InvalidData)?;
+    let id = pack.active_animation_id();
+    let data = pack
+        .get_animation(&id)
+        .ok()
+        .and_then(|json| CString::new(json).ok())
+        .ok_or(Error::InvalidData)?;
+
+    let mut cycling = root;
+    for (i, (theme, mode)) in THEMES.into_iter().enumerate() {
+        let node = scene.animation(&data, None)?;
+        let (x, y) = (
+            136.0 + (i % 2) as f32 * 240.0,
+            136.0 + (i / 2) as f32 * 240.0,
+        );
+        fit(scene, node, 230.0, x, y)?;
+        if !theme.is_empty() {
+            let theme = pack.get_theme(theme).map_err(|_| Error::InvalidData)?;
+            scene.set_theme(node, theme.to_slot_types(&id))?;
+        }
+        play_looping(scene, node, mode, 1.0)?;
+        scene.add(root, node)?;
+        cycling = node;
+    }
+
+    Ok(Demo::Themes { cycling })
+}
+
+// A node plays the audio files of the loaded .lottie, on its own clock.
+fn audio(player: &mut Player) -> Result<Demo> {
+    backdrop(scene(player)?)?;
+    let id = player
+        .manifest()
+        .and_then(|manifest| manifest.animations.first())
+        .map(|animation| animation.id.clone())
+        .ok_or(Error::InvalidData)?;
+    let node = player.scene_animation(&id)?;
+
+    let scene = scene(player)?;
+    fit(scene, node, 440.0, CENTER, CENTER)?;
+    play_looping(scene, node, Mode::Forward, 1.0)?;
+    scene.add(scene.root(), node)?;
+
+    Ok(Demo::Audio {
+        node,
+        paused: false,
+        speed: 1.0,
+        volume: 1.0,
+        #[cfg(feature = "audio")]
+        effect: player.scene_sound(SOUND_EFFECT)?,
+    })
 }
 
 fn mask(player: &mut Player) -> Result<Demo> {
@@ -251,12 +359,10 @@ fn mask(player: &mut Player) -> Result<Demo> {
     let scene = scene(player)?;
     let root = scene.root();
 
-    let (width, height) = scene.animation_size(lit)?;
-    let fit = Affine::translation(-width / 2.0, -height / 2.0)
-        .then(Affine::scale(0.8, 0.8))
-        .then(Affine::translation(CENTER, CENTER));
-    scene.set_transform(dim, fit)?;
-    scene.set_transform(lit, fit)?;
+    for node in [dim, lit] {
+        fit(scene, node, 410.0, CENTER, CENTER)?;
+        play_looping(scene, node, Mode::Forward, 1.0)?;
+    }
 
     let ghost = scene.group()?;
     scene.add_tritone(
@@ -286,7 +392,6 @@ fn mask(player: &mut Player) -> Result<Demo> {
 
     Ok(Demo::Mask {
         lit,
-        dim,
         light,
         inverse: false,
     })
@@ -333,7 +438,7 @@ impl Demo {
                 let begin = (seconds * 0.35).fract();
                 scene.set_trim(*arc, begin, begin + 0.2 + 0.12 * (seconds * 1.3).sin())
             }
-            Demo::Compositing { cards } => {
+            Demo::Compositing { cards, .. } => {
                 for (i, card) in cards.iter().enumerate() {
                     let phase = seconds + i as f32;
                     let x = 96.0 + (i % 3) as f32 * 160.0;
@@ -342,15 +447,20 @@ impl Demo {
                         card.node,
                         Affine::rotation(5.0 * (phase * 1.3).sin()).then(Affine::translation(x, y)),
                     )?;
-                    loop_frame(scene, card.emoji, seconds, card.speed)?;
                 }
                 Ok(())
             }
-            Demo::Mask {
-                lit, dim, light, ..
-            } => {
-                loop_frame(scene, *lit, seconds, 1.0)?;
-                loop_frame(scene, *dim, seconds, 1.0)?;
+            Demo::Themes { cycling } => {
+                let [r, g, b] =
+                    egui::ecolor::Hsva::new(seconds * 0.2 % 1.0, 0.8, 1.0, 1.0).to_rgb();
+                scene.set_slot(
+                    *cycling,
+                    "body-main",
+                    SlotType::Color(ColorSlot::new([r, g, b])),
+                )
+            }
+            Demo::Audio { .. } => Ok(()),
+            Demo::Mask { light, .. } => {
                 let (x, y) = pointer.unwrap_or((
                     CENTER + 120.0 * (seconds * 0.9).cos(),
                     CENTER + 120.0 * (seconds * 1.4).sin(),
@@ -370,6 +480,49 @@ impl Demo {
                 }
                 Ok(())
             }
+        }
+    }
+
+    fn set_paused(&mut self, scene: &mut Scene, value: bool) -> Result<()> {
+        let Demo::Compositing { cards, paused } = self else {
+            return Ok(());
+        };
+        *paused = value;
+        for card in cards {
+            if value {
+                scene.pause(card.emoji)?;
+            } else {
+                scene.play(card.emoji)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn set_audio(
+        &mut self,
+        scene: &mut Scene,
+        new_paused: bool,
+        new_speed: f32,
+        new_volume: f32,
+    ) -> Result<()> {
+        let Demo::Audio {
+            node,
+            paused,
+            speed,
+            volume,
+            ..
+        } = self
+        else {
+            return Ok(());
+        };
+        (*paused, *speed, *volume) = (new_paused, new_speed, new_volume);
+        scene.set_speed(*node, new_speed)?;
+        #[cfg(feature = "audio")]
+        scene.set_volume(*node, new_volume)?;
+        if new_paused {
+            scene.pause(*node)
+        } else {
+            scene.play(*node)
         }
     }
 
@@ -415,6 +568,7 @@ impl Demo {
 
 struct App {
     canvas: common::Canvas,
+    pack: &'static [u8],
     index: usize,
     demo: Option<Demo>,
     seconds: f32,
@@ -435,6 +589,7 @@ impl App {
 
         let mut app = Self {
             canvas,
+            pack: EMOJIS,
             index: 0,
             demo: None,
             seconds: 0.0,
@@ -447,12 +602,16 @@ impl App {
 
     fn select(&mut self, index: usize) {
         let player = &mut *self.canvas.player;
+        let (_, pack, build) = DEMOS[index];
         self.index = index;
         if let Some(scene) = player.scene_mut() {
             scene.clear();
         }
+        if !std::ptr::eq(pack, self.pack) && player.load_dotlottie_data(pack).is_ok() {
+            self.pack = pack;
+        }
 
-        let built = DEMOS[index].1(player);
+        let built = build(player);
         // Only the last demo shows the main animation.
         let _ = match built {
             Ok(Demo::Blend { .. }) => player.play(),
@@ -479,9 +638,50 @@ impl App {
                 ui.label("Paths, dashes and trims rebuilt every frame.");
                 Ok(())
             }
-            Demo::Compositing { .. } => {
+            Demo::Compositing { paused, .. } => {
+                let mut value = paused;
+                ui.checkbox(&mut value, "paused");
                 ui.label("Nine animations of one .lottie, each on its own clock.");
+                if value == paused {
+                    Ok(())
+                } else {
+                    demo.set_paused(scene, value)
+                }
+            }
+            Demo::Themes { .. } => {
+                ui.label("One animation four times: three themes, and a slot changed every frame.");
                 Ok(())
+            }
+            Demo::Audio {
+                paused,
+                speed,
+                volume,
+                #[cfg(feature = "audio")]
+                effect,
+                ..
+            } => {
+                let (mut new_paused, mut new_speed, mut new_volume) = (paused, speed, volume);
+                ui.checkbox(&mut new_paused, "paused");
+                ui.add(egui::Slider::new(&mut new_speed, 0.5..=2.0).text("speed"));
+                let volume_slider = egui::Slider::new(&mut new_volume, 0.0..=1.0).text("volume");
+                ui.add_enabled(cfg!(feature = "audio"), volume_slider);
+                // Fired outside the timeline, at the pitch of the speed slider.
+                #[cfg(feature = "audio")]
+                let fired = if ui.button("sound effect").clicked() {
+                    scene.play_sound(effect, 1.0, new_speed)
+                } else {
+                    Ok(())
+                };
+                #[cfg(not(feature = "audio"))]
+                let fired = {
+                    ui.label("Silent: run with --features audio.");
+                    Ok(())
+                };
+                if (new_paused, new_speed, new_volume) == (paused, speed, volume) {
+                    fired
+                } else {
+                    fired.and(demo.set_audio(scene, new_paused, new_speed, new_volume))
+                }
             }
             Demo::Mask { inverse, .. } => {
                 let mut value = inverse;
@@ -527,7 +727,7 @@ impl eframe::App for App {
 
         egui::Panel::left("demos").show(ui, |ui| {
             ui.heading("Scene graph");
-            for (index, (name, _)) in DEMOS.iter().enumerate() {
+            for (index, (name, ..)) in DEMOS.iter().enumerate() {
                 if ui.selectable_label(index == self.index, *name).clicked() {
                     self.select(index);
                 }
@@ -563,7 +763,7 @@ mod tests {
     fn every_demo_builds_and_updates() {
         let mut app = App::new();
 
-        for (index, (name, _)) in DEMOS.iter().enumerate() {
+        for (index, (name, ..)) in DEMOS.iter().enumerate() {
             app.select(index);
             assert_eq!(app.status, "", "{name}");
             let demo = app.demo.as_ref().unwrap();

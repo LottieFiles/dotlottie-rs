@@ -109,6 +109,11 @@ mod element {
         fn set_rate(&self, rate: f32) {
             self.element.set_playback_rate(playback_rate(rate));
         }
+
+        #[cfg(feature = "scene")]
+        fn is_finished(&self) -> bool {
+            self.element.ended()
+        }
     }
 
     /// Media elements keep playing after the Rust handle is dropped.

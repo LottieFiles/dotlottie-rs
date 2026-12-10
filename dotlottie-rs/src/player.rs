@@ -226,6 +226,38 @@ impl Player {
         self.asset_resolver = None;
     }
 
+    /// The scene graph drawn above the animation, in composition units.
+    #[cfg(feature = "scene")]
+    pub fn scene(&self) -> Option<&crate::scene::Scene> {
+        self.renderer.scene()
+    }
+
+    #[cfg(feature = "scene")]
+    pub fn scene_mut(&mut self) -> Option<&mut crate::scene::Scene> {
+        self.renderer.scene_mut()
+    }
+
+    /// Creates a scene node showing the animation `animation_id` of the loaded .lottie.
+    #[cfg(all(feature = "scene", feature = "dotlottie"))]
+    pub fn scene_animation(
+        &mut self,
+        animation_id: &str,
+    ) -> std::result::Result<crate::scene::NodeId, crate::scene::Error> {
+        use crate::scene::Error;
+
+        let data = self
+            .dotlottie_manager
+            .as_ref()
+            .and_then(|manager| manager.get_animation(animation_id).ok())
+            .and_then(|data| CString::new(data).ok())
+            .ok_or(Error::InvalidData)?;
+        let resolver = self.build_asset_resolver();
+        self.renderer
+            .scene_mut()
+            .ok_or(Error::Renderer)?
+            .animation(&data, resolver)
+    }
+
     fn build_asset_resolver(&self) -> Option<crate::renderer::AssetResolver> {
         #[cfg(feature = "dotlottie")]
         let store = self.dotlottie_manager.as_ref().map(|dm| dm.assets());

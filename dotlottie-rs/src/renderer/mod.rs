@@ -23,6 +23,8 @@ pub use slots::{
     ScalarSlot, ScalarValue, SlotType, TextCaps, TextDocument, TextJustify, TextKeyframe, TextSlot,
     VectorSlot,
 };
+#[cfg(feature = "scene")]
+pub use thorvg::scene;
 #[cfg(feature = "tvg")]
 pub use thorvg::{TvgAnimation, TvgError, TvgRenderer, TvgShape};
 
@@ -187,6 +189,12 @@ pub trait LottieRenderer {
 
     fn updated(&self) -> bool;
 
+    #[cfg(feature = "scene")]
+    fn scene(&self) -> Option<&scene::Scene>;
+
+    #[cfg(feature = "scene")]
+    fn scene_mut(&mut self) -> Option<&mut scene::Scene>;
+
     fn tween_to(&mut self, to: f32) -> Result<(), Error>;
 
     fn tween_go(&mut self, progress: f32) -> Result<(), Error>;
@@ -344,6 +352,11 @@ impl<R: Renderer> LottieRendererImpl<R> {
             .set_transform(&combined_matrix)
             .map_err(into_lottie::<R>)?;
 
+        #[cfg(feature = "scene")]
+        if let Some(scene) = self.renderer.scene_mut() {
+            scene.set_anchor_transform(&combined_matrix);
+        }
+
         self.updated = true;
 
         Ok(())
@@ -377,6 +390,9 @@ impl<R: Renderer> LottieRendererImpl<R> {
         self.renderer
             .push(Drawable::Animation(animation))
             .map_err(into_lottie::<R>)?;
+
+        #[cfg(feature = "scene")]
+        self.renderer.attach_scene().map_err(into_lottie::<R>)?;
 
         Ok(())
     }
@@ -460,6 +476,11 @@ impl<R: Renderer> LottieRendererImpl<R> {
         self.get_animation_mut()?
             .set_transform(&combined_matrix)
             .map_err(into_lottie::<R>)?;
+
+        #[cfg(feature = "scene")]
+        if let Some(scene) = self.renderer.scene_mut() {
+            scene.set_anchor_transform(&combined_matrix);
+        }
 
         self.updated = true;
         Ok(())
@@ -621,6 +642,15 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
 
     fn render(&mut self) -> Result<(), Error> {
         self.flush_slots()?;
+
+        #[cfg(feature = "scene")]
+        if self
+            .renderer
+            .scene_mut()
+            .is_some_and(|scene| scene.take_dirty())
+        {
+            self.updated = true;
+        }
 
         if self.updated {
             // Sync before update to ensure previous frame's rendering is complete
@@ -841,7 +871,21 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
     }
 
     fn updated(&self) -> bool {
+        #[cfg(feature = "scene")]
+        if self.renderer.scene().is_some_and(|scene| scene.is_dirty()) {
+            return true;
+        }
         self.updated || (self.slots_dirty && self.animation.is_some())
+    }
+
+    #[cfg(feature = "scene")]
+    fn scene(&self) -> Option<&scene::Scene> {
+        self.renderer.scene()
+    }
+
+    #[cfg(feature = "scene")]
+    fn scene_mut(&mut self) -> Option<&mut scene::Scene> {
+        self.renderer.scene_mut()
     }
 
     fn tween_to(&mut self, to: f32) -> Result<(), Error> {

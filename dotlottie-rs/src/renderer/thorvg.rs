@@ -17,6 +17,9 @@ use super::{
 #[cfg(feature = "audio")]
 use super::{AudioEvent, AudioResolver, AudioSource};
 
+#[cfg(feature = "scene")]
+pub mod scene;
+
 #[expect(non_upper_case_globals)]
 #[allow(non_snake_case)]
 #[expect(non_camel_case_types)]
@@ -94,6 +97,8 @@ static RENDERERS_COUNT: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
 
 pub struct TvgRenderer {
     raw_canvas: Option<tvg::Tvg_Canvas>,
+    #[cfg(feature = "scene")]
+    scene: Option<scene::Scene>,
 }
 
 impl TvgRenderer {
@@ -112,7 +117,11 @@ impl TvgRenderer {
 
         *count += 1;
 
-        TvgRenderer { raw_canvas: None }
+        TvgRenderer {
+            raw_canvas: None,
+            #[cfg(feature = "scene")]
+            scene: scene::Scene::new().ok(),
+        }
     }
 
     pub fn create_sw_canvas(&mut self) -> Result<(), TvgError> {
@@ -365,6 +374,27 @@ impl Renderer for TvgRenderer {
             Err(TvgError::InvalidArgument)
         }
     }
+
+    #[cfg(feature = "scene")]
+    fn scene(&self) -> Option<&scene::Scene> {
+        self.scene.as_ref()
+    }
+
+    #[cfg(feature = "scene")]
+    fn scene_mut(&mut self) -> Option<&mut scene::Scene> {
+        self.scene.as_mut()
+    }
+
+    #[cfg(feature = "scene")]
+    fn attach_scene(&mut self) -> Result<(), TvgError> {
+        let (Some(raw_canvas), Some(scene)) = (self.raw_canvas, self.scene.as_ref()) else {
+            return Ok(());
+        };
+        unsafe {
+            tvg::tvg_canvas_remove(raw_canvas, scene.anchor());
+            tvg::tvg_canvas_add(raw_canvas, scene.anchor()).into_result()
+        }
+    }
 }
 
 impl Drop for TvgRenderer {
@@ -376,6 +406,9 @@ impl Drop for TvgRenderer {
                 tvg::tvg_canvas_destroy(raw_canvas);
             }
         }
+
+        #[cfg(feature = "scene")]
+        self.scene.take();
 
         *count = count.checked_sub(1).unwrap();
 

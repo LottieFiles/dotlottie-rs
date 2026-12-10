@@ -39,6 +39,8 @@ pub use dotlottie::{
 };
 pub use layout::{Fit, Layout};
 pub use player::{CompletionEvent, Mode, Player, PlayerEvent, Status};
+#[cfg(feature = "scene")]
+pub use renderer::scene;
 pub use renderer::{
     slots_from_json_string, Animation, Bezier, BezierPath, BezierPathSlot, BezierValue, ColorSlot,
     ColorSpace, ColorValue, Drawable, GlContext, GlDisplay, GlSurface, GradientSlot, GradientStop,

@@ -29,9 +29,10 @@ crate-type = ["rlib"]
 
 [features]
 default = ["dotlottie", "state-machines", "theming", "tvg-cpu", "tvg-png", "tvg-jpg", "tvg-webp", "tvg-ttf", "tvg-lottie-expressions", "tvg-threads"]
-dev = ["tvg", "tvg-cpu", "tvg-lottie-expressions", "tvg-threads", "tvg-png", "tvg-jpg", "tvg-webp", "tvg-gif", "tvg-ttf", "tvg-otf", "c_api"]
+dev = ["tvg", "scene", "tvg-cpu", "tvg-lottie-expressions", "tvg-threads", "tvg-png", "tvg-jpg", "tvg-webp", "tvg-gif", "tvg-ttf", "tvg-otf", "c_api"]
 c_api = ["dep:bitflags", "dep:cbindgen"]
 tvg = []
+scene = ["tvg"]
 tvg-log = []
 tvg-cpu = ["tvg"]
 tvg-wg = ["tvg"]
@@ -117,6 +118,11 @@ required-features = ["tvg-gl"]
 [[example]]
 name = "player"
 required-features = ["theming"]
+
+[[example]]
+name = "scene"
+required-features = ["scene", "dotlottie"]
+test = true
 
 [[example]]
 name = "slots"

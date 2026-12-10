@@ -378,4 +378,20 @@ pub trait Renderer: Sized + 'static {
     fn load_font(font_name: &str, font_data: &[u8]) -> Result<(), Self::Error>;
 
     fn unload_font(font_name: &str) -> Result<(), Self::Error>;
+
+    #[cfg(feature = "scene")]
+    fn scene(&self) -> Option<&super::scene::Scene> {
+        None
+    }
+
+    #[cfg(feature = "scene")]
+    fn scene_mut(&mut self) -> Option<&mut super::scene::Scene> {
+        None
+    }
+
+    /// Puts the scene above everything pushed so far.
+    #[cfg(feature = "scene")]
+    fn attach_scene(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }

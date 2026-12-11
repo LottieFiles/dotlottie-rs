@@ -71,6 +71,10 @@ small modules: the examples here are 21 to 56 KB.
 | `machine` | set the inputs and fire the events of the state machine running on the same player, and hear its custom events and state changes |
 | `Worker` | further instances of the script on other threads, for work too heavy for a frame |
 
+The main animation and the ones a script adds keep the same time. One thing
+sets the main one apart: after the last of a counted number of loops it goes
+back to its first frame, where an added one rests on its last.
+
 `examples/` has one script per kind of use: procedural art (`garden`),
 directing animations (`showreel`), a game (`glowcatch`), an ad that reports
 its clicks and fits any canvas (`banner`), a lesson (`wavelab`), a thousand

@@ -872,3 +872,48 @@ mod play_mode_tests {
         assert!(observed_completed);
     }
 }
+
+// A player loaded without playing, configured, then played.
+fn loaded() -> (Player, Vec<u32>) {
+    let mut player = Player::new();
+    let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
+    player
+        .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+        .unwrap();
+    let path = CString::new("assets/animations/lottie/test.json").unwrap();
+    player.load_animation_path(&path).unwrap();
+    (player, buffer)
+}
+
+#[test]
+fn reverse_bounce_set_after_loading_starts_from_the_end() {
+    let (mut player, _buffer) = loaded();
+    let last = player.total_frames() - 1.0;
+    player.set_mode(dotlottie_rs::Mode::ReverseBounce);
+    player.play().unwrap();
+
+    let mut frames = Vec::new();
+    for _ in 0..3 {
+        let _ = player.tick(16.0);
+        frames.push(player.current_frame());
+    }
+    assert!(frames[0] < last && frames[0] > last - 2.0, "{frames:?}");
+    assert!(frames[0] > frames[1] && frames[1] > frames[2], "{frames:?}");
+}
+
+#[test]
+fn a_segment_set_after_loading_plays_without_a_wait() {
+    let (mut player, _buffer) = loaded();
+    let segment = dotlottie_rs::Segment {
+        start: 20.0,
+        end: 40.0,
+    };
+    player.set_segment(Some(segment)).unwrap();
+    player.play().unwrap();
+
+    let _ = player.tick(16.0);
+    let first = player.current_frame();
+    let _ = player.tick(16.0);
+    assert!(first > 20.0 && first < 22.0, "{first}");
+    assert!(player.current_frame() > first);
+}

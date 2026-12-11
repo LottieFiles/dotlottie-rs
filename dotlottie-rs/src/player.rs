@@ -753,7 +753,13 @@ impl Player {
             State::Stopped | State::Paused => {}
         }
 
-        if self.is_complete() && matches!(self.state, State::Stopped) {
+        // Standing where the first leg of a bounce ends, with nothing played.
+        let at_far_edge = match (self.mode, self.direction) {
+            (Mode::ReverseBounce, Direction::Reverse) => self.current_frame() <= self.start_frame(),
+            (Mode::Bounce, Direction::Forward) => self.current_frame() >= self.end_frame(),
+            _ => false,
+        };
+        if (self.is_complete() || at_far_edge) && matches!(self.state, State::Stopped) {
             self.elapsed_frames = 0.0;
             match self.mode {
                 Mode::Forward | Mode::Bounce => {
@@ -766,7 +772,10 @@ impl Player {
                 }
             }
         } else {
-            let frame = self.current_frame();
+            // A frame outside a segment set since must not count as time to wait.
+            let frame = self
+                .current_frame()
+                .clamp(self.start_frame(), self.end_frame());
             self.elapsed_frames = match self.direction {
                 Direction::Forward => frame - self.start_frame(),
                 Direction::Reverse => self.end_frame() - frame,

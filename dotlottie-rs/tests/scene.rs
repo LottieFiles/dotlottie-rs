@@ -1097,52 +1097,64 @@ fn animation_nodes_report_loops_and_completion() {
 }
 
 // A script plays the main animation through the player's clock and every
-// other animation through the scene's. Mid-playback the two keep the same
-// time. They are known to part in three places, all the player's: it waits
-// before a segment that was set while it stood outside it, it starts a
-// reverse bounce set after loading from the first frame, and after the last
-// of a counted number of loops it rewinds where a node rests on its end.
+// other animation through the scene's, and the two keep the same time. They
+// part in one place: after the last of a counted number of loops the player
+// rewinds, where a node rests on its end.
 #[test]
 fn a_node_keeps_the_time_of_the_main_animation() {
+    let modes = [
+        Mode::Forward,
+        Mode::Reverse,
+        Mode::Bounce,
+        Mode::ReverseBounce,
+    ];
+    let part = Segment {
+        start: 5.0,
+        end: 20.0,
+    };
     let mut differences = Vec::new();
-    for mode in [Mode::Forward, Mode::Reverse, Mode::Bounce] {
+    for mode in modes {
         for (looping, count) in [(false, 0), (true, 0), (true, 2)] {
             for speed in [1.0, 2.5] {
-                let mut player = Player::new();
-                let mut buffer = vec![0u32; (SIZE * SIZE) as usize];
-                player
-                    .set_sw_target(&mut buffer, SIZE, SIZE, SIZE, ColorSpace::ABGR8888)
-                    .unwrap();
-                let data = CString::new(FADING_BLUE).unwrap();
-                player.load_animation_data(&data).unwrap();
-                player.set_mode(mode);
-                player.set_loop(looping);
-                player.set_loop_count(count);
-                player.set_speed(speed);
+                for segment in [None, Some(part)] {
+                    let mut player = Player::new();
+                    let mut buffer = vec![0u32; (SIZE * SIZE) as usize];
+                    player
+                        .set_sw_target(&mut buffer, SIZE, SIZE, SIZE, ColorSpace::ABGR8888)
+                        .unwrap();
+                    let data = CString::new(FADING_BLUE).unwrap();
+                    player.load_animation_data(&data).unwrap();
+                    player.set_mode(mode);
+                    player.set_loop(looping);
+                    player.set_loop_count(count);
+                    player.set_speed(speed);
+                    player.set_segment(segment).unwrap();
 
-                let scene = player.scene_mut().unwrap();
-                let node = scene.animation(&data, None).unwrap();
-                scene.set_mode(node, mode).unwrap();
-                scene.set_loop(node, looping).unwrap();
-                scene.set_loop_count(node, count).unwrap();
-                scene.set_speed(node, speed).unwrap();
-                scene.play(node).unwrap();
-                player.play().unwrap();
+                    let scene = player.scene_mut().unwrap();
+                    let node = scene.animation(&data, None).unwrap();
+                    scene.set_mode(node, mode).unwrap();
+                    scene.set_loop(node, looping).unwrap();
+                    scene.set_loop_count(node, count).unwrap();
+                    scene.set_speed(node, speed).unwrap();
+                    scene.set_segment(node, segment).unwrap();
+                    scene.play(node).unwrap();
+                    player.play().unwrap();
 
-                for tick in 0..120 {
-                    let _ = player.tick(37.0);
-                    let scene = player.scene().unwrap();
-                    if scene.is_complete(node).unwrap() {
-                        break;
-                    }
-                    let main = (player.current_frame(), player.current_loop_count());
-                    let other = (scene.frame(node).unwrap(), scene.loops(node).unwrap());
-                    if (main.0 - other.0).abs() > 0.01 || main.1 != other.1 {
-                        differences.push(format!(
-                            "{mode:?} loop {looping} x{count} speed {speed}, tick {tick}: \
-                             main {main:?}, node {other:?}"
-                        ));
-                        break;
+                    for tick in 0..120 {
+                        let _ = player.tick(37.0);
+                        let scene = player.scene().unwrap();
+                        if scene.is_complete(node).unwrap() {
+                            break;
+                        }
+                        let main = (player.current_frame(), player.current_loop_count());
+                        let other = (scene.frame(node).unwrap(), scene.loops(node).unwrap());
+                        if (main.0 - other.0).abs() > 0.01 || main.1 != other.1 {
+                            differences.push(format!(
+                                "{mode:?} loop {looping} x{count} speed {speed} {segment:?}, \
+                                 tick {tick}: main {main:?}, node {other:?}"
+                            ));
+                            break;
+                        }
                     }
                 }
             }

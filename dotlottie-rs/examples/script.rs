@@ -7,7 +7,7 @@
 //! cargo run --example script --features audio      # to hear their sounds
 //! ```
 //!
-//! The bundled scripts are built from `script-sdk/examples` by `script-sdk/build.sh`.
+//! The bundled scripts are `dotlottie-script/examples`, built along with this one.
 
 use dotlottie_rs::script::{PointerKind, ScriptEvent};
 use eframe::egui;
@@ -33,7 +33,7 @@ struct Demo {
 
 macro_rules! script {
     ($name:literal) => {
-        include_bytes!(concat!("../assets/scripts/", $name, ".wasm"))
+        include_bytes!(concat!(env!("DOTLOTTIE_SCRIPTS"), "/", $name, ".wasm"))
     };
 }
 

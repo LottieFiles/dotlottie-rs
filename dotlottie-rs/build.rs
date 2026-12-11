@@ -705,9 +705,111 @@ namespace tvg
     }
 }
 
+/// Builds the example scripts that the tests and the script viewer run, and
+/// packs one into a .lottie. They are found through `DOTLOTTIE_SCRIPTS`.
+mod scripts {
+    use std::env;
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    const TARGET: &str = "wasm32-unknown-unknown";
+
+    // Runs `cargo <command> <flags>`, and with `run`, the program on `inputs`.
+    fn cargo(
+        dir: &Path,
+        target_dir: &Path,
+        command: &str,
+        flags: &[&str],
+        inputs: &[&Path],
+    ) -> io::Result<()> {
+        let mut cargo = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+        cargo.current_dir(dir).arg(command).args(flags);
+        cargo.arg("--target-dir").arg(target_dir);
+        if !inputs.is_empty() {
+            cargo.arg("--").args(inputs);
+        }
+        // What this build was given must not reach a build for another target.
+        for inherited in [
+            "CARGO_ENCODED_RUSTFLAGS",
+            "RUSTFLAGS",
+            "CARGO_TARGET_DIR",
+            "CARGO_BUILD_TARGET",
+            "RUSTC_WORKSPACE_WRAPPER",
+        ] {
+            cargo.env_remove(inherited);
+        }
+        let output = cargo.output()?;
+        if output.status.success() {
+            return Ok(());
+        }
+        Err(io::Error::other(format!(
+            "building the example scripts failed (is the target installed? \
+             `rustup target add {TARGET}`):\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        )))
+    }
+
+    pub fn build() -> io::Result<()> {
+        let sdk =
+            PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../dotlottie-script");
+        if !sdk.join("Cargo.toml").exists() {
+            return Ok(());
+        }
+        for watched in [
+            "src",
+            "examples",
+            "Cargo.toml",
+            ".cargo",
+            "pack/src",
+            "pack/Cargo.toml",
+        ] {
+            println!("cargo:rerun-if-changed={}", sdk.join(watched).display());
+        }
+        let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+        let (target_dir, scripts) = (out.join("scripts-target"), out.join("scripts"));
+        fs::create_dir_all(&scripts)?;
+
+        let flags = ["--release", "--target", TARGET, "--examples"];
+        cargo(&sdk, &target_dir, "build", &flags, &[])?;
+        let built = target_dir.join(TARGET).join("release/examples");
+        for example in fs::read_dir(sdk.join("examples"))? {
+            let name = example?.path().with_extension("wasm");
+            let name = name.file_name().unwrap();
+            fs::copy(built.join(name), scripts.join(name))?;
+        }
+
+        let (script, packed) = (
+            scripts.join("glowcatch.wasm"),
+            scripts.join("scripted.lottie"),
+        );
+        let inputs = [
+            script.as_path(),
+            Path::new("-o"),
+            packed.as_path(),
+            Path::new("--stage"),
+            Path::new("600x600"),
+        ];
+        let flags = ["--release", "--quiet"];
+        cargo(
+            &sdk.join("pack"),
+            &target_dir.join("pack"),
+            "run",
+            &flags,
+            &inputs,
+        )?;
+        println!("cargo:rustc-env=DOTLOTTIE_SCRIPTS={}", scripts.display());
+        Ok(())
+    }
+}
+
 fn main() -> std::io::Result<()> {
     if cfg!(feature = "tvg") {
         thorvg::build()?;
+    }
+    if cfg!(feature = "dev") {
+        scripts::build()?;
     }
 
     Ok(())

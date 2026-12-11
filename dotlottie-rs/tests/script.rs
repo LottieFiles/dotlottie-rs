@@ -860,9 +860,10 @@ fn a_dotlottie_carries_its_script() {
         .set_sw_target(&mut buffer, SIZE, SIZE, SIZE, ColorSpace::ABGR8888)
         .unwrap();
     player
-        .load_dotlottie_data(include_bytes!(
-            "../assets/animations/dotlottie/v2/scripted.lottie"
-        ))
+        .load_dotlottie_data(include_bytes!(concat!(
+            env!("DOTLOTTIE_SCRIPTS"),
+            "/scripted.lottie"
+        )))
         .unwrap();
     assert!(!player.script_is_loaded(), "a script runs when asked to");
     assert_eq!(player.script_load("missing"), Err(Error::NotFound));
@@ -884,7 +885,7 @@ fn a_dotlottie_carries_its_script() {
     assert_eq!(drawn, buffer.len(), "the game paints its whole stage");
 }
 
-// Scripts written with the `dotlottie-script` crate; `script-sdk/build.sh` rebuilds them.
+// Scripts written with the `dotlottie-script` crate, built along with the tests.
 mod sdk {
     use super::*;
 
@@ -893,7 +894,10 @@ mod sdk {
         let mut stage = Stage::new();
         stage
             .player
-            .script_load_data(include_bytes!("../assets/scripts/pulse.wasm"))
+            .script_load_data(include_bytes!(concat!(
+                env!("DOTLOTTIE_SCRIPTS"),
+                "/pulse.wasm"
+            )))
             .unwrap();
         assert_eq!(stage.pixel(50.0, 50.0), (255, 90, 40, 255));
         assert_eq!(stage.pixel(80.0, 20.0), CLEAR);
@@ -916,7 +920,10 @@ mod sdk {
         let mut stage = Stage::new();
         stage
             .player
-            .script_load_data(include_bytes!("../assets/scripts/garden.wasm"))
+            .script_load_data(include_bytes!(concat!(
+                env!("DOTLOTTIE_SCRIPTS"),
+                "/garden.wasm"
+            )))
             .unwrap();
         for _ in 0..240 {
             stage.player.tick(1000.0 / 60.0).unwrap();

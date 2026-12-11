@@ -57,6 +57,10 @@ jobs:
       - name: Set up Rust
         uses: ningenMe/setup-rustup@v1.1.0
 
+      - name: Add the target the example scripts are built for
+        if: matrix.native
+        run: rustup target add wasm32-unknown-unknown
+
       - name: Cache cargo
         if: matrix.native
         uses: Swatinem/rust-cache@v2

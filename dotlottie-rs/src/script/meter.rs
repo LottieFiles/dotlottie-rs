@@ -479,7 +479,7 @@ mod tests {
         let mut config = wasmi::Config::default();
         config.wasm_simd(true);
         let engine = Engine::new(&config);
-        let scripts = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/scripts");
+        let scripts = env!("DOTLOTTIE_SCRIPTS");
         let mut seen = 0;
         for entry in std::fs::read_dir(scripts).unwrap() {
             let path = entry.unwrap().path();

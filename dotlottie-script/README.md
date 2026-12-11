@@ -79,7 +79,7 @@ back to its first frame, where an added one rests on its last.
 directing animations (`showreel`), a game (`glowcatch`), an ad that reports
 its clicks and fits any canvas (`banner`), a lesson (`wavelab`), a thousand
 nodes simulated with SIMD (`swarm`) and physics on a worker (`constellation`).
-`./build.sh` builds them into `dotlottie-rs/assets/scripts`.
+The tests and the script viewer of `dotlottie-rs` build and run them.
 
 ## Speed
 

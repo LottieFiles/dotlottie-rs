@@ -3271,7 +3271,7 @@ mod script_tests {
                 ),
                 DotLottieResult::Success
             );
-            let file = include_bytes!("../../assets/animations/dotlottie/v2/scripted.lottie");
+            let file = include_bytes!(concat!(env!("DOTLOTTIE_SCRIPTS"), "/scripted.lottie"));
             assert_eq!(
                 dotlottie_load_dotlottie_data(player, file.as_ptr().cast(), file.len()),
                 DotLottieResult::Success
@@ -3300,7 +3300,7 @@ mod script_tests {
             );
 
             // The banner answers a click on its button with a message.
-            let banner = include_bytes!("../../assets/scripts/banner.wasm");
+            let banner = include_bytes!(concat!(env!("DOTLOTTIE_SCRIPTS"), "/banner.wasm"));
             assert_eq!(
                 dotlottie_script_load_data(player, banner.as_ptr(), banner.len()),
                 DotLottieResult::Success

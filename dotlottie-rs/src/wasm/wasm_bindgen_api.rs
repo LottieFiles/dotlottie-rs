@@ -873,6 +873,13 @@ impl DotLottiePlayerWasm {
         self.player.script_is_loaded()
     }
 
+    /// How much of its budget the script's last update used: about the
+    /// number of instructions it ran, whatever the machine.
+    #[cfg(feature = "script")]
+    pub fn script_work(&self) -> f64 {
+        self.player.script_work() as f64
+    }
+
     /// Tell the script about a pointer at `x`, `y` in canvas pixels.
     /// `kind`: 0 down, 1 up, 2 move, 3 enter, 4 exit.
     #[cfg(feature = "script")]

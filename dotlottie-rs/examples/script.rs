@@ -150,17 +150,9 @@ impl App {
             self.note(format!("could not load {}", path.display()));
             return;
         }
-        let script = player
-            .manifest()
-            .and_then(|manifest| manifest.initial.as_ref()?.script.clone());
-        let outcome = match script {
-            Some(id) => player
-                .script_load(&id)
-                .map_err(|error| format!("{id}: {error}")),
-            None => Err("the file names no script to open with".to_owned()),
-        };
-        if let Err(error) = outcome {
-            self.note(error);
+        // The file's own script started as the file loaded.
+        if !player.script_is_loaded() {
+            self.note("the file has no script to open with, or it failed to start".to_owned());
         }
     }
 

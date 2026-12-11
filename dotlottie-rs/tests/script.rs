@@ -341,6 +341,40 @@ fn loading_work_is_charged_to_the_budget() {
 }
 
 #[test]
+fn many_small_animations_fit_in_a_frame() {
+    let mut player = Player::new();
+    let mut buffer = vec![0u32; (SIZE * SIZE) as usize];
+    player
+        .set_sw_target(&mut buffer, SIZE, SIZE, SIZE, ColorSpace::ABGR8888)
+        .unwrap();
+    let file = std::fs::read("assets/animations/dotlottie/v2/multi_anim_theme.lottie").unwrap();
+    player.load_dotlottie_data(&file).unwrap();
+    // Thirty instances in one update: an animation costs by its size, so a
+    // crowd of small ones stays far from the budget of a call.
+    player
+        .script_load_data(&script(
+            r#"(data (i32.const 0) "rect")
+            (func (export "dl_init"))
+            (func (export "dl_update") (param f32)
+                (local $left i32)
+                (local.set $left (i32.const 30))
+                (loop $again
+                    (drop (call $add (call $root) (call $animation (i32.const 0) (i32.const 4))))
+                    (local.set $left (i32.sub (local.get $left) (i32.const 1)))
+                    (br_if $again (local.get $left))))"#,
+        ))
+        .unwrap();
+
+    player.tick(16.0).unwrap();
+    assert_eq!(player.script_error(), None);
+    let work = player.script_work();
+    assert!(
+        work > 30 * 20_000 && work < 10_000_000,
+        "thirty animations cost {work}"
+    );
+}
+
+#[test]
 fn a_crash_while_loading_leaves_a_clean_stage() {
     let mut stage = Stage::new();
     let result = stage.player.script_load_data(&script(&format!(
@@ -865,8 +899,10 @@ fn a_dotlottie_carries_its_script() {
             "/scripted.lottie"
         )))
         .unwrap();
-    assert!(!player.script_is_loaded(), "a script runs when asked to");
+    assert!(player.script_is_loaded(), "the initial script runs");
+    assert_eq!(player.script_error(), None);
     assert_eq!(player.script_load("missing"), Err(Error::NotFound));
+    assert!(player.script_is_loaded(), "a wrong id leaves it running");
 
     let manifest = player.manifest().unwrap();
     let scripts = manifest.scripts.as_ref().unwrap();
@@ -876,10 +912,17 @@ fn a_dotlottie_carries_its_script() {
 
     player.script_load(&initial).unwrap();
     assert!(player.script_is_loaded());
+    assert_eq!(
+        player.script_work(),
+        0,
+        "nothing is counted before an update"
+    );
     for _ in 0..30 {
         player.tick(16.0).unwrap();
     }
     assert_eq!(player.script_error(), None);
+    let work = player.script_work();
+    assert!(work > 0 && work < 50_000_000, "an update's work is counted");
     let _ = player.render();
     let drawn = buffer.iter().filter(|&&pixel| pixel >> 24 == 255).count();
     assert_eq!(drawn, buffer.len(), "the game paints its whole stage");

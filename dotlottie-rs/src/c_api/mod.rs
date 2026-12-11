@@ -3118,6 +3118,21 @@ pub unsafe extern "C" fn dotlottie_script_is_loaded(ptr: *mut Player) -> bool {
     }
 }
 
+/// How much of its budget the script's last update used: about the number
+/// of instructions it ran, whatever the machine. 0 without a script.
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_script_work(ptr: *mut Player) -> u64 {
+    #[cfg(not(feature = "script"))]
+    {
+        return 0;
+    }
+    #[cfg(feature = "script")]
+    {
+        ptr.as_ref().map_or(0, Player::script_work)
+    }
+}
+
 /// Tell the script about a pointer at `x`, `y` in canvas pixels.
 ///
 /// `kind`: 0 down, 1 up, 2 move, 3 enter, 4 exit. `id` tells apart the
@@ -3276,7 +3291,7 @@ mod script_tests {
                 dotlottie_load_dotlottie_data(player, file.as_ptr().cast(), file.len()),
                 DotLottieResult::Success
             );
-            assert!(!dotlottie_script_is_loaded(player));
+            assert!(dotlottie_script_is_loaded(player));
             assert_eq!(
                 dotlottie_script_load(player, c"missing".as_ptr()),
                 DotLottieResult::InvalidParameter
@@ -3286,6 +3301,7 @@ mod script_tests {
                 DotLottieResult::Success
             );
             assert!(dotlottie_script_is_loaded(player));
+            assert_eq!(dotlottie_script_work(player), 0);
             assert_eq!(
                 dotlottie_script_pointer(player, 2, 50.0, 50.0, 0),
                 DotLottieResult::Success

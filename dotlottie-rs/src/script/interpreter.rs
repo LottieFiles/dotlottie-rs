@@ -160,6 +160,7 @@ pub(crate) struct Script {
     animation: Option<TypedFunc<(u32, u32, u32), ()>>,
     machine: Option<TypedFunc<(u32, u32), ()>>,
     call_fuel: u64,
+    spent: u64,
     stopped: Option<Error>,
     seen: View,
 }
@@ -198,6 +199,7 @@ impl Script {
             machine: instance.get_typed_func(&store, "dl_machine").ok(),
             store,
             call_fuel: limits.call_fuel,
+            spent: 0,
             stopped: None,
             seen: view_of(player),
         })
@@ -262,6 +264,12 @@ impl Script {
             }
         }
         self.call(player, self.update, seconds);
+        let left = self.store.get_fuel().unwrap_or(self.call_fuel);
+        self.spent = self.call_fuel.saturating_sub(left);
+    }
+
+    pub(crate) fn spent(&self) -> u64 {
+        self.spent
     }
 
     pub(crate) fn key(&mut self, player: &mut Player, down: bool, key: &str) {

@@ -253,6 +253,16 @@ impl Player {
         &mut self,
         animation_id: &str,
     ) -> std::result::Result<crate::scene::NodeId, crate::scene::Error> {
+        self.scene_animation_sized(animation_id)
+            .map(|(node, _)| node)
+    }
+
+    /// The node, and how many bytes of animation were read to make it.
+    #[cfg(all(feature = "scene", feature = "dotlottie"))]
+    pub(crate) fn scene_animation_sized(
+        &mut self,
+        animation_id: &str,
+    ) -> std::result::Result<(crate::scene::NodeId, usize), crate::scene::Error> {
         use crate::scene::Error;
 
         let data = self
@@ -270,7 +280,7 @@ impl Player {
         let node = scene.animation_from(&data, resolver, audio)?;
         #[cfg(feature = "theming")]
         scene.set_source(node, animation_id)?;
-        Ok(node)
+        Ok((node, data.as_bytes().len()))
     }
 
     /// Loads an audio file of the loaded .lottie by name, such as `pop.mp3`, as
@@ -426,6 +436,13 @@ impl Player {
     #[cfg(feature = "script")]
     pub fn script_error(&self) -> Option<crate::script::Error> {
         self.script.as_ref().and_then(|script| script.stopped())
+    }
+
+    /// How much of its budget the script's last update used: about the
+    /// number of instructions it ran, whatever the machine.
+    #[cfg(feature = "script")]
+    pub fn script_work(&self) -> u64 {
+        self.script.as_ref().map_or(0, |script| script.spent())
     }
 
     /// The next message, log line or failure reported by the script.
@@ -1556,11 +1573,27 @@ impl Player {
             if self.autoplay {
                 let _ = self.play();
             }
+
+            #[cfg(feature = "script")]
+            self.run_initial_script();
         } else {
             self.event_queue.push(PlayerEvent::LoadError);
         }
 
         Ok(())
+    }
+
+    // The script a .lottie names as its first runs as the file opens.
+    #[cfg(feature = "script")]
+    fn run_initial_script(&mut self) {
+        let initial = self
+            .dotlottie_manager
+            .as_ref()
+            .and_then(|manager| manager.manifest().initial.as_ref())
+            .and_then(|initial| initial.script.clone());
+        if let Some(script_id) = initial {
+            let _ = self.script_load(&script_id);
+        }
     }
 
     #[cfg(feature = "dotlottie")]

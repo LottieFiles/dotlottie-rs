@@ -775,9 +775,15 @@ mod scripts {
         cargo(&sdk, &target_dir, "build", &flags, &[])?;
         let built = target_dir.join(TARGET).join("release/examples");
         for example in fs::read_dir(sdk.join("examples"))? {
-            let name = example?.path().with_extension("wasm");
-            let name = name.file_name().unwrap();
-            fs::copy(built.join(name), scripts.join(name))?;
+            let source = example?.path();
+            if source
+                .extension()
+                .is_some_and(|extension| extension == "rs")
+            {
+                let name = source.with_extension("wasm");
+                let name = name.file_name().unwrap();
+                fs::copy(built.join(name), scripts.join(name))?;
+            }
         }
 
         let (script, packed) = (

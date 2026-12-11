@@ -25,6 +25,9 @@ const MAX_MACHINE: usize = 256;
 
 // Fuel taken for work the engine cannot meter.
 const LOAD_COST: u64 = 2_000_000;
+// An animation costs by its size: about what reading it takes the host.
+const ANIMATION_COST: u64 = 20_000;
+const ANIMATION_BYTE_COST: u64 = 16;
 
 const BLENDS: [BlendMode; 17] = [
     BlendMode::Normal,
@@ -454,9 +457,12 @@ pub(super) fn animation(h: &mut Host, m: &mut Mem, ptr: u32, len: u32) -> u32 {
         h.fail(BAD_MEMORY);
         return NONE;
     };
-    h.charge += LOAD_COST;
-    let node = h.player().and_then(|player| player.scene_animation(name));
-    h.made(node)
+    let made = h
+        .player()
+        .and_then(|player| player.scene_animation_sized(name));
+    let bytes = made.as_ref().map_or(0, |&(_, bytes)| bytes as u64);
+    h.charge += ANIMATION_COST + bytes * ANIMATION_BYTE_COST;
+    h.made(made.map(|(node, _)| node))
 }
 
 pub(super) fn destroy(h: &mut Host, node: u32) -> i32 {

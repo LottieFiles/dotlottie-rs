@@ -147,6 +147,7 @@ pub(crate) struct Script {
     animation: Option<Function>,
     machine: Option<Function>,
     call_fuel: u64,
+    spent: u64,
     stopped: Option<Error>,
     seen: View,
 }
@@ -212,6 +213,7 @@ impl Script {
             animation: export("dl_animation"),
             machine: export("dl_machine"),
             call_fuel: limits.call_fuel,
+            spent: 0,
             state,
             stopped: None,
             seen: view_of(player),
@@ -295,6 +297,12 @@ impl Script {
         }
         let update = self.update.clone();
         self.call(player, update.as_ref(), &[seconds.into()]);
+        let budget = self.call_fuel.min(i64::MAX as u64) as i64;
+        self.spent = budget.saturating_sub(self.state.borrow().fuel()).max(0) as u64;
+    }
+
+    pub(crate) fn spent(&self) -> u64 {
+        self.spent
     }
 
     // Hands the script what its workers answered since the last update.

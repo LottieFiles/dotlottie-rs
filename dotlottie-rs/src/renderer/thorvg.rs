@@ -310,7 +310,11 @@ impl Renderer for TvgRenderer {
         }
     }
 
-    fn clear(&self) -> Result<(), TvgError> {
+    fn clear(&mut self) -> Result<(), TvgError> {
+        #[cfg(feature = "scene")]
+        if let Some(scene) = self.scene.as_mut() {
+            let _ = scene.set_main_paint(None);
+        }
         if let Some(raw_canvas) = self.raw_canvas {
             unsafe { tvg::tvg_canvas_remove(raw_canvas, ptr::null_mut()).into_result() }
         } else {
@@ -321,6 +325,15 @@ impl Renderer for TvgRenderer {
     fn push(&mut self, drawable: Drawable<Self>) -> Result<(), TvgError> {
         if let Some(raw_canvas) = self.raw_canvas {
             let raw_paint = match drawable {
+                #[cfg(feature = "scene")]
+                Drawable::Animation(animation) if self.scene.is_some() => {
+                    let scene = self.scene.as_mut().ok_or(TvgError::Unknown)?;
+                    scene
+                        .set_main_paint(Some(animation.raw_paint))
+                        .map_err(|_| TvgError::Unknown)?;
+                    unsafe { tvg::tvg_canvas_remove(raw_canvas, scene.anchor()) };
+                    scene.anchor()
+                }
                 Drawable::Animation(animation) => animation.raw_paint,
                 Drawable::Shape(shape) => shape.raw_shape,
             };
@@ -338,6 +351,10 @@ impl Renderer for TvgRenderer {
                 Drawable::Shape(shape) => shape.raw_shape,
             };
             let at_paint = match at {
+                #[cfg(feature = "scene")]
+                Drawable::Animation(_) if self.scene.is_some() => {
+                    self.scene.as_ref().ok_or(TvgError::Unknown)?.anchor()
+                }
                 Drawable::Animation(animation) => animation.raw_paint,
                 Drawable::Shape(shape) => shape.raw_shape,
             };
@@ -383,17 +400,6 @@ impl Renderer for TvgRenderer {
     #[cfg(feature = "scene")]
     fn scene_mut(&mut self) -> Option<&mut scene::Scene> {
         self.scene.as_mut()
-    }
-
-    #[cfg(feature = "scene")]
-    fn attach_scene(&mut self) -> Result<(), TvgError> {
-        let (Some(raw_canvas), Some(scene)) = (self.raw_canvas, self.scene.as_ref()) else {
-            return Ok(());
-        };
-        unsafe {
-            tvg::tvg_canvas_remove(raw_canvas, scene.anchor());
-            tvg::tvg_canvas_add(raw_canvas, scene.anchor()).into_result()
-        }
     }
 }
 

@@ -1,5 +1,5 @@
-//! Scene graph: draw generated shapes and other animations above the loaded
-//! animation, on the same canvas.
+//! Scene graph: the loaded animation, generated shapes and other animations
+//! composed on the same canvas.
 //!
 //! ```text
 //! cargo run --example scene
@@ -32,6 +32,7 @@ const SIZE: f32 = common::CANVAS_SIZE as f32;
 const CENTER: f32 = SIZE / 2.0;
 
 const PETALS: usize = 24;
+const MOONS: usize = 8;
 const BLOB_POINTS: usize = 9;
 
 const CAST: [(&str, f32); 9] = [
@@ -71,6 +72,13 @@ struct Card {
 }
 
 enum Demo {
+    Main {
+        behind: NodeId,
+        front: NodeId,
+        moons: [NodeId; MOONS],
+        porthole: NodeId,
+        clipped: bool,
+    },
     Procedural {
         blob: NodeId,
         petals: NodeId,
@@ -109,6 +117,7 @@ type Build = fn(&mut Player) -> Result<Demo>;
 
 // Name, the .lottie the player has loaded, and what builds the scene.
 const DEMOS: &[(&str, &[u8], Build)] = &[
+    ("main animation", EMOJIS, main_animation),
     ("procedural shapes", EMOJIS, procedural),
     ("compositing", EMOJIS, compositing),
     ("themes and slots", EMOJIS, themes),
@@ -152,7 +161,13 @@ fn fit(scene: &mut Scene, node: NodeId, side: f32, x: f32, y: f32) -> Result<()>
     )
 }
 
-// The scene draws above the main animation, so an opaque shape hides it.
+// A stage for the demos that do not show the main animation.
+fn empty_stage(scene: &mut Scene) -> Result<()> {
+    scene.set_visible(scene.main(), false)?;
+    backdrop(scene)
+}
+
+// Drawn below everything, the main animation included.
 fn backdrop(scene: &mut Scene) -> Result<()> {
     let shape = scene.shape()?;
     scene.append_rect(shape, 0.0, 0.0, SIZE, SIZE, 0.0)?;
@@ -165,12 +180,44 @@ fn backdrop(scene: &mut Scene) -> Result<()> {
             spread: Spread::Pad,
         },
     )?;
-    scene.add(scene.root(), shape)
+    scene.insert_below(shape, scene.main())
+}
+
+// The loaded animation is a node as well: it is moved, clipped and drawn
+// between other nodes while the player keeps playing it.
+fn main_animation(player: &mut Player) -> Result<Demo> {
+    let scene = scene(player)?;
+    let (root, main) = (scene.root(), scene.main());
+    backdrop(scene)?;
+
+    let behind = scene.group()?;
+    scene.insert_below(behind, main)?;
+    let front = scene.group()?;
+    scene.add(root, front)?;
+
+    let mut moons = [main; MOONS];
+    for (i, moon) in moons.iter_mut().enumerate() {
+        *moon = scene.shape()?;
+        scene.append_ellipse(*moon, 0.0, 0.0, 26.0, 26.0)?;
+        scene.set_fill(*moon, hue(i as f32 / MOONS as f32))?;
+    }
+
+    // A clip sits in the space of the node's parent, so it stays put while the animation bobs.
+    let porthole = scene.shape()?;
+    scene.append_ellipse(porthole, CENTER, CENTER, 120.0, 120.0)?;
+
+    Ok(Demo::Main {
+        behind,
+        front,
+        moons,
+        porthole,
+        clipped: false,
+    })
 }
 
 fn procedural(player: &mut Player) -> Result<Demo> {
     let scene = scene(player)?;
-    backdrop(scene)?;
+    empty_stage(scene)?;
     let root = scene.root();
     let centered = Affine::translation(CENTER, CENTER);
 
@@ -256,7 +303,7 @@ fn wobble(scene: &mut Scene, shape: NodeId, seconds: f32) -> Result<()> {
 }
 
 fn compositing(player: &mut Player) -> Result<Demo> {
-    backdrop(scene(player)?)?;
+    empty_stage(scene(player)?)?;
     let deck = scene(player)?.group()?;
 
     let mut cards = Vec::new();
@@ -296,7 +343,7 @@ fn compositing(player: &mut Player) -> Result<Demo> {
 // Nodes are not limited to the loaded file: these come from a second .lottie.
 fn themes(player: &mut Player) -> Result<Demo> {
     let scene = scene(player)?;
-    backdrop(scene)?;
+    empty_stage(scene)?;
     let root = scene.root();
 
     let pack = DotLottieManager::new(THEMED).map_err(|_| Error::InvalidData)?;
@@ -329,7 +376,7 @@ fn themes(player: &mut Player) -> Result<Demo> {
 
 // A node plays the audio files of the loaded .lottie, on its own clock.
 fn audio(player: &mut Player) -> Result<Demo> {
-    backdrop(scene(player)?)?;
+    empty_stage(scene(player)?)?;
     let id = player
         .manifest()
         .and_then(|manifest| manifest.animations.first())
@@ -353,7 +400,7 @@ fn audio(player: &mut Player) -> Result<Demo> {
 }
 
 fn mask(player: &mut Player) -> Result<Demo> {
-    backdrop(scene(player)?)?;
+    empty_stage(scene(player)?)?;
     let dim = player.scene_animation("star-eyes")?;
     let lit = player.scene_animation("star-eyes")?;
     let scene = scene(player)?;
@@ -423,6 +470,38 @@ fn blend(player: &mut Player) -> Result<Demo> {
 impl Demo {
     fn update(&self, scene: &mut Scene, seconds: f32, pointer: Option<(f32, f32)>) -> Result<()> {
         match self {
+            Demo::Main {
+                behind,
+                front,
+                moons,
+                ..
+            } => {
+                scene.set_transform(
+                    scene.main(),
+                    Affine::translation(-CENTER, -CENTER)
+                        .then(Affine::rotation(10.0 * (seconds * 0.9).sin()))
+                        .then(Affine::scale(0.6, 0.6))
+                        .then(Affine::translation(
+                            CENTER,
+                            CENTER + 12.0 * (seconds * 1.7).sin(),
+                        )),
+                )?;
+                // Each moon passes in front of the animation, then behind it.
+                for (i, moon) in moons.iter().enumerate() {
+                    let angle = seconds * 1.2 + i as f32 / MOONS as f32 * TAU;
+                    let depth = angle.sin();
+                    let scale = 0.8 + 0.35 * depth;
+                    scene.set_transform(
+                        *moon,
+                        Affine::scale(scale, scale).then(Affine::translation(
+                            CENTER + 215.0 * angle.cos(),
+                            CENTER + 70.0 * depth,
+                        )),
+                    )?;
+                    scene.add(if depth > 0.0 { *front } else { *behind }, *moon)?;
+                }
+                Ok(())
+            }
             Demo::Procedural {
                 blob,
                 petals,
@@ -481,6 +560,17 @@ impl Demo {
                 Ok(())
             }
         }
+    }
+
+    fn set_clipped(&mut self, scene: &mut Scene, value: bool) -> Result<()> {
+        let Demo::Main {
+            porthole, clipped, ..
+        } = self
+        else {
+            return Ok(());
+        };
+        *clipped = value;
+        scene.set_clip(scene.main(), value.then_some(*porthole))
     }
 
     fn set_paused(&mut self, scene: &mut Scene, value: bool) -> Result<()> {
@@ -612,9 +702,9 @@ impl App {
         }
 
         let built = build(player);
-        // Only the last demo shows the main animation.
+        // The player's own animation rests while it is hidden.
         let _ = match built {
-            Ok(Demo::Blend { .. }) => player.play(),
+            Ok(Demo::Main { .. } | Demo::Blend { .. }) => player.play(),
             _ => player.pause(),
         };
         self.demo = self.report(built);
@@ -634,6 +724,15 @@ impl App {
         };
 
         let outcome = match *demo {
+            Demo::Main { clipped, .. } => {
+                let mut value = clipped;
+                ui.checkbox(&mut value, "clipped");
+                if value == clipped {
+                    Ok(())
+                } else {
+                    demo.set_clipped(scene, value)
+                }
+            }
             Demo::Procedural { .. } => {
                 ui.label("Paths, dashes and trims rebuilt every frame.");
                 Ok(())

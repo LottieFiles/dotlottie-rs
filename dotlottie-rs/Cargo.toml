@@ -29,10 +29,11 @@ crate-type = ["rlib"]
 
 [features]
 default = ["dotlottie", "state-machines", "theming", "tvg-cpu", "tvg-png", "tvg-jpg", "tvg-webp", "tvg-ttf", "tvg-lottie-expressions", "tvg-threads"]
-dev = ["tvg", "scene", "tvg-cpu", "tvg-lottie-expressions", "tvg-threads", "tvg-png", "tvg-jpg", "tvg-webp", "tvg-gif", "tvg-ttf", "tvg-otf", "c_api"]
+dev = ["tvg", "scene", "script", "tvg-cpu", "tvg-lottie-expressions", "tvg-threads", "tvg-png", "tvg-jpg", "tvg-webp", "tvg-gif", "tvg-ttf", "tvg-otf", "c_api"]
 c_api = ["dep:bitflags", "dep:cbindgen"]
 tvg = []
 scene = ["tvg"]
+script = ["scene", "dotlottie", "theming", "dep:wasmi", "web-sys/Blob", "web-sys/BlobPropertyBag", "web-sys/MessageEvent", "web-sys/Url", "web-sys/Worker"]
 tvg-log = []
 tvg-cpu = ["tvg"]
 tvg-wg = ["tvg"]
@@ -70,6 +71,7 @@ bitflags = { version = "2.6", optional = true }
 ndk-context = { version = "0.1", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wasmi = { version = "2", optional = true, default-features = false, features = ["std", "stable", "validate", "auto-dispatch", "simd"] }
 rodio = { version = "0.23", optional = true, default-features = false, features = ["playback", "mp3"] }
 
 [target.wasm32-unknown-unknown.dependencies]
@@ -106,6 +108,8 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 dotlottie-rs = { path = ".", features = ["dev"] }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+wat = "1"
+wasmparser = "0.228"
 winit = "0.30"
 glutin = "0.32"
 glutin-winit = "0.5"
@@ -122,6 +126,11 @@ required-features = ["theming"]
 [[example]]
 name = "scene"
 required-features = ["scene", "dotlottie"]
+test = true
+
+[[example]]
+name = "script"
+required-features = ["script"]
 test = true
 
 [[example]]

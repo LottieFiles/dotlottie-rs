@@ -362,7 +362,7 @@ pub trait Renderer: Sized + 'static {
         target_type: WgpuTargetType,
     ) -> Result<(), Self::Error>;
 
-    fn clear(&self) -> Result<(), Self::Error>;
+    fn clear(&mut self) -> Result<(), Self::Error>;
 
     fn push(&mut self, drawable: Drawable<Self>) -> Result<(), Self::Error>;
 
@@ -387,11 +387,5 @@ pub trait Renderer: Sized + 'static {
     #[cfg(feature = "scene")]
     fn scene_mut(&mut self) -> Option<&mut super::scene::Scene> {
         None
-    }
-
-    /// Puts the scene above everything pushed so far.
-    #[cfg(feature = "scene")]
-    fn attach_scene(&mut self) -> Result<(), Self::Error> {
-        Ok(())
     }
 }

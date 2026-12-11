@@ -1226,6 +1226,9 @@ impl<'a> StateMachineEngine<'a> {
     }
 
     fn observe_on_state_entered(&mut self, state: DotString) {
+        #[cfg(feature = "script")]
+        self.player
+            .script_hear_machine(crate::script::MachineEvent::StateEntered, state.as_str());
         self.event_queue
             .push(StateMachineEvent::StateEntered { state });
     }
@@ -1249,6 +1252,9 @@ impl<'a> StateMachineEngine<'a> {
     }
 
     pub fn observe_custom_event(&mut self, message: &str) {
+        #[cfg(feature = "script")]
+        self.player
+            .script_hear_machine(crate::script::MachineEvent::Message, message);
         let message = self.str_interner.intern(message);
         self.event_queue
             .push(StateMachineEvent::CustomEvent { message });
@@ -1343,6 +1349,9 @@ impl<'a> StateMachineEngine<'a> {
     pub fn tick(&mut self, dt: f32) -> Result<bool, crate::player::Error> {
         let ticked = self.player.tick(dt);
 
+        #[cfg(feature = "script")]
+        self.obey_script();
+
         self.check_completion();
 
         if self.status == StateMachineEngineStatus::Tweening
@@ -1385,6 +1394,28 @@ impl<'a> StateMachineEngine<'a> {
         }
 
         ticked
+    }
+
+    // Applies what the script asked for during the tick.
+    #[cfg(feature = "script")]
+    fn obey_script(&mut self) {
+        use crate::script::MachineCommand;
+        for command in self.player.script_machine_commands() {
+            match command {
+                MachineCommand::Number(name, value) => {
+                    self.set_numeric_input(&name, value, true, false);
+                }
+                MachineCommand::Boolean(name, value) => {
+                    self.set_boolean_input(&name, value, true, false);
+                }
+                MachineCommand::Text(name, value) => {
+                    self.set_string_input(&name, &value, true, false);
+                }
+                MachineCommand::Fire(name) => {
+                    let _ = self.fire(&name, true);
+                }
+            }
+        }
     }
 
     fn elapsed_time_increment(&mut self, dt: f32) {

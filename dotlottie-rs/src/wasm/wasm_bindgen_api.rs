@@ -850,6 +850,75 @@ impl DotLottiePlayerWasm {
 
     // ── Events ────────────────────────────────────────────────────────────────
 
+    /// Run the script `id` of the loaded .lottie file.
+    #[cfg(feature = "script")]
+    pub fn script_load(&mut self, id: &str) -> bool {
+        self.player.script_load(id).is_ok()
+    }
+
+    /// Run a script from the bytes of a WebAssembly module.
+    #[cfg(feature = "script")]
+    pub fn script_load_data(&mut self, data: &[u8]) -> bool {
+        self.player.script_load_data(data).is_ok()
+    }
+
+    /// Stop the script and remove everything it made.
+    #[cfg(feature = "script")]
+    pub fn script_unload(&mut self) {
+        self.player.script_unload();
+    }
+
+    #[cfg(feature = "script")]
+    pub fn script_is_loaded(&self) -> bool {
+        self.player.script_is_loaded()
+    }
+
+    /// Tell the script about a pointer at `x`, `y` in canvas pixels.
+    /// `kind`: 0 down, 1 up, 2 move, 3 enter, 4 exit.
+    #[cfg(feature = "script")]
+    pub fn script_pointer(&mut self, kind: u32, x: f32, y: f32, id: u32) -> bool {
+        use crate::script::PointerKind;
+        let kind = match kind {
+            0 => PointerKind::Down,
+            1 => PointerKind::Up,
+            2 => PointerKind::Move,
+            3 => PointerKind::Enter,
+            4 => PointerKind::Exit,
+            _ => return false,
+        };
+        self.player.script_pointer(kind, x, y, id);
+        true
+    }
+
+    /// Tell the script a key went down or up; pass `KeyboardEvent.key`.
+    #[cfg(feature = "script")]
+    pub fn script_key(&mut self, down: bool, key: &str) {
+        self.player.script_key(down, key);
+    }
+
+    /// Send the script a message.
+    #[cfg(feature = "script")]
+    pub fn script_send(&mut self, message: &str) {
+        self.player.script_send(message);
+    }
+
+    /// Poll the next event of the script. Returns `null` if none is waiting,
+    /// otherwise an object with a `type` of `Message`, `Log` or `Stopped`
+    /// and its `text`.
+    #[cfg(feature = "script")]
+    pub fn script_poll_event(&mut self) -> JsValue {
+        use crate::script::ScriptEvent;
+        let (kind, text) = match self.player.script_poll_event() {
+            Some(ScriptEvent::Message(text)) => ("Message", text),
+            Some(ScriptEvent::Log(text)) => ("Log", text),
+            Some(ScriptEvent::Stopped(error)) => ("Stopped", error.to_string()),
+            None => return JsValue::null(),
+        };
+        let event = js_obj_with_type(kind);
+        set_str(&event, "text", &text);
+        event.into()
+    }
+
     /// Poll the next player event.  Returns `null` if the queue is empty,
     /// otherwise a plain JS object with a `type` string field and optional
     /// payload fields (`frameNo`, `loopCount`).

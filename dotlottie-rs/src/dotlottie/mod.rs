@@ -83,6 +83,14 @@ impl DotLottieManager {
         String::from_utf8(content.into_owned()).map_err(|_| Error::InvalidUtf8Error)
     }
 
+    /// The WebAssembly module of the script `script_id`.
+    #[inline]
+    #[cfg(feature = "script")]
+    pub fn get_script(&self, script_id: &str) -> Result<Vec<u8>, Error> {
+        let path = format!("w/{script_id}.wasm");
+        Ok(Self::read_file(&self.archive, &path)?.into_owned())
+    }
+
     #[inline]
     pub fn manifest(&self) -> &Manifest {
         &self.manifest

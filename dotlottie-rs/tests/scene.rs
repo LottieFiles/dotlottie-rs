@@ -1,5 +1,6 @@
 use dotlottie_rs::scene::{
     Affine, BlendMode, ColorStop, Error, Gradient, MaskMode, NodeId, NodeKind, Scene, Spread,
+    TextWrap,
 };
 use dotlottie_rs::{ColorSlot, ColorSpace, Mode, Player, Rgba, Segment, SlotType};
 use std::collections::BTreeMap;
@@ -277,7 +278,7 @@ fn handles_are_checked() {
     let group = stage.scene().group().unwrap();
     let inner = stage.scene().group().unwrap();
     let shape = stage.scene().shape().unwrap();
-    assert_eq!(stage.scene().len(), 4);
+    assert_eq!(stage.scene().len(), 5);
 
     assert_eq!(stage.scene().add(shape, group), Err(Error::WrongKind));
     assert_eq!(
@@ -648,4 +649,449 @@ fn players_with_linked_nodes_drop_cleanly() {
         stage.show(group);
         let _ = stage.pixel(1.0, 1.0);
     }
+}
+
+#[test]
+fn the_main_animation_is_a_node() {
+    let mut stage = Stage::new();
+    let load = |stage: &mut Stage, json: &str| {
+        stage
+            .player
+            .load_animation_data(&CString::new(json).unwrap())
+            .unwrap();
+    };
+    load(&mut stage, SLOTTED_BLUE);
+    let main = stage.scene().main();
+    assert_eq!(stage.scene().kind(main), Ok(NodeKind::Animation));
+    assert_eq!(stage.pixel(75.0, 75.0), BLUE_PX);
+
+    stage
+        .scene()
+        .set_transform(main, Affine::scale(0.5, 0.5))
+        .unwrap();
+    assert_eq!(stage.pixel(25.0, 25.0), BLUE_PX);
+    assert_eq!(stage.pixel(75.0, 75.0), CLEAR);
+
+    stage.scene().set_visible(main, false).unwrap();
+    assert_eq!(stage.pixel(25.0, 25.0), CLEAR);
+    stage.scene().set_visible(main, true).unwrap();
+
+    // Other nodes go above it, or below.
+    let rect = stage.rect(0.0, 0.0, 100.0, 100.0, RED);
+    stage.show(rect);
+    assert_eq!(stage.pixel(25.0, 25.0), RED_PX);
+    stage.scene().insert_below(rect, main).unwrap();
+    assert_eq!(stage.pixel(25.0, 25.0), BLUE_PX);
+    assert_eq!(stage.pixel(75.0, 75.0), RED_PX);
+
+    let mask = stage.rect(0.0, 0.0, 10.0, 10.0, WHITE);
+    stage
+        .scene()
+        .set_mask(main, Some((mask, MaskMode::Alpha)))
+        .unwrap();
+    assert_eq!(stage.pixel(5.0, 5.0), BLUE_PX);
+    assert_eq!(stage.pixel(25.0, 25.0), RED_PX);
+
+    // Another animation takes the same place and look.
+    load(&mut stage, FADING_BLUE);
+    assert_eq!(stage.scene().main(), main);
+    assert_eq!(stage.pixel(5.0, 5.0), BLUE_PX);
+    assert_eq!(stage.pixel(25.0, 25.0), RED_PX);
+    stage.scene().set_mask(main, None).unwrap();
+    stage.player.set_frame(29.0).unwrap();
+    assert_eq!(stage.pixel(25.0, 25.0), RED_PX, "the player drives it");
+
+    let scene = stage.scene();
+    assert_eq!(scene.play(main), Err(Error::MainAnimation));
+    assert_eq!(scene.total_frames(main), Err(Error::MainAnimation));
+    assert_eq!(scene.reset_slots(main), Err(Error::MainAnimation));
+    assert_eq!(scene.destroy(main), Err(Error::InvalidArgument));
+    assert_eq!(scene.add(main, rect), Err(Error::WrongKind));
+
+    stage.player.set_frame(0.0).unwrap();
+    stage.scene().clear();
+    assert_eq!(stage.scene().len(), 2);
+    assert_eq!(stage.scene().main(), main);
+    assert_eq!(stage.pixel(75.0, 75.0), BLUE_PX);
+}
+
+#[test]
+fn the_main_animation_can_leave_the_tree() {
+    let mut stage = Stage::new();
+    stage
+        .player
+        .load_animation_data(&CString::new(SLOTTED_BLUE).unwrap())
+        .unwrap();
+    let (root, main) = (stage.scene().root(), stage.scene().main());
+
+    stage.scene().detach(main).unwrap();
+    assert_eq!(stage.pixel(50.0, 50.0), CLEAR);
+
+    let group = stage.scene().group().unwrap();
+    stage
+        .scene()
+        .set_transform(group, Affine::translation(50.0, 0.0))
+        .unwrap();
+    stage.scene().add(group, main).unwrap();
+    stage.show(group);
+    assert_eq!(stage.pixel(25.0, 50.0), CLEAR);
+    assert_eq!(stage.pixel(75.0, 50.0), BLUE_PX);
+
+    // As the mask of another node, it is not drawn itself.
+    stage.scene().detach(main).unwrap();
+    stage
+        .scene()
+        .set_transform(main, Affine::scale(0.5, 0.5))
+        .unwrap();
+    let rect = stage.rect(0.0, 0.0, 100.0, 100.0, RED);
+    stage.show(rect);
+    stage
+        .scene()
+        .set_mask(rect, Some((main, MaskMode::Alpha)))
+        .unwrap();
+    assert_eq!(stage.pixel(25.0, 25.0), RED_PX);
+    assert_eq!(stage.pixel(75.0, 75.0), CLEAR);
+    assert_eq!(stage.scene().add(root, main), Err(Error::InUse));
+
+    stage
+        .player
+        .load_animation_data(&CString::new(FADING_BLUE).unwrap())
+        .unwrap();
+    assert_eq!(stage.pixel(25.0, 25.0), RED_PX);
+
+    // Destroying the node it masks frees it, and a player drops cleanly either way.
+    let other = Stage::new();
+    stage.scene().destroy(rect).unwrap();
+    stage.scene().add(root, main).unwrap();
+    stage.scene().set_transform(main, Affine::IDENTITY).unwrap();
+    assert_eq!(stage.pixel(75.0, 75.0), BLUE_PX);
+    drop(other);
+
+    let mut masked = Stage::new();
+    let main = masked.scene().main();
+    let rect = masked.rect(0.0, 0.0, 10.0, 10.0, RED);
+    masked.show(rect);
+    masked.scene().detach(main).unwrap();
+    masked
+        .scene()
+        .set_mask(rect, Some((main, MaskMode::Alpha)))
+        .unwrap();
+    let _ = masked.pixel(1.0, 1.0);
+}
+
+#[test]
+fn a_whole_path_is_appended_at_once() {
+    let mut stage = Stage::new();
+    let scene = stage.scene();
+    let shape = scene.shape().unwrap();
+    // A triangle, then a square with cubic sides.
+    scene
+        .append_path(shape, &[1, 2, 2, 0], &[10.0, 10.0, 90.0, 10.0, 50.0, 90.0])
+        .unwrap();
+    scene.set_fill(shape, RED).unwrap();
+    stage.show(shape);
+    assert_eq!(stage.pixel(50.0, 30.0), RED_PX);
+    assert_eq!(stage.pixel(12.0, 80.0), CLEAR);
+
+    let scene = stage.scene();
+    assert_eq!(
+        scene.append_path(shape, &[1, 2], &[0.0, 0.0]),
+        Err(Error::InvalidArgument),
+        "points must match the commands"
+    );
+    assert_eq!(
+        scene.append_path(shape, &[7], &[]),
+        Err(Error::InvalidArgument)
+    );
+    assert_eq!(scene.append_path(shape, &[], &[]), Ok(()));
+    let long = vec![2u8; 70_000];
+    let points = vec![0.0f32; 140_000];
+    assert_eq!(
+        scene.append_path(shape, &long, &points),
+        Err(Error::LimitReached)
+    );
+}
+
+#[test]
+fn nodes_are_measured_and_hit_in_scene_units() {
+    let mut stage = Stage::new();
+    let low = stage.rect(10.0, 10.0, 40.0, 40.0, RED);
+    let high = stage.rect(0.0, 0.0, 20.0, 20.0, GREEN);
+    let scene = stage.scene();
+    let group = scene.group().unwrap();
+    let root = scene.root();
+    scene.add(root, low).unwrap();
+    scene.add(root, group).unwrap();
+    scene.add(group, high).unwrap();
+    scene
+        .set_transform(group, Affine::translation(30.0, 30.0))
+        .unwrap();
+
+    assert_eq!(scene.bounds(low).unwrap(), Some([10.0, 10.0, 40.0, 40.0]));
+    assert_eq!(scene.bounds(high).unwrap(), Some([30.0, 30.0, 20.0, 20.0]));
+    assert_eq!(scene.bounds(group).unwrap(), Some([30.0, 30.0, 20.0, 20.0]));
+    let empty = scene.shape().unwrap();
+    assert_eq!(scene.bounds(empty).unwrap(), None);
+
+    assert_eq!(scene.hit(15.0, 15.0), Some(low));
+    assert_eq!(scene.hit(40.0, 40.0), Some(high), "the topmost node wins");
+    let main = scene.main();
+    assert_eq!(
+        scene.hit(80.0, 80.0),
+        Some(main),
+        "the animation fills the stage"
+    );
+    assert_eq!(scene.hit(150.0, 80.0), None);
+    assert_eq!(scene.parent(high).unwrap(), Some(group));
+    assert_eq!(scene.parent(group).unwrap(), Some(root));
+    assert_eq!(scene.parent(root).unwrap(), None);
+
+    scene.set_visible(group, false).unwrap();
+    assert_eq!(
+        scene.hit(40.0, 40.0),
+        Some(low),
+        "hidden nodes are passed over"
+    );
+    scene.set_visible(group, true).unwrap();
+
+    // A node's box turns with it: a square turned 45 degrees about its center.
+    let turned = Affine::translation(-10.0, -10.0)
+        .then(Affine::rotation(45.0))
+        .then(Affine::translation(70.0, 70.0));
+    scene.set_transform(group, turned).unwrap();
+    assert!(scene.contains(high, 70.0, 70.0).unwrap());
+    assert!(
+        scene.contains(high, 70.0, 58.0).unwrap(),
+        "inside the turned corner"
+    );
+    assert!(
+        !scene.contains(high, 61.0, 61.0).unwrap(),
+        "inside the upright box only"
+    );
+    assert_eq!(
+        scene.contains(NodeId::from_bits(999), 0.0, 0.0),
+        Err(Error::InvalidNode)
+    );
+}
+
+#[test]
+fn text_is_drawn_and_measured() {
+    let mut stage = Stage::new();
+    let scene = stage.scene();
+    let text = scene.text().unwrap();
+    assert_eq!(scene.kind(text).unwrap(), NodeKind::Text);
+    assert_eq!(scene.bounds(text).unwrap(), None, "no text yet");
+
+    scene.set_text(text, "HHHH").unwrap();
+    scene.set_font_size(text, 40.0).unwrap();
+    scene.set_fill(text, RED).unwrap();
+    scene
+        .set_transform(text, Affine::translation(10.0, 20.0))
+        .unwrap();
+    stage.show(text);
+
+    let [x, y, width, height] = stage.scene().bounds(text).unwrap().expect("text has a box");
+    assert!(
+        (9.0..16.0).contains(&x) && (18.0..34.0).contains(&y),
+        "{x} {y}"
+    );
+    assert!(width > 40.0 && height > 15.0, "{width} {height}");
+    let mut red = 0;
+    for step in 0..40 {
+        let px = x + width * (step as f32 + 0.5) / 40.0;
+        if stage.pixel(px, y + height / 2.0) == RED_PX {
+            red += 1;
+        }
+    }
+    assert!(red > 5, "the glyphs are filled: {red}");
+
+    // Centering moves the text left of its origin by half its width.
+    let scene = stage.scene();
+    scene.set_text_align(text, 0.5, 0.0).unwrap();
+    let centered = scene.bounds(text).unwrap().unwrap();
+    assert!(
+        (centered[0] - (x - width / 2.0)).abs() < 5.0,
+        "{centered:?}"
+    );
+
+    // A narrow box wraps the words onto more lines.
+    scene.set_text_align(text, 0.0, 0.0).unwrap();
+    scene.set_text(text, "HH HH HH HH").unwrap();
+    let one_line = scene.bounds(text).unwrap().unwrap();
+    scene.set_text_box(text, 70.0, 0.0, TextWrap::Word).unwrap();
+    let wrapped = scene.bounds(text).unwrap().unwrap();
+    assert!(wrapped[3] > one_line[3] * 1.5, "{one_line:?} {wrapped:?}");
+    assert!(wrapped[2] < one_line[2]);
+
+    assert_eq!(
+        scene.set_font(text, Some("no such font")),
+        Err(Error::InvalidData)
+    );
+    assert_eq!(scene.set_font(text, None), Ok(()));
+    assert_eq!(scene.set_font_size(text, 0.0), Err(Error::InvalidArgument));
+    assert_eq!(scene.set_text(text, "a\0b"), Err(Error::InvalidArgument));
+    let shape = scene.shape().unwrap();
+    assert_eq!(scene.set_text(shape, "x"), Err(Error::WrongKind));
+    assert_eq!(
+        scene.append_rect(text, 0.0, 0.0, 1.0, 1.0, 0.0),
+        Err(Error::WrongKind)
+    );
+    scene.destroy(text).unwrap();
+    assert_eq!(scene.set_text(text, "x"), Err(Error::InvalidNode));
+}
+
+#[test]
+fn images_of_a_dotlottie_become_nodes() {
+    let mut player = Player::new();
+    let mut buffer = vec![0u32; (SIZE * SIZE) as usize];
+    player
+        .set_sw_target(&mut buffer, SIZE, SIZE, SIZE, ColorSpace::ABGR8888)
+        .unwrap();
+    player
+        .load_dotlottie_data(include_bytes!(
+            "../assets/animations/dotlottie/v2/image.lottie"
+        ))
+        .unwrap();
+
+    let image = player.scene_image("image_0.png").unwrap();
+    assert_eq!(player.scene_image("missing.png"), Err(Error::InvalidData));
+    let scene = player.scene_mut().unwrap();
+    assert_eq!(scene.kind(image).unwrap(), NodeKind::Image);
+    let (width, height) = scene.image_size(image).unwrap();
+    assert!(width > 0.0 && height > 0.0);
+
+    let root = scene.root();
+    let main = scene.main();
+    scene.set_visible(main, false).unwrap();
+    scene.add(root, image).unwrap();
+    // The stage of this file is 1080 units wide.
+    scene.set_image_size(image, 500.0, 400.0).unwrap();
+    scene
+        .set_transform(image, Affine::translation(50.0, 50.0))
+        .unwrap();
+    let bounds = scene.bounds(image).unwrap().unwrap();
+    for (got, want) in bounds.iter().zip([50.0, 50.0, 500.0, 400.0]) {
+        assert!((got - want).abs() < 0.01, "{bounds:?}");
+    }
+    assert_eq!(scene.hit(300.0, 300.0), Some(image));
+    assert_eq!(scene.image(b"not an image"), Err(Error::InvalidData));
+    assert_eq!(
+        scene.set_image_size(image, 0.0, 1.0),
+        Err(Error::InvalidArgument)
+    );
+
+    player.render().unwrap();
+    let drawn = buffer.iter().filter(|&&pixel| pixel >> 24 != 0).count();
+    assert!(drawn > 2000, "the image is drawn: {drawn}");
+}
+
+#[test]
+fn a_whole_tree_is_destroyed_at_once() {
+    let mut stage = Stage::new();
+    let leaf = stage.rect(0.0, 0.0, 10.0, 10.0, RED);
+    let clip = stage.rect(0.0, 0.0, 5.0, 5.0, RED);
+    let other = stage.rect(50.0, 50.0, 10.0, 10.0, GREEN);
+    let scene = stage.scene();
+    let (outer, inner) = (scene.group().unwrap(), scene.group().unwrap());
+    let (root, main) = (scene.root(), scene.main());
+    scene.add(root, outer).unwrap();
+    scene.add(outer, inner).unwrap();
+    scene.add(inner, leaf).unwrap();
+    scene.set_clip(inner, Some(clip)).unwrap();
+    scene.add(outer, main).unwrap();
+    scene.add(root, other).unwrap();
+    assert_eq!(scene.len(), 7);
+
+    scene.destroy_tree(outer).unwrap();
+    assert_eq!(
+        scene.len(),
+        3,
+        "the root, the main animation and the other shape"
+    );
+    for gone in [outer, inner, leaf, clip] {
+        assert_eq!(scene.kind(gone), Err(Error::InvalidNode));
+    }
+    assert_eq!(
+        scene.parent(main).unwrap(),
+        None,
+        "the main animation is let go"
+    );
+    assert_eq!(scene.destroy_tree(root), Err(Error::InvalidArgument));
+    assert_eq!(stage.pixel(55.0, 55.0), GREEN_PX);
+    assert_eq!(stage.pixel(5.0, 5.0), CLEAR);
+}
+
+#[test]
+fn a_node_scaled_to_nothing_comes_back() {
+    let mut stage = Stage::new();
+    let scene = stage.scene();
+    let (group, shape) = (scene.group().unwrap(), scene.shape().unwrap());
+    scene.append_rect(shape, 0.0, 0.0, 40.0, 40.0, 0.0).unwrap();
+    let stops = [
+        ColorStop {
+            offset: 0.0,
+            color: RED,
+        },
+        ColorStop {
+            offset: 1.0,
+            color: BLUE,
+        },
+    ];
+    scene
+        .set_fill_gradient(
+            shape,
+            &Gradient::Linear {
+                start: [0.0, 0.0],
+                end: [40.0, 0.0],
+                stops: &stops,
+                spread: Spread::Pad,
+            },
+        )
+        .unwrap();
+    let root = scene.root();
+    // Collapsed before it is ever in the tree, as an entrance animation does.
+    scene.set_transform(group, Affine::scale(0.0, 0.0)).unwrap();
+    scene.add(group, shape).unwrap();
+    scene.add(root, group).unwrap();
+    assert_eq!(stage.pixel(20.0, 20.0), CLEAR);
+    stage
+        .scene()
+        .set_transform(group, Affine::IDENTITY)
+        .unwrap();
+    let (red, _, blue, alpha) = stage.pixel(20.0, 20.0);
+    assert!(
+        red > 100 && blue > 100 && alpha == 255,
+        "{red} {blue} {alpha}"
+    );
+}
+
+#[test]
+fn animation_nodes_report_loops_and_completion() {
+    use dotlottie_rs::scene::PlaybackEvent;
+    let mut stage = Stage::new();
+    let data = CString::new(FADING_BLUE).unwrap();
+    let (looping, once) = {
+        let scene = stage.scene();
+        let looping = scene.animation(&data, None).unwrap();
+        let once = scene.animation(&data, None).unwrap();
+        scene.set_loop(looping, true).unwrap();
+        scene.play(looping).unwrap();
+        scene.play(once).unwrap();
+        (looping, once)
+    };
+    assert_eq!(stage.scene().poll_event(), None);
+
+    // The animation lasts a second.
+    for _ in 0..25 {
+        let _ = stage.player.tick(100.0);
+    }
+    let events: Vec<_> = std::iter::from_fn(|| stage.scene().poll_event()).collect();
+    assert_eq!(
+        events,
+        [
+            (looping, PlaybackEvent::Loop(1)),
+            (once, PlaybackEvent::Complete),
+            (looping, PlaybackEvent::Loop(2)),
+        ]
+    );
 }

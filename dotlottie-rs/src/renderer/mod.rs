@@ -267,6 +267,23 @@ struct LottieRendererImpl<R: Renderer> {
     default_slots: BTreeMap<String, SlotType>,
 }
 
+// With a scene, its anchor carries the layout for the animation and every other node.
+#[cfg_attr(not(feature = "scene"), allow(unused_variables))]
+fn place<R: Renderer>(
+    renderer: &mut R,
+    animation: &mut R::Animation,
+    matrix: &[f32; 9],
+) -> Result<(), Error> {
+    #[cfg(feature = "scene")]
+    if let Some(scene) = renderer.scene_mut() {
+        scene.set_anchor_transform(matrix);
+        return animation
+            .set_transform(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+            .map_err(into_lottie::<R>);
+    }
+    animation.set_transform(matrix).map_err(into_lottie::<R>)
+}
+
 impl<R: Renderer> LottieRendererImpl<R> {
     fn clear(&mut self) -> Result<(), Error> {
         if self.animation.is_some() || self.background_shape.is_some() {
@@ -347,15 +364,7 @@ impl<R: Renderer> LottieRendererImpl<R> {
         );
 
         let combined_matrix = multiply_matrices(&self.user_transform, &layout_matrix);
-
-        animation
-            .set_transform(&combined_matrix)
-            .map_err(into_lottie::<R>)?;
-
-        #[cfg(feature = "scene")]
-        if let Some(scene) = self.renderer.scene_mut() {
-            scene.set_anchor_transform(&combined_matrix);
-        }
+        place(&mut self.renderer, animation, &combined_matrix)?;
 
         self.updated = true;
 
@@ -390,9 +399,6 @@ impl<R: Renderer> LottieRendererImpl<R> {
         self.renderer
             .push(Drawable::Animation(animation))
             .map_err(into_lottie::<R>)?;
-
-        #[cfg(feature = "scene")]
-        self.renderer.attach_scene().map_err(into_lottie::<R>)?;
 
         Ok(())
     }
@@ -472,15 +478,8 @@ impl<R: Renderer> LottieRendererImpl<R> {
         );
 
         let combined_matrix = multiply_matrices(&self.user_transform, &layout_matrix);
-
-        self.get_animation_mut()?
-            .set_transform(&combined_matrix)
-            .map_err(into_lottie::<R>)?;
-
-        #[cfg(feature = "scene")]
-        if let Some(scene) = self.renderer.scene_mut() {
-            scene.set_anchor_transform(&combined_matrix);
-        }
+        let animation = self.animation.as_mut().ok_or(Error::AnimationNotLoaded)?;
+        place(&mut self.renderer, animation, &combined_matrix)?;
 
         self.updated = true;
         Ok(())

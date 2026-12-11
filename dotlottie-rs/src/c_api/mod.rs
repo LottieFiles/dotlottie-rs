@@ -3028,6 +3028,309 @@ mod sw_target_tests {
     }
 }
 
+// ============================================================================
+// SCRIPT C API
+// ============================================================================
+
+#[cfg(feature = "script")]
+fn script_result(result: Result<(), crate::script::Error>) -> DotLottieResult {
+    match result {
+        Ok(()) => DotLottieResult::Success,
+        Err(crate::script::Error::NotFound) => DotLottieResult::InvalidParameter,
+        Err(_) => DotLottieResult::Error,
+    }
+}
+
+/// Run the script `script_id` of the loaded .lottie file. A script that is
+/// already running is unloaded first.
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_script_load(
+    ptr: *mut Player,
+    script_id: *const c_char,
+) -> DotLottieResult {
+    #[cfg(not(feature = "script"))]
+    {
+        return DotLottieResult::FeatureNotEnabled;
+    }
+    #[cfg(feature = "script")]
+    {
+        let (Some(player), false) = (ptr.as_mut(), script_id.is_null()) else {
+            return DotLottieResult::InvalidParameter;
+        };
+        match CStr::from_ptr(script_id).to_str() {
+            Ok(id) => script_result(player.script_load(id)),
+            Err(_) => DotLottieResult::InvalidParameter,
+        }
+    }
+}
+
+/// Run a script from the bytes of a WebAssembly module.
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_script_load_data(
+    ptr: *mut Player,
+    data: *const u8,
+    size: usize,
+) -> DotLottieResult {
+    #[cfg(not(feature = "script"))]
+    {
+        return DotLottieResult::FeatureNotEnabled;
+    }
+    #[cfg(feature = "script")]
+    {
+        let (Some(player), false) = (ptr.as_mut(), data.is_null() || size == 0) else {
+            return DotLottieResult::InvalidParameter;
+        };
+        script_result(player.script_load_data(slice::from_raw_parts(data, size)))
+    }
+}
+
+/// Stop the script and remove everything it made.
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_script_unload(ptr: *mut Player) -> DotLottieResult {
+    #[cfg(not(feature = "script"))]
+    {
+        return DotLottieResult::FeatureNotEnabled;
+    }
+    #[cfg(feature = "script")]
+    {
+        exec_dotlottie_player_op!(ptr, |player| {
+            player.script_unload();
+            DotLottieResult::Success
+        })
+    }
+}
+
+/// Whether a script is loaded. A loaded script may have stopped: see
+/// `dotlottie_script_poll_event`.
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_script_is_loaded(ptr: *mut Player) -> bool {
+    #[cfg(not(feature = "script"))]
+    {
+        return false;
+    }
+    #[cfg(feature = "script")]
+    {
+        ptr.as_ref().is_some_and(Player::script_is_loaded)
+    }
+}
+
+/// Tell the script about a pointer at `x`, `y` in canvas pixels.
+///
+/// `kind`: 0 down, 1 up, 2 move, 3 enter, 4 exit. `id` tells apart the
+/// fingers of a multi-touch gesture.
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_script_pointer(
+    ptr: *mut Player,
+    kind: u32,
+    x: f32,
+    y: f32,
+    id: u32,
+) -> DotLottieResult {
+    #[cfg(not(feature = "script"))]
+    {
+        return DotLottieResult::FeatureNotEnabled;
+    }
+    #[cfg(feature = "script")]
+    {
+        use crate::script::PointerKind;
+        let kind = match kind {
+            0 => PointerKind::Down,
+            1 => PointerKind::Up,
+            2 => PointerKind::Move,
+            3 => PointerKind::Enter,
+            4 => PointerKind::Exit,
+            _ => return DotLottieResult::InvalidParameter,
+        };
+        exec_dotlottie_player_op!(ptr, |player| {
+            player.script_pointer(kind, x, y, id);
+            DotLottieResult::Success
+        })
+    }
+}
+
+/// Tell the script a key went down or up. `key` names it as the web's
+/// `KeyboardEvent.key` does: "a", " ", "Enter", "ArrowLeft".
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_script_key(
+    ptr: *mut Player,
+    down: bool,
+    key: *const c_char,
+) -> DotLottieResult {
+    #[cfg(not(feature = "script"))]
+    {
+        return DotLottieResult::FeatureNotEnabled;
+    }
+    #[cfg(feature = "script")]
+    {
+        let (Some(player), false) = (ptr.as_mut(), key.is_null()) else {
+            return DotLottieResult::InvalidParameter;
+        };
+        match CStr::from_ptr(key).to_str() {
+            Ok(key) => {
+                player.script_key(down, key);
+                DotLottieResult::Success
+            }
+            Err(_) => DotLottieResult::InvalidParameter,
+        }
+    }
+}
+
+/// Send the script a message, a UTF-8 string.
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_script_send(
+    ptr: *mut Player,
+    message: *const c_char,
+) -> DotLottieResult {
+    #[cfg(not(feature = "script"))]
+    {
+        return DotLottieResult::FeatureNotEnabled;
+    }
+    #[cfg(feature = "script")]
+    {
+        let (Some(player), false) = (ptr.as_mut(), message.is_null()) else {
+            return DotLottieResult::InvalidParameter;
+        };
+        match CStr::from_ptr(message).to_str() {
+            Ok(message) => {
+                player.script_send(message);
+                DotLottieResult::Success
+            }
+            Err(_) => DotLottieResult::InvalidParameter,
+        }
+    }
+}
+
+/// Poll for the next event of the script.
+///
+/// Returns 1 if an event was retrieved, 0 if none is waiting, -1 on error.
+/// The text of the event is valid until the next call on the same player.
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_script_poll_event(
+    ptr: *mut Player,
+    event: *mut types::DotLottieScriptEvent,
+) -> i32 {
+    #[cfg(not(feature = "script"))]
+    {
+        return -1;
+    }
+    #[cfg(feature = "script")]
+    {
+        use crate::script::ScriptEvent;
+        let (Some(player), false) = (ptr.as_mut(), event.is_null()) else {
+            return -1;
+        };
+        let Some(next) = player.script_poll_event() else {
+            return 0;
+        };
+        let (event_type, text) = match next {
+            ScriptEvent::Message(text) => (DotLottieScriptEventType::ScriptMessage, text),
+            ScriptEvent::Log(text) => (DotLottieScriptEventType::ScriptLog, text),
+            ScriptEvent::Stopped(error) => {
+                (DotLottieScriptEventType::ScriptStopped, error.to_string())
+            }
+        };
+        player.script_event_text =
+            std::ffi::CString::new(text.replace('\0', " ")).unwrap_or_default();
+        std::ptr::write(
+            event,
+            types::DotLottieScriptEvent {
+                event_type,
+                text: player.script_event_text.as_ptr(),
+            },
+        );
+        1
+    }
+}
+
+#[cfg(test)]
+#[cfg(all(feature = "tvg", feature = "script"))]
+mod script_tests {
+    use super::*;
+
+    #[test]
+    fn a_script_is_driven_from_c() {
+        unsafe {
+            let player = dotlottie_new_player(0);
+            let mut buffer = vec![0u32; 100 * 100];
+            assert_eq!(
+                dotlottie_set_sw_target(
+                    player,
+                    buffer.as_mut_ptr(),
+                    100,
+                    100,
+                    100,
+                    ColorSpace::ABGR8888
+                ),
+                DotLottieResult::Success
+            );
+            let file = include_bytes!("../../assets/animations/dotlottie/v2/scripted.lottie");
+            assert_eq!(
+                dotlottie_load_dotlottie_data(player, file.as_ptr().cast(), file.len()),
+                DotLottieResult::Success
+            );
+            assert!(!dotlottie_script_is_loaded(player));
+            assert_eq!(
+                dotlottie_script_load(player, c"missing".as_ptr()),
+                DotLottieResult::InvalidParameter
+            );
+            assert_eq!(
+                dotlottie_script_load(player, c"glowcatch".as_ptr()),
+                DotLottieResult::Success
+            );
+            assert!(dotlottie_script_is_loaded(player));
+            assert_eq!(
+                dotlottie_script_pointer(player, 2, 50.0, 50.0, 0),
+                DotLottieResult::Success
+            );
+            assert_eq!(
+                dotlottie_script_pointer(player, 9, 50.0, 50.0, 0),
+                DotLottieResult::InvalidParameter
+            );
+            assert_eq!(
+                dotlottie_script_key(player, true, c"ArrowLeft".as_ptr()),
+                DotLottieResult::Success
+            );
+
+            // The banner answers a click on its button with a message.
+            let banner = include_bytes!("../../assets/scripts/banner.wasm");
+            assert_eq!(
+                dotlottie_script_load_data(player, banner.as_ptr(), banner.len()),
+                DotLottieResult::Success
+            );
+            assert_eq!(
+                dotlottie_script_send(player, c"Hello".as_ptr()),
+                DotLottieResult::Success
+            );
+            let mut event = std::mem::zeroed::<types::DotLottieScriptEvent>();
+            assert_eq!(dotlottie_script_poll_event(player, &mut event), 0);
+            let mut ticked = false;
+            assert_eq!(
+                dotlottie_tick(player, 16.0, &mut ticked),
+                DotLottieResult::Success
+            );
+            for y in (0..100).step_by(2) {
+                dotlottie_script_pointer(player, 0, 50.0, y as f32, 0);
+                dotlottie_script_pointer(player, 1, 50.0, y as f32, 0);
+            }
+            assert_eq!(dotlottie_script_poll_event(player, &mut event), 1);
+            assert_eq!(event.event_type, DotLottieScriptEventType::ScriptMessage);
+            assert_eq!(CStr::from_ptr(event.text).to_str(), Ok("cta"));
+
+            assert_eq!(dotlottie_script_unload(player), DotLottieResult::Success);
+            assert!(!dotlottie_script_is_loaded(player));
+            assert_eq!(dotlottie_destroy(player), DotLottieResult::Success);
+        }
+    }
+}
+
 #[cfg(test)]
 #[cfg(feature = "tvg")]
 mod asset_resolver_tests {

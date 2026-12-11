@@ -243,6 +243,26 @@ impl From<crate::PlayerEvent> for DotLottiePlayerEvent {
     }
 }
 
+// Script events
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DotLottieScriptEventType {
+    /// Sent by the script for the application to act on.
+    ScriptMessage = 0,
+    /// Written by the script for its author.
+    ScriptLog = 1,
+    /// The script stopped for good; the text says why.
+    ScriptStopped = 2,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct DotLottieScriptEvent {
+    pub event_type: DotLottieScriptEventType,
+    /// Valid until the next call to `dotlottie_script_poll_event` on the player.
+    pub text: *const c_char,
+}
+
 // State Machine Events
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]

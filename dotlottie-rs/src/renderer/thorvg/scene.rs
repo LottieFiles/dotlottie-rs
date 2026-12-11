@@ -6,7 +6,7 @@ mod playback;
 mod sound;
 
 use std::collections::BTreeMap;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 #[cfg(feature = "audio")]
 use std::sync::Arc;
 
@@ -24,6 +24,7 @@ pub(crate) type AudioLookup = crate::audio::AudioSourceLookup;
 pub(crate) type AudioLookup = std::convert::Infallible;
 
 const ROOT: u16 = 0;
+const MAIN: u16 = 1;
 const MAX_NODES: usize = 16_384;
 const MAX_ANIMATIONS: usize = 64;
 const MAX_DEPTH: usize = 64;
@@ -31,6 +32,10 @@ const MAX_PATH_COST: u32 = 65_536;
 const MAX_STOPS: usize = 64;
 const MAX_DASHES: usize = 32;
 const MAX_EFFECTS: u8 = 8;
+const MAX_TEXT: usize = 16 << 10;
+// ThorVG sizes fonts in points of 1/72 inch at 96 units an inch.
+const POINTS_PER_UNIT: f32 = 0.75;
+const MAX_IMAGE: usize = 16 << 20;
 const EFFECT_QUALITY: i32 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -40,6 +45,8 @@ pub enum Error {
     InvalidNode,
     #[error("wrong node kind")]
     WrongKind,
+    #[error("the main animation is driven through the player")]
+    MainAnimation,
     #[error("invalid argument")]
     InvalidArgument,
     #[error("limit reached")]
@@ -89,6 +96,20 @@ pub enum NodeKind {
     Group,
     Shape,
     Animation,
+    Text,
+    Image,
+}
+
+/// How text that does not fit its box breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TextWrap {
+    None = 0,
+    Character,
+    Word,
+    /// By word, and by character for words wider than the box.
+    Smart,
+    Ellipsis,
 }
 
 /// `x' = e11 * x + e12 * y + tx`, `y' = e21 * x + e22 * y + ty`.
@@ -139,6 +160,31 @@ impl Affine {
             tx: 0.0,
             ty: 0.0,
         }
+    }
+
+    /// The transform that undoes `self`, if there is one.
+    pub fn inverse(self) -> Option<Self> {
+        let det = self.e11 * self.e22 - self.e12 * self.e21;
+        if !det.is_normal() {
+            return None;
+        }
+        let (e11, e12) = (self.e22 / det, -self.e12 / det);
+        let (e21, e22) = (-self.e21 / det, self.e11 / det);
+        Some(Self {
+            e11,
+            e12,
+            e21,
+            e22,
+            tx: -(e11 * self.tx + e12 * self.ty),
+            ty: -(e21 * self.tx + e22 * self.ty),
+        })
+    }
+
+    pub fn apply(self, x: f32, y: f32) -> (f32, f32) {
+        (
+            self.e11 * x + self.e12 * y + self.tx,
+            self.e21 * x + self.e22 * y + self.ty,
+        )
     }
 
     /// The transform that applies `self` first, then `next`.
@@ -270,6 +316,7 @@ struct Node {
     role: Role,
     path_cost: u32,
     effects: u8,
+    text_box: [f32; 2],
 }
 
 impl Node {
@@ -285,6 +332,7 @@ impl Node {
             role: Role::Free,
             path_cost: 0,
             effects: 0,
+            text_box: [0.0; 2],
         }
     }
 
@@ -304,6 +352,7 @@ struct Slot {
 pub struct Scene {
     // Carries the host's layout transform; holds the root group.
     anchor: tvg::Tvg_Paint,
+    view: Affine,
     slots: Vec<Slot>,
     free: Vec<u16>,
     animations: Vec<u16>,
@@ -312,7 +361,19 @@ pub struct Scene {
     #[cfg(feature = "audio")]
     sounds: sound::SoundBank,
     dirty: bool,
+    events: std::collections::VecDeque<(NodeId, PlaybackEvent)>,
 }
+
+/// What an animation node did while it played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackEvent {
+    /// It started another pass; holds how many it has finished.
+    Loop(u32),
+    /// It reached its end and stopped.
+    Complete,
+}
+
+const MAX_PLAYBACK_EVENTS: usize = 256;
 
 fn check(result: tvg::Tvg_Result) -> Result<()> {
     result.into_result().map_err(|_| Error::Renderer)
@@ -353,14 +414,38 @@ impl Scene {
                 return Err(e);
             }
         };
-        unsafe { tvg::tvg_scene_add(anchor, root) };
+        let main = match new_paint(unsafe { tvg::tvg_scene_new() }) {
+            Ok(main) => main,
+            Err(e) => {
+                unsafe {
+                    tvg::tvg_paint_unref(root, true);
+                    tvg::tvg_paint_unref(anchor, true);
+                }
+                return Err(e);
+            }
+        };
+        unsafe {
+            tvg::tvg_scene_add(anchor, root);
+            tvg::tvg_scene_add(root, main);
+        }
+        let mut root = Node::new(root, NodeKind::Group);
+        root.children.push(MAIN);
+        let mut main = Node::new(main, NodeKind::Animation);
+        main.parent = Some(ROOT);
 
         Ok(Self {
             anchor,
-            slots: vec![Slot {
-                generation: 0,
-                node: Some(Node::new(root, NodeKind::Group)),
-            }],
+            view: Affine::IDENTITY,
+            slots: vec![
+                Slot {
+                    generation: 0,
+                    node: Some(root),
+                },
+                Slot {
+                    generation: 0,
+                    node: Some(main),
+                },
+            ],
             free: Vec::new(),
             animations: Vec::new(),
             #[cfg(feature = "audio")]
@@ -368,6 +453,7 @@ impl Scene {
             #[cfg(feature = "audio")]
             sounds: sound::SoundBank::new(),
             dirty: false,
+            events: std::collections::VecDeque::new(),
         })
     }
 
@@ -388,6 +474,30 @@ impl Scene {
             e33: m[8],
         };
         unsafe { tvg::tvg_paint_set_transform(self.anchor, &matrix) };
+        self.view = Affine {
+            e11: m[0],
+            e12: m[1],
+            e21: m[3],
+            e22: m[4],
+            tx: m[2],
+            ty: m[5],
+        };
+    }
+
+    /// The transform from the scene's units to canvas pixels.
+    pub fn view(&self) -> Affine {
+        self.view
+    }
+
+    /// Shows `paint` in the main animation's node; `None` empties the node.
+    pub(super) fn set_main_paint(&mut self, paint: Option<tvg::Tvg_Paint>) -> Result<()> {
+        let holder = self.at(MAIN)?.paint;
+        unsafe { tvg::tvg_scene_remove(holder, std::ptr::null_mut()) };
+        if let Some(paint) = paint {
+            check(unsafe { tvg::tvg_scene_add(holder, paint) })?;
+        }
+        self.dirty = true;
+        Ok(())
     }
 
     pub(crate) fn is_dirty(&self) -> bool {
@@ -397,13 +507,49 @@ impl Scene {
     /// Moves every playing animation by `dt` milliseconds.
     pub(crate) fn advance(&mut self, dt: f32) {
         for index in 0..self.animations.len() {
-            let Some(instance) = self.instance_at(self.animations[index]) else {
+            let node = self.animations[index];
+            let Some(instance) = self.instance_at(node) else {
                 continue;
             };
-            self.dirty |= instance.advance(dt);
+            let before = (
+                instance.playback().loops(),
+                instance.playback().is_complete(),
+            );
+            let moved = instance.advance(dt);
+            let after = (
+                instance.playback().loops(),
+                instance.playback().is_complete(),
+            );
+            self.dirty |= moved;
+            if before == after {
+                continue;
+            }
+            let Ok(generation) = self.generation_of(node) else {
+                continue;
+            };
+            let id = NodeId::new(node, generation);
+            if after.0 > before.0 {
+                self.push_event(id, PlaybackEvent::Loop(after.0));
+            }
+            if after.1 && !before.1 {
+                self.push_event(id, PlaybackEvent::Complete);
+            }
         }
         #[cfg(feature = "audio")]
         self.sounds.reap();
+    }
+
+    fn push_event(&mut self, id: NodeId, event: PlaybackEvent) {
+        if self.events.len() == MAX_PLAYBACK_EVENTS {
+            self.events.pop_front();
+        }
+        self.events.push_back((id, event));
+    }
+
+    /// The next loop or completion of an animation node other than the main
+    /// one, whose events come from the player.
+    pub fn poll_event(&mut self) -> Option<(NodeId, PlaybackEvent)> {
+        self.events.pop_front()
     }
 
     /// Applies pending slot changes. Returns whether the scene changed since the last call.
@@ -426,13 +572,21 @@ impl Scene {
         NodeId::new(ROOT, 0)
     }
 
-    /// Live nodes, the root included.
+    /// The animation loaded in the player. It starts as the root's lowest child,
+    /// keeps its place and look when another animation is loaded, and cannot be
+    /// destroyed. Its playback and slots are driven through the player.
+    pub fn main(&self) -> NodeId {
+        NodeId::new(MAIN, 0)
+    }
+
+    /// Live nodes, the root and the main animation included.
     pub fn len(&self) -> usize {
         self.slots.len() - self.free.len()
     }
 
+    /// Whether the root and the main animation are the only nodes.
     pub fn is_empty(&self) -> bool {
-        self.len() <= 1
+        self.len() <= 2
     }
 
     pub fn kind(&self, id: NodeId) -> Result<NodeKind> {
@@ -552,7 +706,7 @@ impl Scene {
     /// Destroys one node. Its children are detached and stay alive.
     pub fn destroy(&mut self, id: NodeId) -> Result<()> {
         let index = id.index();
-        if index == ROOT {
+        if index == ROOT || index == MAIN {
             return Err(Error::InvalidArgument);
         }
         self.get(id)?;
@@ -585,11 +739,44 @@ impl Scene {
         Ok(())
     }
 
-    /// Destroys every node but the root, and every sound.
+    /// Destroys a node with everything in it: its children at any depth and
+    /// their clips and masks. The main animation, if inside, is detached instead.
+    pub fn destroy_tree(&mut self, id: NodeId) -> Result<()> {
+        let index = id.index();
+        if index == ROOT || index == MAIN {
+            return Err(Error::InvalidArgument);
+        }
+        self.get(id)?;
+        let mut doomed = vec![index];
+        let mut next = 0;
+        while let Some(&current) = doomed.get(next) {
+            next += 1;
+            let node = self.at(current)?;
+            doomed.extend(node.children.iter().chain(&node.clip).chain(&node.mask));
+        }
+        for index in doomed.into_iter().rev() {
+            if index == MAIN {
+                self.unlink(MAIN)?;
+                continue;
+            }
+            let generation = self.generation_of(index)?;
+            self.destroy(NodeId::new(index, generation))?;
+        }
+        Ok(())
+    }
+
+    /// Destroys every node but the root and the main animation, which returns
+    /// to its first place and look, and every sound.
     pub fn clear(&mut self) {
         self.release();
+        let main = self.main();
+        let _ = self.set_transform(main, Affine::IDENTITY);
+        let _ = self.set_opacity(main, 1.0);
+        let _ = self.set_visible(main, true);
+        let _ = self.set_blend(main, BlendMode::Normal);
         #[cfg(feature = "audio")]
         self.sounds.clear();
+        self.events.clear();
         self.dirty = true;
     }
 
@@ -711,6 +898,20 @@ impl Scene {
             transform.tx,
             transform.ty,
         ])?;
+        // A gradient that went through a transform with no inverse stays
+        // black in ThorVG, so a collapsed node is drawn too small to see.
+        let determinant = transform.e11 * transform.e22 - transform.e12 * transform.e21;
+        let transform = if determinant.abs() < 1e-10 {
+            Affine {
+                e11: 1e-4,
+                e12: 0.0,
+                e21: 0.0,
+                e22: 1e-4,
+                ..transform
+            }
+        } else {
+            transform
+        };
         check(unsafe { tvg::tvg_paint_set_transform(paint, &transform.to_tvg()) })?;
         self.dirty = true;
         Ok(())
@@ -875,6 +1076,41 @@ impl Scene {
         check(unsafe { tvg::tvg_shape_close(paint) })
     }
 
+    /// Appends a whole path at once. `commands` holds 0 (close), 1 (move to),
+    /// 2 (line to) or 3 (cubic to); `points` holds the `x, y` pairs they consume:
+    /// none, one, one and three.
+    pub fn append_path(&mut self, id: NodeId, commands: &[u8], points: &[f32]) -> Result<()> {
+        let mut pairs = 0usize;
+        let mut cost = 0usize;
+        for &command in commands {
+            let needed = match command {
+                0 => 0,
+                1 | 2 => 1,
+                3 => 3,
+                _ => return Err(Error::InvalidArgument),
+            };
+            pairs += needed;
+            cost += needed.max(1);
+        }
+        if pairs * 2 != points.len() {
+            return Err(Error::InvalidArgument);
+        }
+        let cost = u32::try_from(cost).map_err(|_| Error::LimitReached)?;
+        let paint = self.path(id, cost, points)?;
+        if commands.is_empty() {
+            return Ok(());
+        }
+        check(unsafe {
+            tvg::tvg_shape_append_path(
+                paint,
+                commands.as_ptr(),
+                commands.len() as u32,
+                points.as_ptr().cast(),
+                pairs as u32,
+            )
+        })
+    }
+
     pub fn append_rect(
         &mut self,
         id: NodeId,
@@ -895,17 +1131,34 @@ impl Scene {
         check(unsafe { tvg::tvg_shape_append_circle(paint, cx, cy, rx, ry, true) })
     }
 
+    /// The fill of a shape, or the color of a text, whose alpha is ignored:
+    /// fade a text with its opacity.
     pub fn set_fill(&mut self, id: NodeId, color: Rgba) -> Result<()> {
-        let paint = self.paint_of(id, NodeKind::Shape)?;
-        check(unsafe { tvg::tvg_shape_set_fill_color(paint, color.r, color.g, color.b, color.a) })?;
+        let node = self.get(id)?;
+        let paint = node.paint;
+        check(match node.kind {
+            NodeKind::Shape => unsafe {
+                tvg::tvg_shape_set_fill_color(paint, color.r, color.g, color.b, color.a)
+            },
+            NodeKind::Text => unsafe { tvg::tvg_text_set_color(paint, color.r, color.g, color.b) },
+            _ => return Err(Error::WrongKind),
+        })?;
         self.dirty = true;
         Ok(())
     }
 
+    /// Fills a shape or a text.
     pub fn set_fill_gradient(&mut self, id: NodeId, gradient: &Gradient) -> Result<()> {
-        let paint = self.paint_of(id, NodeKind::Shape)?;
+        let node = self.get(id)?;
+        let (paint, kind) = (node.paint, node.kind);
+        if !matches!(kind, NodeKind::Shape | NodeKind::Text) {
+            return Err(Error::WrongKind);
+        }
         let gradient = build_gradient(gradient)?;
-        check(unsafe { tvg::tvg_shape_set_gradient(paint, gradient) })?;
+        check(match kind {
+            NodeKind::Text => unsafe { tvg::tvg_text_set_gradient(paint, gradient) },
+            _ => unsafe { tvg::tvg_shape_set_gradient(paint, gradient) },
+        })?;
         self.dirty = true;
         Ok(())
     }
@@ -994,6 +1247,241 @@ impl Scene {
         check(unsafe { tvg::tvg_shape_set_trimpath(paint, begin, end, true) })?;
         self.dirty = true;
         Ok(())
+    }
+
+    // ── Text ─────────────────────────────────────────────────────────────
+
+    /// An empty text in the default font, black, with a font size of 16.
+    pub fn text(&mut self) -> Result<NodeId> {
+        self.has_room()?;
+        let paint = new_paint(unsafe { tvg::tvg_text_new() })?;
+        unsafe {
+            tvg::tvg_text_set_font(paint, std::ptr::null());
+            tvg::tvg_text_set_size(paint, 16.0 * POINTS_PER_UNIT);
+        }
+        self.insert(Node::new(paint, NodeKind::Text))
+    }
+
+    fn text_paint(&mut self, id: NodeId) -> Result<tvg::Tvg_Paint> {
+        let paint = self.paint_of(id, NodeKind::Text)?;
+        self.dirty = true;
+        Ok(paint)
+    }
+
+    /// Lines are separated by `\n`.
+    pub fn set_text(&mut self, id: NodeId, text: &str) -> Result<()> {
+        if text.len() > MAX_TEXT {
+            return Err(Error::LimitReached);
+        }
+        let text = CString::new(text).map_err(|_| Error::InvalidArgument)?;
+        let paint = self.text_paint(id)?;
+        check(unsafe { tvg::tvg_text_set_text(paint, text.as_ptr()) })
+    }
+
+    /// Uses a loaded font by name; `None` returns to the default font.
+    pub fn set_font(&mut self, id: NodeId, name: Option<&str>) -> Result<()> {
+        let name = name
+            .map(CString::new)
+            .transpose()
+            .map_err(|_| Error::InvalidArgument)?;
+        let paint = self.text_paint(id)?;
+        let name = name.as_ref().map_or(std::ptr::null(), |name| name.as_ptr());
+        unsafe { tvg::tvg_text_set_font(paint, name) }
+            .into_result()
+            .map_err(|_| Error::InvalidData)
+    }
+
+    /// The height of the font's em square, in units.
+    pub fn set_font_size(&mut self, id: NodeId, size: f32) -> Result<()> {
+        finite(&[size])?;
+        if size <= 0.0 {
+            return Err(Error::InvalidArgument);
+        }
+        let paint = self.text_paint(id)?;
+        check(unsafe { tvg::tvg_text_set_size(paint, size * POINTS_PER_UNIT) })
+    }
+
+    /// Which point of the text sits at the node's origin, or how the text sits
+    /// in its box: 0 is left or top, 0.5 the middle, 1 right or bottom.
+    pub fn set_text_align(&mut self, id: NodeId, x: f32, y: f32) -> Result<()> {
+        finite(&[x, y])?;
+        let paint = self.text_paint(id)?;
+        check(unsafe { tvg::tvg_text_align(paint, x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)) })?;
+        // ThorVG lays the text out again only when its box is set.
+        let [width, height] = self.get(id)?.text_box;
+        check(unsafe { tvg::tvg_text_layout(paint, width, height) })
+    }
+
+    /// The box text wraps and aligns in; 0 leaves that side free.
+    pub fn set_text_box(
+        &mut self,
+        id: NodeId,
+        width: f32,
+        height: f32,
+        wrap: TextWrap,
+    ) -> Result<()> {
+        finite(&[width, height])?;
+        let paint = self.text_paint(id)?;
+        let (width, height) = (width.max(0.0), height.max(0.0));
+        self.node_mut(id)?.text_box = [width, height];
+        check(unsafe { tvg::tvg_text_layout(paint, width, height) })?;
+        check(unsafe { tvg::tvg_text_wrap_mode(paint, wrap as u8 as tvg::Tvg_Text_Wrap) })
+    }
+
+    /// Scales of the font's own letter and line spacing; 1 is unchanged.
+    pub fn set_text_spacing(&mut self, id: NodeId, letter: f32, line: f32) -> Result<()> {
+        finite(&[letter, line])?;
+        let paint = self.text_paint(id)?;
+        check(unsafe { tvg::tvg_text_spacing(paint, letter.max(0.0), line.max(0.0)) })
+    }
+
+    /// A `width` of 0 removes the outline. The color's alpha is ignored.
+    pub fn set_text_outline(&mut self, id: NodeId, width: f32, color: Rgba) -> Result<()> {
+        finite(&[width])?;
+        let paint = self.text_paint(id)?;
+        check(unsafe {
+            tvg::tvg_text_set_outline(paint, width.max(0.0), color.r, color.g, color.b)
+        })
+    }
+
+    /// Slants the text; `shear` from 0 to 0.5.
+    pub fn set_text_italic(&mut self, id: NodeId, shear: f32) -> Result<()> {
+        finite(&[shear])?;
+        let paint = self.text_paint(id)?;
+        check(unsafe { tvg::tvg_text_set_italic(paint, shear.clamp(0.0, 0.5)) })
+    }
+
+    // ── Image ────────────────────────────────────────────────────────────
+
+    /// A node showing the encoded image `data` at its own size in pixels.
+    pub fn image(&mut self, data: &[u8]) -> Result<NodeId> {
+        self.has_room()?;
+        if data.is_empty() || data.len() > MAX_IMAGE {
+            return Err(Error::InvalidData);
+        }
+        let paint = new_paint(unsafe { tvg::tvg_picture_new() })?;
+        let loaded = unsafe {
+            tvg::tvg_picture_load_data(
+                paint,
+                data.as_ptr().cast(),
+                data.len() as u32,
+                std::ptr::null(),
+                std::ptr::null(),
+                true,
+            )
+        };
+        if loaded.into_result().is_err() {
+            unsafe { tvg::tvg_paint_unref(paint, true) };
+            return Err(Error::InvalidData);
+        }
+        self.insert(Node::new(paint, NodeKind::Image))
+    }
+
+    pub fn image_size(&self, id: NodeId) -> Result<(f32, f32)> {
+        let paint = self.paint_of(id, NodeKind::Image)?;
+        let (mut width, mut height) = (0.0, 0.0);
+        check(unsafe { tvg::tvg_picture_get_size(paint, &mut width, &mut height) })?;
+        Ok((width, height))
+    }
+
+    /// Stretches the image to `width` by `height` units.
+    pub fn set_image_size(&mut self, id: NodeId, width: f32, height: f32) -> Result<()> {
+        let paint = self.paint_of(id, NodeKind::Image)?;
+        finite(&[width, height])?;
+        if width <= 0.0 || height <= 0.0 {
+            return Err(Error::InvalidArgument);
+        }
+        check(unsafe { tvg::tvg_picture_set_size(paint, width, height) })?;
+        self.dirty = true;
+        Ok(())
+    }
+
+    // ── Measuring ────────────────────────────────────────────────────────
+
+    // The corners of the node's box on the canvas.
+    fn corners(&self, paint: tvg::Tvg_Paint) -> Option<[tvg::Tvg_Point; 4]> {
+        let mut corners = [tvg::Tvg_Point { x: 0.0, y: 0.0 }; 4];
+        unsafe { tvg::tvg_paint_get_obb(paint, corners.as_mut_ptr()) }
+            .into_result()
+            .ok()?;
+        corners
+            .iter()
+            .all(|corner| corner.x.is_finite() && corner.y.is_finite())
+            .then_some(corners)
+    }
+
+    /// The upright box around the node and what it holds, as `x, y, width,
+    /// height` in the units of the scene. `None` for a node with nothing to draw.
+    pub fn bounds(&self, id: NodeId) -> Result<Option<[f32; 4]>> {
+        let paint = self.paint(id)?;
+        let to_scene = self.view.inverse().ok_or(Error::Renderer)?;
+        let Some(corners) = self.corners(paint) else {
+            return Ok(None);
+        };
+        let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for corner in corners {
+            let (x, y) = to_scene.apply(corner.x, corner.y);
+            low = [low[0].min(x), low[1].min(y)];
+            high = [high[0].max(x), high[1].max(y)];
+        }
+        Ok(Some([low[0], low[1], high[0] - low[0], high[1] - low[1]]))
+    }
+
+    /// Whether the point `x`, `y` of the scene is inside the node's box, which
+    /// turns and scales with the node. Clips and masks are not considered.
+    pub fn contains(&self, id: NodeId, x: f32, y: f32) -> Result<bool> {
+        let paint = self.paint(id)?;
+        let (x, y) = self.view.apply(x, y);
+        Ok(self.box_contains(paint, x, y))
+    }
+
+    fn box_contains(&self, paint: tvg::Tvg_Paint, x: f32, y: f32) -> bool {
+        let Some(corners) = self.corners(paint) else {
+            return false;
+        };
+        let mut side = 0.0f32;
+        for index in 0..4 {
+            let (a, b) = (corners[index], corners[(index + 1) % 4]);
+            let cross = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+            if cross != 0.0 {
+                if side != 0.0 && (cross > 0.0) != (side > 0.0) {
+                    return false;
+                }
+                side = cross;
+            }
+        }
+        side != 0.0
+    }
+
+    /// The topmost visible shape, text, image or animation whose box holds the
+    /// point `x`, `y` of the scene.
+    pub fn hit(&self, x: f32, y: f32) -> Option<NodeId> {
+        let (x, y) = self.view.apply(x, y);
+        self.hit_in(ROOT, x, y)
+    }
+
+    fn hit_in(&self, index: u16, x: f32, y: f32) -> Option<NodeId> {
+        let node = self.at(index).ok()?;
+        if !unsafe { tvg::tvg_paint_get_visible(node.paint) } {
+            return None;
+        }
+        if node.kind != NodeKind::Group {
+            return self
+                .box_contains(node.paint, x, y)
+                .then(|| NodeId::new(index, self.generation_of(index).unwrap_or(0)));
+        }
+        node.children
+            .iter()
+            .rev()
+            .find_map(|&child| self.hit_in(child, x, y))
+    }
+
+    /// The parent of a node in the tree, if it has one.
+    pub fn parent(&self, id: NodeId) -> Result<Option<NodeId>> {
+        let Some(parent) = self.get(id)?.parent else {
+            return Ok(None);
+        };
+        Ok(Some(NodeId::new(parent, self.generation_of(parent)?)))
     }
 
     // ── Group effects ────────────────────────────────────────────────────
@@ -1119,11 +1607,17 @@ impl Scene {
     // ── Animation ────────────────────────────────────────────────────────
 
     fn instance(&self, id: NodeId) -> Result<&Instance> {
-        self.get(id)?.instance.as_deref().ok_or(Error::WrongKind)
+        let node = self.get(id)?;
+        match node.instance.as_deref() {
+            Some(instance) => Ok(instance),
+            None if id.index() == MAIN => Err(Error::MainAnimation),
+            None => Err(Error::WrongKind),
+        }
     }
 
     // Runs `change` on the node's clock, then shows the frame it lands on.
     fn drive(&mut self, id: NodeId, change: impl FnOnce(&mut playback::Playback)) -> Result<()> {
+        self.instance(id)?;
         let instance = self
             .node_mut(id)?
             .instance
@@ -1359,7 +1853,7 @@ impl Scene {
                 }
             }
         }
-        for (index, slot) in self.slots.iter_mut().enumerate().skip(1) {
+        for (index, slot) in self.slots.iter_mut().enumerate().skip(MAIN as usize + 1) {
             if let Some(node) = slot.node.take() {
                 if node.instance.is_none() {
                     unsafe { tvg::tvg_paint_unref(node.paint, true) };
@@ -1369,14 +1863,27 @@ impl Scene {
             }
         }
         self.animations.clear();
+
+        if let (Ok(root), Ok(main)) = (self.at(ROOT), self.at(MAIN)) {
+            unsafe { tvg::tvg_scene_add(root.paint, main.paint) };
+        }
+        if let Ok(root) = self.at_mut(ROOT) {
+            root.children.push(MAIN);
+        }
+        if let Ok(main) = self.at_mut(MAIN) {
+            main.parent = Some(ROOT);
+        }
     }
 }
 
 impl Drop for Scene {
     fn drop(&mut self) {
         self.release();
-        if let Ok(root) = self.at(ROOT) {
+        if let (Ok(root), Ok(main)) = (self.at(ROOT), self.at(MAIN)) {
             unsafe {
+                tvg::tvg_scene_remove(main.paint, std::ptr::null_mut());
+                tvg::tvg_scene_remove(root.paint, main.paint);
+                tvg::tvg_paint_unref(main.paint, true);
                 tvg::tvg_scene_remove(self.anchor, root.paint);
                 tvg::tvg_paint_unref(root.paint, true);
             }

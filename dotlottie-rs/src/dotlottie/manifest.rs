@@ -4,6 +4,7 @@ use crate::json::{array_of, opt, write_seq, write_str, ObjWriter, Value};
 pub struct ManifestInitial {
     pub animation: Option<String>,
     pub state_machine: Option<String>,
+    pub script: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -14,6 +15,12 @@ pub struct ManifestTheme {
 
 #[derive(Debug, Clone)]
 pub struct ManifestStateMachine {
+    pub id: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ManifestScript {
     pub id: String,
     pub name: Option<String>,
 }
@@ -37,6 +44,7 @@ pub struct Manifest {
     pub animations: Vec<ManifestAnimation>,
     pub themes: Option<Vec<ManifestTheme>>,
     pub state_machines: Option<Vec<ManifestStateMachine>>,
+    pub scripts: Option<Vec<ManifestScript>>,
 }
 
 fn id_name<T>(v: &Value, make: impl Fn(String, Option<String>) -> T) -> Option<T> {
@@ -67,6 +75,7 @@ impl Manifest {
             Some(ManifestInitial {
                 animation: v.opt_str_field("animation")?,
                 state_machine: v.opt_str_field("stateMachine")?,
+                script: v.opt_str_field("script")?,
             })
         })?;
 
@@ -95,6 +104,9 @@ impl Manifest {
                     id_name(v, |id, name| ManifestStateMachine { id, name })
                 })
             })?,
+            scripts: opt(root.get("scripts"), |s| {
+                array_of(s, |v| id_name(v, |id, name| ManifestScript { id, name }))
+            })?,
         })
     }
 
@@ -111,6 +123,9 @@ impl Manifest {
                     let mut io = ObjWriter::new(out);
                     write_opt_str(io.field("animation"), &i.animation);
                     write_opt_str(io.field("stateMachine"), &i.state_machine);
+                    if i.script.is_some() {
+                        write_opt_str(io.field("script"), &i.script);
+                    }
                     io.finish();
                 }
             }
@@ -138,6 +153,11 @@ impl Manifest {
             self.state_machines.as_deref(),
             |s| (&s.id, &s.name),
         );
+        if self.scripts.is_some() {
+            write_id_name_list(o.field("scripts"), self.scripts.as_deref(), |s| {
+                (&s.id, &s.name)
+            });
+        }
         o.finish();
         out
     }

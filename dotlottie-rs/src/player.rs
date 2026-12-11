@@ -179,6 +179,13 @@ pub struct Player {
     animation_id: Option<CString>,
     #[cfg(feature = "state-machines")]
     state_machine_id: Option<CString>,
+    #[cfg(feature = "script")]
+    script: Option<Box<crate::script::Script>>,
+    #[cfg(feature = "script")]
+    script_limits: crate::script::Limits,
+    // What the last event handed to C points at.
+    #[cfg(all(feature = "script", feature = "c_api"))]
+    pub(crate) script_event_text: CString,
 }
 
 #[cfg(feature = "tvg")]
@@ -279,6 +286,43 @@ impl Player {
             .sound_from(data)
     }
 
+    /// Creates a scene node showing an image of the loaded .lottie by name,
+    /// such as `logo.png`.
+    #[cfg(feature = "scene")]
+    pub fn scene_image(
+        &mut self,
+        src: &str,
+    ) -> std::result::Result<crate::scene::NodeId, crate::scene::Error> {
+        use crate::scene::Error;
+
+        let data = self
+            .build_asset_resolver()
+            .and_then(|mut resolve| resolve(src))
+            .ok_or(Error::InvalidData)?;
+        self.renderer
+            .scene_mut()
+            .ok_or(Error::Renderer)?
+            .image(&data)
+    }
+
+    /// Makes a font of the loaded .lottie usable by text nodes under `name`,
+    /// its file name with or without the extension.
+    #[cfg(all(feature = "scene", feature = "tvg"))]
+    pub fn scene_font(&mut self, name: &str) -> std::result::Result<(), crate::scene::Error> {
+        use crate::scene::Error;
+
+        let mut resolve = self.build_asset_resolver().ok_or(Error::InvalidData)?;
+        let data = [
+            name.to_owned(),
+            format!("{name}.ttf"),
+            format!("{name}.otf"),
+        ]
+        .iter()
+        .find_map(|src| resolve(src))
+        .ok_or(Error::InvalidData)?;
+        Self::load_font(name, &data).map_err(|_| Error::InvalidData)
+    }
+
     /// Applies the theme `theme_id` of the loaded .lottie to an animation node;
     /// an empty id removes the node's theme.
     #[cfg(all(feature = "scene", feature = "dotlottie", feature = "theming"))]
@@ -314,6 +358,130 @@ impl Player {
             .scene_mut()
             .ok_or(Error::Renderer)?
             .set_theme(node, theme)
+    }
+
+    /// Sets what scripts loaded from now on may use.
+    #[cfg(feature = "script")]
+    pub fn set_script_limits(&mut self, limits: crate::script::Limits) {
+        self.script_limits = limits;
+    }
+
+    /// Runs the WebAssembly module `wasm` as this player's script, in place of
+    /// any other. The script owns the scene: loading and unloading clear it.
+    #[cfg(feature = "script")]
+    pub fn script_load_data(
+        &mut self,
+        wasm: &[u8],
+    ) -> std::result::Result<(), crate::script::Error> {
+        self.script_unload();
+        match crate::script::Script::load(self, wasm, self.script_limits) {
+            Ok(script) => {
+                self.script = Some(Box::new(script));
+                Ok(())
+            }
+            Err(error) => {
+                self.clear_scene();
+                Err(error)
+            }
+        }
+    }
+
+    /// Runs the script `script_id` of the loaded .lottie.
+    #[cfg(feature = "script")]
+    pub fn script_load(
+        &mut self,
+        script_id: &str,
+    ) -> std::result::Result<(), crate::script::Error> {
+        let wasm = self
+            .dotlottie_manager
+            .as_ref()
+            .and_then(|manager| manager.get_script(script_id).ok())
+            .ok_or(crate::script::Error::NotFound)?;
+        self.script_load_data(&wasm)
+    }
+
+    #[cfg(feature = "script")]
+    pub fn script_unload(&mut self) {
+        if self.script.take().is_some() {
+            self.clear_scene();
+        }
+    }
+
+    #[cfg(feature = "script")]
+    fn clear_scene(&mut self) {
+        if let Some(scene) = self.renderer.scene_mut() {
+            scene.clear();
+        }
+    }
+
+    #[cfg(feature = "script")]
+    pub fn script_is_loaded(&self) -> bool {
+        self.script.is_some()
+    }
+
+    /// Why the loaded script stopped running, if it did.
+    #[cfg(feature = "script")]
+    pub fn script_error(&self) -> Option<crate::script::Error> {
+        self.script.as_ref().and_then(|script| script.stopped())
+    }
+
+    /// The next message, log line or failure reported by the script.
+    #[cfg(feature = "script")]
+    pub fn script_poll_event(&mut self) -> Option<crate::script::ScriptEvent> {
+        self.script.as_mut().and_then(|script| script.poll_event())
+    }
+
+    /// Tells the script a key went down or up. `key` names it as the web's
+    /// `KeyboardEvent.key` does: `"a"`, `" "`, `"Enter"`, `"ArrowLeft"`.
+    #[cfg(feature = "script")]
+    pub fn script_key(&mut self, down: bool, key: &str) {
+        self.with_script(|script, player| script.key(player, down, key));
+    }
+
+    #[cfg(all(feature = "script", feature = "state-machines"))]
+    pub(crate) fn script_machine_commands(&mut self) -> Vec<crate::script::MachineCommand> {
+        self.script
+            .as_mut()
+            .map(|script| script.machine_commands())
+            .unwrap_or_default()
+    }
+
+    #[cfg(all(feature = "script", feature = "state-machines"))]
+    pub(crate) fn script_hear_machine(&mut self, event: crate::script::MachineEvent, text: &str) {
+        if let Some(script) = self.script.as_mut() {
+            script.hear_machine(event, text);
+        }
+    }
+
+    /// Tells the script about a pointer at `x`, `y` in canvas pixels. `id`
+    /// tells apart the fingers of a multi-touch gesture.
+    #[cfg(feature = "script")]
+    pub fn script_pointer(&mut self, kind: crate::script::PointerKind, x: f32, y: f32, id: u32) {
+        let Some((x, y)) = self
+            .renderer
+            .scene()
+            .and_then(|scene| scene.view().inverse())
+            .map(|to_stage| to_stage.apply(x, y))
+        else {
+            return;
+        };
+        self.with_script(|script, player| script.pointer(player, kind, x, y, id));
+    }
+
+    /// Hands `message` to the script.
+    #[cfg(feature = "script")]
+    pub fn script_send(&mut self, message: &str) {
+        self.with_script(|script, player| script.message(player, message.as_bytes()));
+    }
+
+    // The script is out of the player while it runs, so what it calls back
+    // into never finds itself.
+    #[cfg(feature = "script")]
+    fn with_script(&mut self, call: impl FnOnce(&mut crate::script::Script, &mut Player)) {
+        if let Some(mut script) = self.script.take() {
+            call(&mut script, self);
+            self.script = Some(script);
+        }
     }
 
     fn build_asset_resolver(&self) -> Option<crate::renderer::AssetResolver> {
@@ -367,6 +535,12 @@ impl Player {
             active_marker: None,
             #[cfg(feature = "state-machines")]
             state_machine_id: None,
+            #[cfg(feature = "script")]
+            script: None,
+            #[cfg(feature = "script")]
+            script_limits: Default::default(),
+            #[cfg(all(feature = "script", feature = "c_api"))]
+            script_event_text: CString::default(),
             event_queue: EventQueue::new(),
             completion_event: CompletionEvent::None,
         }
@@ -1257,6 +1431,8 @@ impl Player {
     }
 
     pub fn load_animation_data(&mut self, animation_data: &CStr) -> Result<()> {
+        #[cfg(feature = "script")]
+        self.script_unload();
         #[cfg(feature = "dotlottie")]
         {
             self.dotlottie_manager = None;
@@ -1311,6 +1487,8 @@ impl Player {
 
     #[cfg(feature = "dotlottie")]
     pub fn load_dotlottie_data(&mut self, file_data: &[u8]) -> Result<()> {
+        #[cfg(feature = "script")]
+        self.script_unload();
         #[cfg(feature = "dotlottie")]
         {
             self.animation_id = None;
@@ -1878,6 +2056,9 @@ impl Player {
     /// frame was unchanged and rendering was skipped.
     pub fn tick(&mut self, dt: f32) -> Result<bool> {
         let dt = dt.max(0.0);
+
+        #[cfg(feature = "script")]
+        self.with_script(|script, player| script.update(player, dt / 1000.0));
 
         #[cfg(feature = "scene")]
         if let Some(scene) = self.renderer.scene_mut() {

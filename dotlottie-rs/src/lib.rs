@@ -7,6 +7,8 @@ pub(crate) mod json;
 mod layout;
 pub mod player;
 pub mod renderer;
+#[cfg(feature = "script")]
+pub mod script;
 #[cfg(feature = "state-machines")]
 pub mod state_machine;
 pub mod string;
@@ -34,8 +36,8 @@ pub use wasm::wasm_bindgen_api;
 
 #[cfg(feature = "dotlottie")]
 pub use dotlottie::{
-    DotLottieManager, Manifest, ManifestAnimation, ManifestInitial, ManifestStateMachine,
-    ManifestTheme,
+    DotLottieManager, Manifest, ManifestAnimation, ManifestInitial, ManifestScript,
+    ManifestStateMachine, ManifestTheme,
 };
 pub use layout::{Fit, Layout};
 pub use player::{CompletionEvent, Mode, Player, PlayerEvent, Status};

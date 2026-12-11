@@ -25,14 +25,18 @@ if [ $# -gt 0 ]; then
 else
     mkdir -p build/sounds
     python3 sounds.py build/sounds > /dev/null
+    mkdir -p build/kickshift
+    python3 ../examples/kickshift/sounds.py build/kickshift
     (cd .. && cargo build --release --target wasm32-unknown-unknown \
-        --example skimmer --example treads --example volley)
+        --example skimmer --example treads --example volley --example kickshift)
     pack skimmer "$PWD/build/games/skimmer.lottie" --stage 720x1280 "$PWD"/build/sounds/*.wav
     pack volley "$PWD/build/games/volley.lottie" --stage 720x1280 \
         "$PWD"/build/sounds/crash.wav "$PWD"/build/sounds/light.wav \
         "$PWD"/build/sounds/close.wav "$PWD"/build/sounds/start.wav "$PWD"/build/sounds/over.wav
     pack treads "$PWD/build/games/treads.lottie" \
         "$PWD"/../examples/treads/art/*.json "$PWD"/../examples/treads/sounds/*.mp3
+    pack kickshift "$PWD/build/games/kickshift.lottie" --stage 1280x720 \
+        "$PWD"/../examples/kickshift/art/*.json "$PWD"/build/kickshift/*.wav
 fi
 (cd .. && cargo build --release --target wasm32-unknown-unknown --example arcade)
 pack arcade "$PWD/build/menu.lottie" --stage 720x1280

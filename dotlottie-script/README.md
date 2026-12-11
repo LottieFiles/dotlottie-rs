@@ -86,15 +86,17 @@ its clicks and fits any canvas (`banner`), a lesson (`wavelab`), a thousand
 nodes simulated with SIMD (`swarm`), physics on a worker (`constellation`),
 a 2.5D game with sound that fills any canvas (`skimmer`), a shooter that
 keeps thousands of bullets in the air and reports its own load (`volley`), a
-game made of several hundred instances of the file's animations (`treads`)
-and a menu that asks the application to open another file (`arcade`).
+game made of several hundred instances of the file's animations (`treads`),
+car football in an arena drawn in perspective, with bots, a cup and replays
+(`kickshift`), and a menu that asks the application to open another file
+(`arcade`).
 The tests and the script viewer of `dotlottie-rs` build and run them.
 
 ## An Android app from one file
 
 `android/` wraps scripted .lottie files in a full-screen app with no code of
 its own beyond a canvas, the clock, touches and the Back key. `android/build.sh`
-builds the `skimmer`, `volley` and `treads` examples, packs each into one
+builds the `skimmer`, `volley`, `treads` and `kickshift` examples, packs each into one
 .lottie with its sounds and animations, and puts them in `build/arcade.apk`
 behind the `arcade` menu. Given .lottie files of your own it wraps those
 instead; one alone opens directly. The screen turns to suit each file's stage.

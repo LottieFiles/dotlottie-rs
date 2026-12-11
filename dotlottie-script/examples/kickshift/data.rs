@@ -1,0 +1,196 @@
+//! The arenas, the teams and the cup.
+
+pub struct Arena {
+    pub name: &'static str,
+    pub about: &'static str,
+    /// The top-down drawing of it, for the radar and the menus.
+    pub map: &'static str,
+    /// The skyline around it.
+    pub sky: &'static str,
+    /// How well tyres hold, 1 on grass.
+    pub grip: f32,
+    /// How lively the ball is.
+    pub bounce: f32,
+    pub sky_top: u32,
+    pub ground: u32,
+    pub turf: u32,
+    pub stripe: u32,
+    pub line: u32,
+    pub line_alpha: f32,
+    pub wall: u32,
+    pub rail: u32,
+    pub boards: [u32; 3],
+    pub stands: [u32; 4],
+    pub crowd: [u32; 3],
+    pub goal_back: u32,
+    pub pad: u32,
+}
+
+pub const ARENAS: [Arena; 3] = [
+    Arena {
+        name: "MEADOW PARK",
+        about: "Grass. Honest grip, honest bounce.",
+        map: "pitch_meadow",
+        sky: "sky_meadow",
+        grip: 1.0,
+        bounce: 1.0,
+        sky_top: 0x4FA3E8,
+        ground: 0x2C3A47,
+        turf: 0x3F9E4D,
+        stripe: 0x49AE57,
+        line: 0xFFFFFF,
+        line_alpha: 0.85,
+        wall: 0xDDE5EC,
+        rail: 0x8E9BA8,
+        boards: [0xF5B82E, 0xE5484D, 0x2FB8A6],
+        stands: [0x33475B, 0x2B3D50, 0x3A5068, 0x2F4358],
+        crowd: [0xF2F5F7, 0xF5B82E, 0xE5484D],
+        goal_back: 0x1B2530,
+        pad: 0xFFC53D,
+    },
+    Arena {
+        name: "FROSTBITE RINK",
+        about: "Ice. The tyres let go; plan your turns.",
+        map: "pitch_frost",
+        sky: "sky_frost",
+        grip: 0.3,
+        bounce: 0.92,
+        sky_top: 0x0E1B3D,
+        ground: 0x14263C,
+        turf: 0xCFE9F7,
+        stripe: 0xBFE0F2,
+        line: 0x2A63C9,
+        line_alpha: 0.8,
+        wall: 0xF4FAFF,
+        rail: 0x86B7DA,
+        boards: [0x7FD4FF, 0xFFFFFF, 0x2A63C9],
+        stands: [0x1B3555, 0x16304D, 0x224266, 0x1A3757],
+        crowd: [0xFFFFFF, 0x7FD4FF, 0xFF8FA3],
+        goal_back: 0x0F2238,
+        pad: 0xFF9F1C,
+    },
+    Arena {
+        name: "NEON DOME",
+        about: "Night. A hot ball that will not sit still.",
+        map: "pitch_neon",
+        sky: "sky_neon",
+        grip: 0.9,
+        bounce: 1.22,
+        sky_top: 0x070816,
+        ground: 0x0A0B1E,
+        turf: 0x141733,
+        stripe: 0x1A1E42,
+        line: 0x4DF3FF,
+        line_alpha: 0.95,
+        wall: 0x2A1E5C,
+        rail: 0xFF3DF0,
+        boards: [0xFF3DF0, 0x4DF3FF, 0xB6FF3D],
+        stands: [0x1A1440, 0x140F33, 0x221A52, 0x181240],
+        crowd: [0xFF3DF0, 0x4DF3FF, 0xB6FF3D],
+        goal_back: 0x0A0B1E,
+        pad: 0xB6FF3D,
+    },
+];
+
+pub struct Team {
+    pub name: &'static str,
+    pub short: &'static str,
+    pub color: u32,
+    pub drivers: [&'static str; 3],
+    /// Which car each drives.
+    pub cars: [usize; 3],
+    /// From 0, learning, to 1, ruthless.
+    pub skill: f32,
+}
+
+/// The colours a player can paint their car.
+pub const PAINTS: [(&str, u32); 8] = [
+    ("COBALT", 0x2B6CF6),
+    ("EMBER", 0xFF7A1A),
+    ("LIME", 0x49C25B),
+    ("ROSE", 0xF0437A),
+    ("VIOLET", 0x9B5DE5),
+    ("GOLD", 0xF5C400),
+    ("AQUA", 0x19C3D6),
+    ("CHALK", 0xE8ECF1),
+];
+
+pub const MATES: [&str; 2] = ["JUNO", "PIXEL"];
+
+pub const RIVALS: [Team; 6] = [
+    Team {
+        name: "ROOKIE ROLLERS",
+        short: "ROL",
+        color: 0x49C25B,
+        drivers: ["DOT", "PIP", "BEAN"],
+        cars: [2, 2, 1],
+        skill: 0.12,
+    },
+    Team {
+        name: "SUNDAY DRIVERS",
+        short: "SUN",
+        color: 0xF5C400,
+        drivers: ["MOSS", "TILDA", "ARLO"],
+        cars: [1, 2, 0],
+        skill: 0.34,
+    },
+    Team {
+        name: "EMBER UNITED",
+        short: "EMB",
+        color: 0xFF7A1A,
+        drivers: ["FLINT", "CINDER", "ASH"],
+        cars: [0, 0, 1],
+        skill: 0.55,
+    },
+    Team {
+        name: "VIOLET VOLTAGE",
+        short: "VLT",
+        color: 0x9B5DE5,
+        drivers: ["ZAP", "OHM", "TESLA"],
+        cars: [0, 2, 0],
+        skill: 0.72,
+    },
+    Team {
+        name: "ROSE RIOT",
+        short: "RIO",
+        color: 0xF0437A,
+        drivers: ["VEX", "RUE", "THORN"],
+        cars: [2, 0, 0],
+        skill: 0.86,
+    },
+    Team {
+        name: "APEX MACHINE",
+        short: "APX",
+        color: 0xE8ECF1,
+        drivers: ["ZERO", "PRIME", "NULL"],
+        cars: [0, 0, 0],
+        skill: 1.0,
+    },
+];
+
+pub const LEVELS: [(&str, f32); 3] = [("ROOKIE", 0.2), ("PRO", 0.55), ("ALL-STAR", 0.92)];
+pub const LENGTHS: [(&str, f32); 3] = [("2 MIN", 120.0), ("3 MIN", 180.0), ("5 MIN", 300.0)];
+
+/// The rounds of the cup: the rival, the arena, the size of the teams.
+pub const CUP: [(usize, usize, usize, &str); 4] = [
+    (1, 0, 1, "ROUND OF 16"),
+    (2, 1, 2, "QUARTER FINAL"),
+    (4, 2, 2, "SEMI FINAL"),
+    (5, 0, 3, "THE FINAL"),
+];
+
+/// A colour far enough from `other` to tell the teams apart.
+pub fn clear_of(color: u32, other: u32) -> u32 {
+    let far = |a: u32, b: u32| {
+        let channel = |shift: u32| ((a >> shift & 255) as i32 - (b >> shift & 255) as i32).abs();
+        channel(16) + channel(8) + channel(0)
+    };
+    if far(color, other) > 150 {
+        return color;
+    }
+    PAINTS
+        .iter()
+        .map(|&(_, paint)| paint)
+        .max_by_key(|&paint| far(paint, other))
+        .unwrap_or(color)
+}

@@ -64,3 +64,8 @@ crate-type = ["cdylib"]
 name = "treads"
 path = "examples/treads/main.rs"
 crate-type = ["cdylib"]
+
+[[example]]
+name = "kickshift"
+path = "examples/kickshift/main.rs"
+crate-type = ["cdylib"]

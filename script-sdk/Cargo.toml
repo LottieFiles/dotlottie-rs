@@ -1,0 +1,49 @@
+[package]
+name = "dotlottie-script"
+version = "0.1.0"
+edition = "2021"
+description = "Write scripts for dotLottie animations"
+license = "MIT"
+repository = "https://github.com/LottieFiles/dotlottie-rs"
+
+[dependencies]
+libm = { version = "0.2", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[[example]]
+name = "pulse"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "garden"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "banner"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "glowcatch"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "wavelab"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "swarm"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "constellation"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "showreel"
+crate-type = ["cdylib"]

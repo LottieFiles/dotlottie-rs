@@ -1,0 +1,11 @@
+[package]
+name = "dotlottie-pack"
+version = "0.1.0"
+edition = "2021"
+description = "Puts a script, with what it draws and plays, into one .lottie file"
+license = "MIT"
+
+[dependencies]
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[workspace]

@@ -1,0 +1,3 @@
+# Scripts are built with WebAssembly SIMD, which every dotLottie runtime runs.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

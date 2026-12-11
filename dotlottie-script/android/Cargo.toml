@@ -1,0 +1,37 @@
+[package]
+name = "dotlottie-android-player"
+version = "0.1.0"
+edition = "2021"
+description = "A full-screen Android app around scripted .lottie files"
+
+[lib]
+name = "player"
+crate-type = ["cdylib"]
+
+[dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+ndk = "0.9"
+ndk-sys = "0.6"
+jni-sys = "0.3"
+dotlottie-rs = { path = "../../dotlottie-rs", default-features = false, features = [
+    "tvg",
+    "tvg-cpu",
+    "tvg-gl",
+    "tvg-threads",
+    "tvg-simd",
+    "tvg-ttf",
+    "dotlottie",
+    "theming",
+    "state-machines",
+    "scene",
+    "script",
+    "audio-wav",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+panic = "abort"
+
+[workspace]

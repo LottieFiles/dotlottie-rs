@@ -46,6 +46,8 @@ cargo build --release --target wasm32-unknown-unknown        # → pulse.wasm
 
 # One file with the script and everything it loads by name:
 cargo run --manifest-path pack/Cargo.toml -- pulse.wasm -o pulse.lottie --stage 600x600 pop.mp3 Inter-Bold.ttf
+# Lottie JSON files join it as animations the script can add by name:
+cargo run --manifest-path pack/Cargo.toml -- game.wasm -o game.lottie stage.json tank.json shell.json boom.mp3
 # Or add the script to a .lottie that already has animations:
 cargo run --manifest-path pack/Cargo.toml -- reel.wasm -o reel.lottie --into emojis.lottie
 
@@ -53,9 +55,12 @@ cargo run --manifest-path pack/Cargo.toml -- reel.wasm -o reel.lottie --into emo
 cargo run --manifest-path ../dotlottie-rs/Cargo.toml --example script -- pulse.lottie
 ```
 
+The packed script is the one the file opens with: it starts as soon as a
+player loads the file, with nothing for the application to call.
+
 A script crate is a `cdylib` that depends on this one. Copy `.cargo/config.toml`
 to build with WebAssembly SIMD, and the `[profile.release]` of `Cargo.toml` for
-small modules: the examples here are 21 to 56 KB.
+small modules: the examples here are 21 to 90 KB.
 
 ## What a script can do
 
@@ -78,8 +83,38 @@ back to its first frame, where an added one rests on its last.
 `examples/` has one script per kind of use: procedural art (`garden`),
 directing animations (`showreel`), a game (`glowcatch`), an ad that reports
 its clicks and fits any canvas (`banner`), a lesson (`wavelab`), a thousand
-nodes simulated with SIMD (`swarm`) and physics on a worker (`constellation`).
+nodes simulated with SIMD (`swarm`), physics on a worker (`constellation`),
+a 2.5D game with sound that fills any canvas (`skimmer`), a shooter that
+keeps thousands of bullets in the air and reports its own load (`volley`), a
+game made of several hundred instances of the file's animations (`treads`)
+and a menu that asks the application to open another file (`arcade`).
 The tests and the script viewer of `dotlottie-rs` build and run them.
+
+## An Android app from one file
+
+`android/` wraps scripted .lottie files in a full-screen app with no code of
+its own beyond a canvas, the clock, touches and the Back key. `android/build.sh`
+builds the `skimmer`, `volley` and `treads` examples, packs each into one
+.lottie with its sounds and animations, and puts them in `build/arcade.apk`
+behind the `arcade` menu. Given .lottie files of your own it wraps those
+instead; one alone opens directly. The screen turns to suit each file's stage.
+
+It draws in software, which on the phones tried holds its frame rate better
+than OpenGL ES does, except in the very heaviest scenes. These are set with
+`adb shell setprop debug.dotlottie.<name> <value>` and read when the app starts:
+
+| | |
+|-|-|
+| `gl 1` | draw with OpenGL ES |
+| `side <pixels>` | the canvas's short side: 720 unless set, stretched over the screen |
+| `open <game>` | start in that game |
+| `stress <wave>` | sent to the game as `stress:<wave>`; `volley` holds that wave and cannot lose |
+| `finish 1` | wait for the GPU each frame, so the logged time includes its work |
+
+Every two seconds it logs, under the tag `dotlottie`, the frame rate, the time
+to update and draw, and `Player::script_work()`: how much of its budget the
+script's last update used, a number that does not depend on how fast the
+machine is.
 
 ## Speed
 
@@ -88,6 +123,15 @@ The tests and the script viewer of `dotlottie-rs` build and run them.
   interpreter that is about three times faster than scalar code.
 - Every call into the runtime costs about 50 ns natively. For crowds, keep
   `Node`s and `Transform`s in two `Vec`s and send them with `stage::set_transforms`.
+- Filling is what a frame costs most. Level and upright edges are much the
+  cheapest: rotating a full-canvas scene by a degree can triple the time.
+  Hide what has left the canvas, and what is about to pass the camera larger
+  than the canvas itself.
+- A shape made of thousands of small outlines is drawn in software in strips
+  about 64 rows tall, and each strip walks every outline of the shape. Split
+  a crowd into one shape per band down the canvas, and add each band's
+  outlines from right to left: `volley` draws 1,900 bullets a third faster
+  that way.
 - A `Worker` shares nothing with the script that started it: jobs and answers
   are bytes (`bytes::of`, `bytes::to`). Natively it is a thread, on the web a
   Web Worker, with no need for cross-origin isolation.
@@ -100,7 +144,12 @@ nodes, path points and the like are capped by the scene. The same holds on
 the web: a browser cannot meter instructions, so the runtime rewrites the
 script as it loads to count its own, at no cost a frame would show. The two
 counts are not the same number but stay within a few percent of each other,
-so treat a budget as a guard rail, not as something to run close to. A script
+so treat a budget as a guard rail, not as something to run close to.
+Loading also draws on the budget, for the work the runtime does that no
+instruction shows: an animation by its size (20,000 and 16 a byte, so a 4 KB
+one costs what 84,000 instructions do), an image, a sound, a font or a
+worker two million each. A call has fifty million, the first one a billion:
+make what is large or fixed there. A script
 may use the instructions every platform runs: the core set, bulk memory, tail
 calls, reference types and SIMD, not relaxed SIMD, threads, exceptions or
 garbage collection.

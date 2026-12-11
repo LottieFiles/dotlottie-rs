@@ -3,6 +3,7 @@
 //! ```text
 //! dotlottie-pack game.wasm -o game.lottie --stage 600x600 sounds/catch.mp3 Inter-Bold.ttf
 //! dotlottie-pack reel.wasm -o reel.lottie --into emojis.lottie
+//! dotlottie-pack game.wasm -o game.lottie art/stage.json art/hero.json sounds/*.mp3
 //! ```
 
 use std::fs;
@@ -19,7 +20,9 @@ usage: dotlottie-pack <script.wasm> -o <out.lottie> [options] [assets...]
   --stage <W>x<H>     the size of the stage of a file made from nothing (default 512x512)
   --into <in.lottie>  add the script to this .lottie instead, keeping all it holds
   --id <name>         the script's id (default: its file name)
-  assets              images, sounds and fonts the script loads by file name
+  assets              images, sounds and fonts the script loads by file name, and
+                      Lottie animations (.json) it loads by their names without
+                      the extension; one named stage.json is the stage
 ";
 
 struct Options {
@@ -81,11 +84,23 @@ fn folder_of(path: &Path) -> Result<&'static str, String> {
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" => Ok("i"),
         "mp3" | "wav" | "ogg" | "flac" | "m4a" => Ok("u"),
         "ttf" | "otf" => Ok("f"),
+        "json" => Ok("a"),
         _ => Err(format!(
-            "{}: not an image, a sound or a font",
+            "{}: not an image, a sound, a font or an animation",
             path.display()
         )),
     }
+}
+
+/// The ids of the animations among the assets: their file names without `.json`.
+fn animations_of(assets: &[PathBuf]) -> Result<Vec<String>, String> {
+    let mut ids = Vec::new();
+    for asset in assets {
+        if folder_of(asset)? == "a" {
+            ids.push(name_of(&asset.with_extension(""))?.to_owned());
+        }
+    }
+    Ok(ids)
 }
 
 fn quoted(text: &str) -> String {
@@ -172,17 +187,30 @@ fn run() -> Result<(PathBuf, usize), String> {
             }
         }
         None => {
-            let (width, height) = options.stage;
-            let stage = format!(
-                r#"{{"v":"5.7.0","fr":60,"ip":0,"op":60,"w":{width},"h":{height},"layers":[]}}"#
-            );
+            let mut animations = String::from(r#"{"id":"stage"}"#);
+            for name in &animations_of(&options.assets)? {
+                if name != "stage" {
+                    animations.push_str(&format!(r#",{{"id":{}}}"#, quoted(name)));
+                }
+            }
             let manifest = with_script(
-                r#"{"version":"2","generator":"dotlottie-pack","animations":[{"id":"stage"}]}"#,
+                &format!(
+                    r#"{{"version":"2","generator":"dotlottie-pack","animations":[{animations}]}}"#
+                ),
                 &id,
             )?;
             add(&mut zip, "manifest.json".into(), manifest.as_bytes())?;
-            add(&mut zip, "a/stage.json".into(), stage.as_bytes())?;
+            if !animations_of(&options.assets)?.iter().any(|name| name == "stage") {
+                let (width, height) = options.stage;
+                let stage = format!(
+                    r#"{{"v":"5.7.0","fr":60,"ip":0,"op":60,"w":{width},"h":{height},"layers":[]}}"#
+                );
+                add(&mut zip, "a/stage.json".into(), stage.as_bytes())?;
+            }
         }
+    }
+    if options.into.is_some() && !animations_of(&options.assets)?.is_empty() {
+        return Err("animations join a new file only: leave out --into".into());
     }
     add(&mut zip, format!("w/{id}.wasm"), &wasm)?;
     for asset in &options.assets {

@@ -47,3 +47,20 @@ crate-type = ["cdylib"]
 [[example]]
 name = "showreel"
 crate-type = ["cdylib"]
+
+[[example]]
+name = "skimmer"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "volley"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "arcade"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "treads"
+path = "examples/treads/main.rs"
+crate-type = ["cdylib"]

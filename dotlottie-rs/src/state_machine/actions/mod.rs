@@ -439,23 +439,17 @@ impl Action {
                 let val = engine.get_string_input(input_name);
 
                 if val.is_some() {
-                    let trimmed_value = value.trim_start_matches('$');
-                    let opt_input_value = engine.get_string_input(trimmed_value);
-                    if let Some(input_value) = opt_input_value {
-                        engine.set_string_input(
-                            input_name,
-                            &input_value,
-                            run_pipeline,
-                            called_from_action,
-                        );
-                    } else {
-                        engine.set_string_input(
-                            input_name,
-                            value,
-                            run_pipeline,
-                            called_from_action,
-                        );
-                    }
+                    let resolved_value = value
+                        .strip_prefix('$')
+                        .and_then(|key| engine.get_string_input(key))
+                        .unwrap_or_else(|| value.clone());
+
+                    engine.set_string_input(
+                        input_name,
+                        &resolved_value,
+                        run_pipeline,
+                        called_from_action,
+                    );
                 }
                 Ok(())
             }

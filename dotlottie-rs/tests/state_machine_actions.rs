@@ -251,6 +251,41 @@ mod tests {
     }
 
     #[test]
+    fn set_string_only_reads_inputs_referenced_with_dollar() {
+        let state_machine = r#"{
+            "initial": "a",
+            "states": [
+                {
+                    "name": "a",
+                    "type": "PlaybackState",
+                    "animation": "",
+                    "transitions": [],
+                    "entryActions": [
+                        { "type": "SetString", "inputName": "literal", "value": "idle" },
+                        { "type": "SetString", "inputName": "reference", "value": "$idle" }
+                    ]
+                }
+            ],
+            "inputs": [
+                { "type": "String", "name": "idle", "value": "from-input" },
+                { "type": "String", "name": "literal", "value": "" },
+                { "type": "String", "name": "reference", "value": "" }
+            ]
+        }"#;
+        let mut player = Player::new();
+        let mut sm = player
+            .state_machine_load_data(state_machine)
+            .expect("state machine to load successfully");
+        assert_eq!(sm.start(&OpenUrlPolicy::default()), Ok(()));
+
+        assert_eq!(sm.get_string_input("literal").as_deref(), Some("idle"));
+        assert_eq!(
+            sm.get_string_input("reference").as_deref(),
+            Some("from-input")
+        );
+    }
+
+    #[test]
     fn fire() {
         let global_state = include_str!("../assets/statemachines/action_tests/fire.json");
         let mut player = Player::new();

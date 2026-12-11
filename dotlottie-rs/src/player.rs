@@ -181,6 +181,9 @@ pub struct Player {
     state_machine_id: Option<CString>,
     #[cfg(feature = "script")]
     script: Option<Box<crate::script::Script>>,
+    // The loops and completion of the main animation the script is yet to hear of.
+    #[cfg(feature = "script")]
+    pub(crate) script_playback: Vec<crate::scene::PlaybackEvent>,
     #[cfg(feature = "script")]
     script_limits: crate::script::Limits,
     // What the last event handed to C points at.
@@ -537,6 +540,8 @@ impl Player {
             state_machine_id: None,
             #[cfg(feature = "script")]
             script: None,
+            #[cfg(feature = "script")]
+            script_playback: Vec::new(),
             #[cfg(feature = "script")]
             script_limits: Default::default(),
             #[cfg(all(feature = "script", feature = "c_api"))]
@@ -1076,6 +1081,15 @@ impl Player {
     fn emit_on_complete(&mut self) {
         self.completion_event = CompletionEvent::Completed;
         self.event_queue.push(PlayerEvent::Complete);
+        #[cfg(feature = "script")]
+        self.tell_script(crate::scene::PlaybackEvent::Complete);
+    }
+
+    #[cfg(feature = "script")]
+    fn tell_script(&mut self, event: crate::scene::PlaybackEvent) {
+        if self.script.is_some() && self.script_playback.len() < 256 {
+            self.script_playback.push(event);
+        }
     }
 
     pub fn emit_on_loop(&mut self) {
@@ -1083,6 +1097,8 @@ impl Player {
         self.event_queue.push(PlayerEvent::Loop {
             loop_count: self.current_loop_count(),
         });
+        #[cfg(feature = "script")]
+        self.tell_script(crate::scene::PlaybackEvent::Loop(self.current_loop_count()));
     }
 
     pub fn render(&mut self) -> Result<()> {

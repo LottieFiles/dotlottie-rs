@@ -156,7 +156,8 @@ pub(crate) struct Host {
     pub(super) machine: Vec<MachineCommand>,
     pub(super) machine_events: VecDeque<(MachineEvent, String)>,
     // The loops and completion of the main animation the script knows of.
-    main_seen: (u32, bool),
+    // Loops of the main animation the script has heard of.
+    main_loops: u32,
 }
 
 /// Something to hand the script before its next update.
@@ -179,7 +180,7 @@ impl Host {
             replies: None,
             machine: Vec::new(),
             machine_events: VecDeque::new(),
-            main_seen: (0, false),
+            main_loops: 0,
         }
     }
 
@@ -195,14 +196,15 @@ impl Host {
     pub(super) fn deliveries(&mut self, player: &mut Player) -> Vec<Delivery> {
         use crate::scene::PlaybackEvent;
         let mut out = Vec::new();
-        let main = (player.current_loop_count(), player.is_complete());
-        let seen = std::mem::replace(&mut self.main_seen, main);
         let main_node = player.scene().map_or(NONE, |scene| scene.main().to_bits());
-        if main.0 > seen.0 {
-            out.push(Delivery::Animation(main_node, 0, main.0));
-        }
-        if main.1 && !seen.1 {
-            out.push(Delivery::Animation(main_node, 1, main.0));
+        for event in std::mem::take(&mut player.script_playback) {
+            out.push(match event {
+                PlaybackEvent::Loop(loops) => {
+                    self.main_loops = loops;
+                    Delivery::Animation(main_node, 0, loops)
+                }
+                PlaybackEvent::Complete => Delivery::Animation(main_node, 1, self.main_loops),
+            });
         }
         if let Some(scene) = player.scene_mut() {
             while let Some((node, event)) = scene.poll_event() {
@@ -1149,7 +1151,8 @@ pub(super) fn is_playing(h: &mut Host, node: u32) -> u32 {
 pub(super) fn is_complete(h: &mut Host, node: u32) -> u32 {
     h.animation(
         node,
-        |player| Ok(player.is_complete()),
+        // The player also calls the last frame of each loop complete.
+        |player| Ok(player.is_complete() && player.status() != Status::Playing),
         |scene, id| scene.is_complete(id),
     )
     .unwrap_or(false) as u32

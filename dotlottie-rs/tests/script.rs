@@ -708,9 +708,26 @@ fn the_script_hears_the_main_animation_loop_and_complete() {
         events,
         [
             ScriptEvent::Message("L1".into()),
-            ScriptEvent::Message("C1".into())
-        ],
-        "two passes: one loop, then the end"
+            ScriptEvent::Message("L2".into()),
+            ScriptEvent::Message("C2".into())
+        ]
+    );
+
+    // Looping without end never completes.
+    stage.player.set_loop_count(0);
+    stage.player.play().unwrap();
+    let mut events = Vec::new();
+    for _ in 0..70 {
+        stage.player.tick(50.0).unwrap();
+        events.extend(stage.events());
+    }
+    assert_eq!(
+        events,
+        [
+            ScriptEvent::Message("L1".into()),
+            ScriptEvent::Message("L2".into()),
+            ScriptEvent::Message("L3".into())
+        ]
     );
 }
 

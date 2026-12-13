@@ -359,7 +359,7 @@ mod thorvg {
             .write(true)
             .open(out_dir.join("config.h"))?;
 
-        writeln!(thorvg_config_h, "#define THORVG_VERSION_STRING \"1.1.4\"")?;
+        writeln!(thorvg_config_h, "#define THORVG_VERSION_STRING \"1.2.0\"")?;
         writeln!(thorvg_config_h, "#define THORVG_LOTTIE_LOADER_SUPPORT")?;
         writeln!(thorvg_config_h, "#define TVG_STATIC")?;
         writeln!(thorvg_config_h, "#define WIN32_LEAN_AND_MEAN")?;
@@ -410,7 +410,7 @@ mod thorvg {
 
         if cfg!(feature = "tvg-png") {
             writeln!(thorvg_config_h, "#define THORVG_PNG_LOADER_SUPPORT")?;
-            src.push("deps/thorvg/src/modules/png/static");
+            src.push("deps/thorvg/src/modules/png/static/load");
         }
 
         if cfg!(feature = "tvg-webp") {

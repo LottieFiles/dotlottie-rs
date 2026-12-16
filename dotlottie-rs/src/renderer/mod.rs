@@ -841,7 +841,7 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
     }
 
     fn updated(&self) -> bool {
-        self.updated
+        self.updated || (self.slots_dirty && self.animation.is_some())
     }
 
     fn tween_to(&mut self, to: f32) -> Result<(), Error> {

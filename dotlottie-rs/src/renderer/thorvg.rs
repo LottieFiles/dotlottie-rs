@@ -701,11 +701,88 @@ impl TvgAnimation {
     }
 }
 
+/// ThorVG reads a static audio level `[left, right]` as a single float and keeps
+/// the last value, so `[100, 0]` plays silent. Blank everything after the left
+/// channel, which lottie-web uses too.
+#[cfg(feature = "audio")]
+fn keep_left_audio_level(json: CString) -> CString {
+    const KEY: &[u8] = br#""lv""#;
+
+    let mut bytes = json.into_bytes();
+    let mut at = 0;
+    while let Some(found) = bytes[at..].windows(KEY.len()).position(|w| w == KEY) {
+        at += found + KEY.len();
+        if let Some(rest) = after_left_level(&bytes, at) {
+            bytes[rest].fill(b' ');
+        }
+    }
+    CString::new(bytes).unwrap_or_default()
+}
+
+/// The span after the first number of a static `"k": [left, right]`, for the
+/// property object whose key ends at `i`. `None` for keyframes and single values.
+#[cfg(feature = "audio")]
+fn after_left_level(json: &[u8], mut i: usize) -> Option<std::ops::Range<usize>> {
+    let token = |i: usize| {
+        let skipped = json
+            .get(i..)?
+            .iter()
+            .position(|b| !b.is_ascii_whitespace())?;
+        Some((i + skipped, json[i + skipped]))
+    };
+
+    let (colon, b':') = token(i)? else {
+        return None;
+    };
+    let (open, b'{') = token(colon + 1)? else {
+        return None;
+    };
+    i = open;
+
+    let mut depth = 0;
+    loop {
+        match *json.get(i)? {
+            b'"' => {
+                let start = i;
+                i += 1;
+                while *json.get(i)? != b'"' {
+                    i += if json[i] == b'\\' { 2 } else { 1 };
+                }
+                if depth == 1 && json[start..i] == *b"\"k" {
+                    if let (colon, b':') = token(i + 1)? {
+                        let (array, b'[') = token(colon + 1)? else {
+                            return None;
+                        };
+                        let end = array + json[array..].iter().position(|&b| b == b']')?;
+                        let values = &json[array..end];
+                        if values.contains(&b'{') {
+                            return None;
+                        }
+                        let comma = values.iter().position(|&b| b == b',')?;
+                        return Some(array + comma..end);
+                    }
+                }
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
 impl Animation for TvgAnimation {
     type Error = TvgError;
 
     fn load_data(&mut self, data: &CStr, mimetype: &CStr) -> Result<(), TvgError> {
         let data_owned = data.to_owned();
+        #[cfg(feature = "audio")]
+        let data_owned = keep_left_audio_level(data_owned);
         let data_len_u32 =
             u32::try_from(data.to_bytes().len()).map_err(|_| TvgError::InvalidArgument)?;
 
@@ -978,6 +1055,55 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Barrier};
     use std::thread;
+
+    /// The volume ThorVG reports for an audio layer with this `lv` property.
+    #[cfg(feature = "audio")]
+    fn layer_volume(lv: &str) -> Option<f32> {
+        use crate::renderer::LottieRenderer;
+        use std::{cell::Cell, rc::Rc};
+
+        let json = format!(
+            r#"{{"v":"5.12.0","fr":30,"ip":0,"op":30,"w":64,"h":64,"assets":[{{"id":"a","u":"/u/","p":"a.mp3","e":0}}],"layers":[{{"ty":6,"ind":1,"refId":"a","ip":0,"op":30,"st":0,"sr":1,"au":{{"lv":{lv}}}}}]}}"#
+        );
+        let volume = Rc::new(Cell::new(None));
+        let seen = volume.clone();
+        let mut buffer = vec![0u32; 64 * 64];
+        let mut renderer = <dyn LottieRenderer>::new(TvgRenderer::new(0));
+        renderer
+            .set_sw_target(&mut buffer, 64, 64, 64, ColorSpace::ABGR8888)
+            .unwrap();
+        renderer
+            .load_data(&CString::new(json).unwrap(), None)
+            .unwrap();
+        renderer
+            .set_audio_resolver(Some(Box::new(move |event| {
+                if event.active {
+                    seen.set(Some(event.volume));
+                }
+            })))
+            .unwrap();
+        renderer.set_frame(1.0).unwrap();
+        renderer.render().unwrap();
+        volume.get()
+    }
+
+    #[cfg(feature = "audio")]
+    #[test]
+    fn audio_volume_uses_the_left_channel() {
+        for (lv, left) in [
+            (r#"{"a":0,"k":[100,0]}"#, 100.0),
+            (r#"{ "ix" : 2, "k" : [ 25.5 , 75 ], "a" : 0 }"#, 25.5),
+            (r#"{"a":0,"k":[0,100]}"#, 0.0),
+            (r#"{"a":0,"k":[40]}"#, 40.0),
+            (r#"{"a":0,"k":40}"#, 40.0),
+            (
+                r#"{"a":1,"k":[{"t":0,"s":[30,60],"h":1},{"t":29,"s":[30,60]}]}"#,
+                30.0,
+            ),
+        ] {
+            assert_eq!(layer_volume(lv), Some(left), "{lv}");
+        }
+    }
 
     #[cfg(all(feature = "dotlottie", feature = "audio"))]
     #[test]

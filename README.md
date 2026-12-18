@@ -142,6 +142,7 @@ Each of these is a Makefile target:
 - `android`: all Android architectures (ARM64, x86_64, x86, ARMv7)
 - `apple`: all Apple platforms (macOS, iOS, tvOS, visionOS, watchOS, Mac Catalyst)
 - `wasm`: WebAssembly with the software renderer
+- `wasm-simd`: WebAssembly with the software renderer and SIMD kernels
 - `wasm-webgl`: WebAssembly with the WebGL2 renderer
 - `wasm-webgpu`: WebAssembly with the WebGPU renderer
 - `wasm-all`: all three WebAssembly variants

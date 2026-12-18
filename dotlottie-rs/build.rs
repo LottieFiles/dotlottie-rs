@@ -305,6 +305,22 @@ mod thorvg {
             fs::write(&rev_marker, WEBGPU_HEADERS_REV)?;
         }
 
+        // The source tree ships version.h as an #error; emscripten's arm_neon.h includes it.
+        let mut version = EMSCRIPTEN_VERSION.split('.');
+        let version_h = format!(
+            "#pragma once\n\
+            #define __EMSCRIPTEN_major__ {}\n\
+            #define __EMSCRIPTEN_minor__ {}\n\
+            #define __EMSCRIPTEN_tiny__ {}\n",
+            version.next().unwrap_or("0"),
+            version.next().unwrap_or("0"),
+            version.next().unwrap_or("0"),
+        );
+        let version_h_path = emscripten_dir.join("system/include/emscripten/version.h");
+        if fs::read_to_string(&version_h_path).ok().as_deref() != Some(version_h.as_str()) {
+            fs::write(&version_h_path, version_h)?;
+        }
+
         Ok(emscripten_dir)
     }
 
@@ -460,15 +476,21 @@ mod thorvg {
             src.push("deps/thorvg/src/modules/lottie/jerryscript/jerry-port/common");
         }
 
-        // SIMD — skip entirely for wasm32-unknown-unknown (no SIMD support there yet)
         let tvg_simd_enabled = cfg!(feature = "tvg-simd");
         let mut simd_flags: Vec<&str> = Vec::new();
-        if tvg_sw_enabled && tvg_simd_enabled && !is_wasm_unknown {
-            // AVX only on MSVC: elsewhere thorvg's runtime check (__builtin_cpu_supports)
-            // needs compiler-rt's __cpu_model, which rustc doesn't link
-            if is_windows_msvc
+        let mut simd_include: Option<PathBuf> = None;
+        if tvg_sw_enabled && tvg_simd_enabled {
+            if let Some(ref emscripten_dir) = emscripten_dir {
+                // thorvg's NEON kernels as WASM SIMD, through emscripten's arm_neon.h.
+                // The module then needs a SIMD-capable engine: there is no runtime check.
+                writeln!(thorvg_config_h, "#define THORVG_NEON_SUPPORT")?;
+                simd_flags.push("-msimd128");
+                simd_include = Some(emscripten_dir.join("system/include/compat"));
+            } else if is_windows_msvc
                 && (target_triple.contains("x86_64") || target_triple.contains("i686"))
             {
+                // AVX only on MSVC: elsewhere thorvg's runtime check (__builtin_cpu_supports)
+                // needs compiler-rt's __cpu_model, which rustc doesn't link
                 writeln!(thorvg_config_h, "#define THORVG_AVX_SUPPORT")?;
                 simd_flags.push("/arch:AVX2");
             } else if target_triple.contains("aarch64") {
@@ -658,6 +680,9 @@ namespace tvg
             let mut simd_build = cc_build.clone();
             for flag in &simd_flags {
                 simd_build.flag(flag);
+            }
+            if let Some(ref include) = simd_include {
+                simd_build.include(include);
             }
             cc_build.objects(simd_build.files(simd_files).compile_intermediates());
         }

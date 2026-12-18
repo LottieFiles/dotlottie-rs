@@ -72,6 +72,7 @@ It compiles with `cargo rustc`, generates bindings with wasm-bindgen-cli, and ru
 Targets:
 
 - `wasm` builds the software renderer into `release/wasm/`.
+- `wasm-simd` builds the software renderer with ThorVG's SIMD kernels into `release/wasm-simd/`. The module fails to compile on an engine without WASM SIMD, so load it only after feature detection and keep `wasm` as the fallback. The wasm-bindgen glue is the same for both.
 - `wasm-webgl` builds the WebGL2 renderer into `release/wasm-webgl/`.
 - `wasm-webgpu` builds the WebGPU renderer into `release/wasm-webgpu/`.
 - `wasm-all` builds all three.
@@ -161,6 +162,7 @@ Run `make help` for the full list.
 - `make android`: all Android architectures (ARM64, x86_64, x86, ARMv7)
 - `make apple`: all Apple platforms (macOS, iOS, tvOS, visionOS, watchOS, Mac Catalyst)
 - `make wasm`: WASM with the software renderer
+- `make wasm-simd`: WASM with the software renderer and SIMD kernels
 - `make wasm-webgl`: WASM with the WebGL2 renderer
 - `make wasm-webgpu`: WASM with the WebGPU renderer
 - `make wasm-all`: all WASM variants

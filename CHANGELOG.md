@@ -1,3 +1,14 @@
+## 0.1.63 (2026-12-18)
+
+### Features
+
+- feat: bump thorvg to upstream main (1.2.0-dev)
+- feat: `tvg-simd` on wasm32-unknown-unknown, and a `wasm-simd` make target
+
+### Fixes
+
+- fix: redraw after a theme or slot change on a still frame
+
 ## 0.1.62 (2026-12-11)
 
 ### Fixes

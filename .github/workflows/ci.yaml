@@ -106,6 +106,10 @@ jobs:
             os: ubuntu-latest
             platform: wasm
             target: wasm
+          - name: WASM software SIMD
+            os: ubuntu-latest
+            platform: wasm
+            target: wasm-simd
           - name: WASM WebGL
             os: ubuntu-latest
             platform: wasm

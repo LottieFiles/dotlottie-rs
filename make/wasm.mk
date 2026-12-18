@@ -16,7 +16,7 @@ WASM_LOCKFILE := dotlottie-rs/Cargo.lock
 WASM_RUSTFLAGS := -C target-feature=+bulk-memory
 WASM_OPT_FLAGS := --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals
 
-.PHONY: wasm-setup wasm wasm-webgl wasm-webgpu wasm-all wasm-clean
+.PHONY: wasm-setup wasm wasm-simd wasm-webgl wasm-webgpu wasm-all wasm-clean
 
 wasm-setup:
 	@rustup target add $(WASM_TARGET)
@@ -45,7 +45,7 @@ define wasm_build
 		echo "warning: node not found, skipping undefined-symbol check for $(3)"; \
 	fi
 	@if command -v wasm-opt >/dev/null 2>&1; then \
-		wasm-opt $(3)/dotlottie_rs_bg.wasm -o $(3)/dotlottie_rs_bg.wasm -O3 $(WASM_OPT_FLAGS); \
+		wasm-opt $(3)/dotlottie_rs_bg.wasm -o $(3)/dotlottie_rs_bg.wasm -O3 $(WASM_OPT_FLAGS) $(4); \
 	fi
 endef
 
@@ -53,6 +53,11 @@ comma := ,
 
 wasm:
 	$(call wasm_build,,,release/wasm)
+
+# Same as wasm, with ThorVG's SIMD kernels. Needs an engine with WASM SIMD: load it
+# only after feature detection, and keep the wasm build as the fallback.
+wasm-simd:
+	$(call wasm_build,tvg-simd,,release/wasm-simd,--enable-simd)
 
 wasm-webgl:
 	$(call wasm_build,tvg-gl$(comma)webgl,,release/wasm-webgl)
@@ -64,4 +69,4 @@ wasm-all: wasm wasm-webgl wasm-webgpu
 
 wasm-clean:
 	@cargo clean --manifest-path $(WASM_MANIFEST) --target $(WASM_TARGET)
-	@rm -rf release/wasm release/wasm-webgl release/wasm-webgpu
+	@rm -rf release/wasm release/wasm-simd release/wasm-webgl release/wasm-webgpu

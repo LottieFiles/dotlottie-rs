@@ -28,6 +28,7 @@ help:
 	@echo ""
 	@echo "WASM targets:"
 	@echo "  make wasm                       Software renderer"
+	@echo "  make wasm-simd                  Software renderer with SIMD kernels"
 	@echo "  make wasm-webgl                 WebGL2 renderer"
 	@echo "  make wasm-webgpu                WebGPU renderer"
 	@echo "  make wasm-all                   All three variants"

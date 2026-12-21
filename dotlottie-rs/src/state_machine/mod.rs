@@ -16,6 +16,7 @@ pub use actions::OpenUrlPolicy;
 use actions::whitelist::Whitelist;
 use definition::{state_machine_parse, StateMachine, StringNumberBool};
 use events::{Event, EventKind, StateMachineEvent, StateMachineInternalEvent};
+pub use inputs::InputType;
 use inputs::{Input, InputManager, InputValue};
 use interactions::Interaction;
 use security::state_machine_state_check_pipeline;
@@ -40,7 +41,7 @@ pub enum StateMachineEngineStatus {
     Stopped,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
     #[error("{0}")]
@@ -63,6 +64,15 @@ pub enum Error {
     InvalidCompareToInput,
     #[error("multiple global states")]
     MultipleGlobalStates,
+    /// The state machine has no state with that name.
+    #[error("state not found")]
+    StateNotFound,
+    /// The state machine has no states, or names no initial state.
+    #[error("no initial state to start in")]
+    NoInitialState,
+    /// The state machine has no input with that name that can be changed.
+    #[error("input not found")]
+    InputNotFound,
 }
 
 struct PointerData {
@@ -314,16 +324,29 @@ impl<'a> StateMachineEngine<'a> {
         self.inputs.get_boolean(key)
     }
 
-    pub fn reset_input(&mut self, key: &str, run_pipeline: bool, called_from_action: bool) {
+    /// Puts an input back to the value the definition gives it.
+    ///
+    /// # Returns
+    /// `Err(NotRunningError)` if the state machine is stopped,
+    /// `Err(InputNotFound)` if it has no such input or the input is built in.
+    pub fn reset_input(
+        &mut self,
+        key: &str,
+        run_pipeline: bool,
+        called_from_action: bool,
+    ) -> Result<(), Error> {
         if self.status == StateMachineEngineStatus::Stopped {
-            return;
+            return Err(Error::NotRunningError);
         }
 
         if key.starts_with(GLOBAL_INPUT_PREFIX) {
-            return;
+            return Err(Error::InputNotFound);
         }
 
-        if let Some((old, new)) = self.inputs.reset(key) {
+        let reset = self.inputs.reset(key);
+        let found = reset.is_some();
+
+        if let Some((old, new)) = reset {
             match (old, new) {
                 (InputValue::Numeric(old), InputValue::Numeric(new)) => {
                     self.observe_numeric_input_value_change(key, old, new);
@@ -344,6 +367,12 @@ impl<'a> StateMachineEngine<'a> {
 
         if run_pipeline {
             let _ = self.run_current_state_pipeline();
+        }
+
+        if found {
+            Ok(())
+        } else {
+            Err(Error::InputNotFound)
         }
     }
 
@@ -484,7 +513,13 @@ impl<'a> StateMachineEngine<'a> {
         state_machine_state_check_pipeline(state_machine)
     }
 
-    pub fn start(&mut self, open_url: &OpenUrlPolicy) -> Result<(), crate::player::Error> {
+    /// Enters the initial state and starts running.
+    ///
+    /// # Returns
+    /// `Err(NoInitialState)` if the state machine has no states or names no
+    /// initial state, `Err(StateNotFound)` if the initial state it names does
+    /// not exist.
+    pub fn start(&mut self, open_url: &OpenUrlPolicy) -> Result<(), Error> {
         // Reset to first frame
         let _ = self.player.stop();
         self.player.set_mode(Mode::Forward);
@@ -495,7 +530,7 @@ impl<'a> StateMachineEngine<'a> {
 
         // Start can still be called even if load failed. If load failed initial and states will be empty.
         if self.state_machine.initial.is_empty() || self.state_machine.states.is_empty() {
-            return Err(crate::player::Error::Unknown);
+            return Err(Error::NoInitialState);
         }
 
         self.open_url_requires_user_interaction = open_url.require_user_interaction;
@@ -515,16 +550,12 @@ impl<'a> StateMachineEngine<'a> {
 
         let initial = &self.state_machine.initial.clone();
 
-        let err = self.set_current_state(initial, None, false);
-        match err {
-            Ok(_) => {}
-            Err(error) => {
-                let message = format!("Error setting initial state: {error:?}");
+        if let Err(error) = self.set_current_state(initial, None, false) {
+            let message = format!("Error setting initial state: {error:?}");
 
-                self.observe_on_error(message.as_str());
+            self.observe_on_error(message.as_str());
 
-                return Err(crate::player::Error::Unknown);
-            }
+            return Err(error);
         }
 
         if self.status == StateMachineEngineStatus::Running {
@@ -693,8 +724,8 @@ impl<'a> StateMachineEngine<'a> {
     ) -> Result<(), Error> {
         let interrupting_tween = self.status == StateMachineEngineStatus::Tweening;
 
-        // Redirecting to the state already being tweened to is a no-op, but a forced
-        // override must still take effect.
+        // A transition to the state already being tweened to is a no-op, but a
+        // restart must still enter the initial state.
         if interrupting_tween && causing_transition.is_some() {
             if let Some(target) = &self.tween_transition_target_state {
                 if target.name() == state_name {
@@ -812,7 +843,7 @@ impl<'a> StateMachineEngine<'a> {
             }
             return Ok(());
         }
-        Err(Error::CreationError)
+        Err(Error::StateNotFound)
     }
 
     fn evaluate_transitions(
@@ -1184,33 +1215,6 @@ impl<'a> StateMachineEngine<'a> {
         }
     }
 
-    /**
-     * Force a state change to the target state. Will not input an evaluation
-     * after entering the target state.
-     *
-     * @params state_name: The name of the state to change to.
-     * @params do_tick: If true, the state machine will run the transition evaluation pipeline after changing the state.
-     */
-    pub fn override_current_state(
-        &mut self,
-        state_name: &str,
-        do_tick: bool,
-    ) -> Result<(), crate::player::Error> {
-        if self.set_current_state(state_name, None, false).is_err() {
-            return Err(crate::player::Error::Unknown);
-        }
-
-        if do_tick {
-            return if self.run_current_state_pipeline().is_ok() {
-                Ok(())
-            } else {
-                Err(crate::player::Error::Unknown)
-            };
-        }
-
-        Ok(())
-    }
-
     /// Owned name for the FFI boundary. Internally prefer [`Self::current_state_name`].
     pub fn get_current_state_name(&self) -> String {
         self.current_state
@@ -1391,27 +1395,16 @@ impl<'a> StateMachineEngine<'a> {
         self.elapsed_time += (dt * 0.001).max(0.0);
     }
 
-    pub fn get_inputs(&self) -> Vec<String> {
-        let mut result = Vec::with_capacity((self.inputs.len() + 1) * 2);
-        result.push(ELAPSED_TIME.to_string());
-        result.push("Numeric".to_string());
-        for name in self.inputs.numeric.keys() {
-            result.push(name.as_str().to_owned());
-            result.push("Numeric".to_string());
-        }
-        for name in self.inputs.boolean.keys() {
-            result.push(name.as_str().to_owned());
-            result.push("Boolean".to_string());
-        }
-        for name in self.inputs.string.keys() {
-            result.push(name.as_str().to_owned());
-            result.push("String".to_string());
-        }
-        for name in self.inputs.event.iter() {
-            result.push(name.as_str().to_owned());
-            result.push("Event".to_string());
-        }
-        result
+    /// Every input the state machine has, with its type, built-in ones included.
+    pub fn get_inputs(&self) -> Vec<(String, InputType)> {
+        let of = |kind| move |name: &DotString| (name.as_str().to_owned(), kind);
+
+        std::iter::once((ELAPSED_TIME.to_owned(), InputType::Numeric))
+            .chain(self.inputs.numeric.keys().map(of(InputType::Numeric)))
+            .chain(self.inputs.boolean.keys().map(of(InputType::Boolean)))
+            .chain(self.inputs.string.keys().map(of(InputType::String)))
+            .chain(self.inputs.event.iter().map(of(InputType::Event)))
+            .collect()
     }
 }
 

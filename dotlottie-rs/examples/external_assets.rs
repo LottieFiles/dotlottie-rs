@@ -7,7 +7,6 @@
 //! ```
 
 use eframe::egui;
-use std::ffi::CString;
 
 mod common;
 
@@ -46,9 +45,8 @@ fn main() {
         }
     });
 
-    let animation = CString::new(ANIMATION).expect("animation JSON contains a NUL");
     player
-        .load_animation_data(&animation)
+        .load_animation_data(ANIMATION)
         .expect("Failed to load animation");
 
     common::run("dotLottie external assets", App { canvas });

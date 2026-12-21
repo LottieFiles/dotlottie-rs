@@ -30,10 +30,8 @@ mod tests {
         player.set_autoplay(true);
         player.set_use_frame_interpolation(false);
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player

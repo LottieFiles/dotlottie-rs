@@ -8,11 +8,7 @@ mod tests {
         let global_state = include_str!("../assets/statemachines/action_tests/inc_rating.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -59,11 +55,7 @@ mod tests {
         let global_state = include_str!("../assets/statemachines/action_tests/decr_rating.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -110,11 +102,7 @@ mod tests {
         let global_state = include_str!("../assets/statemachines/action_tests/toggle.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -150,11 +138,7 @@ mod tests {
         let global_state = include_str!("../assets/statemachines/action_tests/set_inputs.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert_eq!(
             player.load_dotlottie_data(include_bytes!(
@@ -185,11 +169,7 @@ mod tests {
         let global_state = include_str!("../assets/statemachines/action_tests/set_inputs.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -220,11 +200,7 @@ mod tests {
         let global_state = include_str!("../assets/statemachines/action_tests/set_inputs.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -290,11 +266,7 @@ mod tests {
         let global_state = include_str!("../assets/statemachines/action_tests/fire.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -324,11 +296,7 @@ mod tests {
         let global_state = include_str!("../assets/statemachines/action_tests/set_frame.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -367,11 +335,7 @@ mod tests {
         let global_state = include_str!("../assets/statemachines/action_tests/set_progress.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -410,11 +374,7 @@ mod tests {
         let reset_sm = include_str!("../assets/statemachines/action_tests/reset.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -449,11 +409,7 @@ mod tests {
         let reset_sm = include_str!("../assets/statemachines/normal_usecases/rating.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -544,15 +500,11 @@ mod tests {
         // todo!()
     }
 
-    #[allow(clippy::ptr_arg)] // set_sw_target requires &mut Vec<u32>
     fn load_action_sm<'a>(
         player: &'a mut Player,
-        buffer: &'a mut Vec<u32>,
         json: &str,
     ) -> dotlottie_rs::StateMachineEngine<'a> {
-        assert!(player
-            .set_sw_target(buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
         assert!(player
             .load_dotlottie_data(include_bytes!(
                 "../assets/animations/dotlottie/v1/star_rating.lottie"
@@ -570,8 +522,7 @@ mod tests {
     fn multiply() {
         let json = include_str!("../assets/statemachines/action_tests/multiply.json");
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-        let mut sm = load_action_sm(&mut player, &mut buffer, json);
+        let mut sm = load_action_sm(&mut player, json);
 
         // literal operand: 2 * 3 = 6
         sm.set_numeric_input("x", 2.0, true, false);
@@ -593,8 +544,7 @@ mod tests {
     fn floor() {
         let json = include_str!("../assets/statemachines/action_tests/floor.json");
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-        let mut sm = load_action_sm(&mut player, &mut buffer, json);
+        let mut sm = load_action_sm(&mut player, json);
 
         // 5.7 -> 5
         sm.set_numeric_input("x", 5.7, true, false);
@@ -611,8 +561,7 @@ mod tests {
     fn clamp() {
         let json = include_str!("../assets/statemachines/action_tests/clamp.json");
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-        let mut sm = load_action_sm(&mut player, &mut buffer, json);
+        let mut sm = load_action_sm(&mut player, json);
 
         let cases = [
             (150.0, 1.0, 100.0), // [0,100] caps high
@@ -639,8 +588,7 @@ mod tests {
     fn set_random() {
         let json = include_str!("../assets/statemachines/action_tests/set_random.json");
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-        let mut sm = load_action_sm(&mut player, &mut buffer, json);
+        let mut sm = load_action_sm(&mut player, json);
 
         sm.set_seed(99);
 
@@ -680,8 +628,7 @@ mod tests {
         let mut seen_max = false;
         for seed in 0..300u64 {
             let mut player = Player::new();
-            let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-            let mut sm = load_action_sm(&mut player, &mut buffer, json);
+            let mut sm = load_action_sm(&mut player, json);
             sm.set_seed(seed);
             sm.set_numeric_input("trigger", 4.0, true, false);
             let v = sm.get_numeric_input("irange").expect("irange exists");

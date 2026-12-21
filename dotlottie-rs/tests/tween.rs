@@ -5,12 +5,10 @@ use dotlottie_rs::{ColorSpace, Player, PlayerEvent, Status, TweenStatus};
 mod test_utils;
 use crate::test_utils::{HEIGHT, WIDTH};
 
-fn setup_player() -> (Player, Vec<u32>) {
+fn setup_player() -> Player {
     let mut player = Player::new();
-    let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
     player
-        .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+        .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
         .expect("set_sw_target should succeed");
 
     let path = CString::new("assets/animations/lottie/test.json").unwrap();
@@ -18,7 +16,7 @@ fn setup_player() -> (Player, Vec<u32>) {
         .load_animation_path(&path)
         .expect("animation should load");
 
-    (player, buffer)
+    player
 }
 
 #[cfg(test)]
@@ -27,7 +25,7 @@ mod tests {
 
     #[test]
     fn tween_accepts_easing_with_y_values_outside_unit_range() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         let result = player.tween(10.0, 500.0, [0.36, 0.0, 0.66, -0.56]);
         assert!(
@@ -38,7 +36,7 @@ mod tests {
 
     #[test]
     fn tween_accepts_easing_with_y_values_above_one() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         let result = player.tween(10.0, 500.0, [0.34, 1.56, 0.64, 1.0]);
         assert!(
@@ -49,7 +47,7 @@ mod tests {
 
     #[test]
     fn tween_rejects_easing_with_x_values_outside_unit_range() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         let result = player.tween(10.0, 500.0, [-0.1, 0.0, 0.5, 1.0]);
         assert!(result.is_err(), "Easing with x1 = -0.1 should be rejected");
@@ -57,7 +55,7 @@ mod tests {
 
     #[test]
     fn tween_rejects_easing_with_x2_above_one() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         let result = player.tween(10.0, 500.0, [0.0, 0.0, 1.5, 1.0]);
         assert!(result.is_err(), "Easing with x2 = 1.5 should be rejected");
@@ -65,7 +63,7 @@ mod tests {
 
     #[test]
     fn tween_advance_returns_completed_on_completion() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         player
             .tween(20.0, 1.0, [0.0, 0.0, 1.0, 1.0])
@@ -88,7 +86,7 @@ mod tests {
 
     #[test]
     fn tween_starts_a_tween_when_stopped() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         let result = player.tween(20.0, 1.0, [0.0, 0.0, 1.0, 1.0]);
         assert!(result.is_ok(), "tween should start, got {result:?}");
@@ -101,7 +99,7 @@ mod tests {
 
     #[test]
     fn current_frame_holds_the_origin_until_a_tween_lands() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
         let start = player.current_frame();
 
         player
@@ -122,7 +120,7 @@ mod tests {
 
     #[test]
     fn tween_retargets_active_tween() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         player
             .tween(20.0, 2000.0, [0.0, 0.0, 1.0, 1.0])
@@ -151,7 +149,7 @@ mod tests {
 
     #[test]
     fn tick_continues_normally_after_tween_completion() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         player.play().expect("play should succeed");
 
@@ -188,7 +186,7 @@ mod tests {
 
     #[test]
     fn tween_from_stopped_resumes_to_stopped() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         assert_eq!(player.status(), Status::Stopped);
 
@@ -208,7 +206,7 @@ mod tests {
 
     #[test]
     fn tween_from_paused_resumes_to_paused() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         player.play().expect("play should succeed");
         player.pause().expect("pause should succeed");
@@ -230,7 +228,7 @@ mod tests {
 
     #[test]
     fn play_during_tweening_retargets_resume() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         player
             .tween(10.0, 1.0, [0.0, 0.0, 1.0, 1.0])
@@ -260,7 +258,7 @@ mod tests {
 
     #[test]
     fn play_during_tweening_from_playing_returns_error() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         player.play().expect("play should succeed");
         player
@@ -276,7 +274,7 @@ mod tests {
 
     #[test]
     fn pause_during_tweening_retargets_resume() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         player.play().expect("play should succeed");
         player
@@ -311,7 +309,7 @@ mod tests {
 
     #[test]
     fn pause_during_tweening_from_stopped_returns_error() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         player
             .tween(10.0, 1.0, [0.0, 0.0, 1.0, 1.0])
@@ -326,7 +324,7 @@ mod tests {
 
     #[test]
     fn stop_during_tweening_cancels_tween() {
-        let (mut player, _buf) = setup_player();
+        let mut player = setup_player();
 
         player.play().expect("play should succeed");
 

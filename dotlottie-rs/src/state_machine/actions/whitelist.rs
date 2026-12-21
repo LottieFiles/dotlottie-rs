@@ -1,8 +1,8 @@
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 #[derive(Debug)]
 pub struct Whitelist {
-    entries: HashSet<WhitelistEntry>,
+    entries: FxHashSet<WhitelistEntry>,
 }
 
 #[derive(Debug, Hash, Eq, PartialEq)]
@@ -222,7 +222,7 @@ impl Default for Whitelist {
 impl Whitelist {
     pub fn new() -> Self {
         Whitelist {
-            entries: HashSet::new(),
+            entries: FxHashSet::default(),
         }
     }
 

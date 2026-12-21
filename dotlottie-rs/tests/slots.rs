@@ -12,14 +12,12 @@ mod tests {
 
     fn load_bouncy_ball() -> Player {
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
         player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .unwrap();
 
         let data = include_str!("../assets/animations/lottie/bouncy_ball.json");
-        let c_data = CString::new(data).unwrap();
-        player.load_animation_data(&c_data).unwrap();
+        player.load_animation_data(data).unwrap();
         player
     }
 
@@ -311,14 +309,12 @@ mod tests {
 
     fn load_bezier_path() -> Player {
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
         player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .unwrap();
 
         let data = include_str!("../assets/animations/lottie/bezier_path.json");
-        let c_data = CString::new(data).unwrap();
-        player.load_animation_data(&c_data).unwrap();
+        player.load_animation_data(data).unwrap();
         player
     }
 
@@ -405,18 +401,15 @@ mod tests {
         use dotlottie_rs::{BezierPath, BezierPathSlot};
 
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
         player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .unwrap();
 
         let data = include_str!("../assets/animations/lottie/bezier_path.json");
-        player
-            .load_animation_data(&CString::new(data).unwrap())
-            .unwrap();
+        player.load_animation_data(data).unwrap();
         player.set_frame(1.0).unwrap();
         player.render().unwrap();
-        let before = buffer.clone();
+        let before = player.pixels().to_vec();
         assert!(
             before.iter().any(|&px| px != 0),
             "baseline frame should have drawn the triangle"
@@ -434,7 +427,8 @@ mod tests {
         player.render().unwrap();
 
         assert_ne!(
-            before, buffer,
+            before,
+            player.pixels(),
             "overriding the path slot should change the rendered frame"
         );
     }
@@ -444,15 +438,12 @@ mod tests {
         use dotlottie_rs::{BezierPath, LottieKeyframe, LottieProperty};
 
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
         player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .unwrap();
 
         let data = include_str!("../assets/animations/lottie/bezier_path.json");
-        player
-            .load_animation_data(&CString::new(data).unwrap())
-            .unwrap();
+        player.load_animation_data(data).unwrap();
 
         let keyframe = |frame: f32, scale: f32| LottieKeyframe {
             frame,
@@ -482,7 +473,7 @@ mod tests {
         for frame in [1.0, 30.0, 59.0] {
             player.set_frame(frame).unwrap();
             player.render().unwrap();
-            frames.push(buffer.clone());
+            frames.push(player.pixels().to_vec());
         }
 
         assert_ne!(frames[0], frames[1], "path should interpolate over time");
@@ -492,13 +483,11 @@ mod tests {
     #[test]
     fn unmatched_slot_does_not_break_rendering() {
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
         player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .unwrap();
 
-        let data = CString::new(SLOTLESS_ANIMATION).unwrap();
-        player.load_animation_data(&data).unwrap();
+        player.load_animation_data(SLOTLESS_ANIMATION).unwrap();
 
         player
             .set_color_slot("missing", dotlottie_rs::ColorSlot::new([0.0, 1.0, 0.0]))
@@ -514,13 +503,11 @@ mod tests {
     #[test]
     fn theme_with_unmatched_rule_does_not_break_rendering() {
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
         player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .unwrap();
 
-        let data = CString::new(SLOTLESS_ANIMATION).unwrap();
-        player.load_animation_data(&data).unwrap();
+        player.load_animation_data(SLOTLESS_ANIMATION).unwrap();
 
         let theme =
             CString::new(r#"{"rules":[{"id":"missing","type":"Color","value":[0,1,0]}]}"#).unwrap();

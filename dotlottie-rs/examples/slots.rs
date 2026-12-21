@@ -13,7 +13,6 @@ use dotlottie_rs::{
 };
 use eframe::egui;
 use std::f32::consts::{FRAC_PI_2, TAU};
-use std::ffi::CString;
 
 mod common;
 
@@ -427,10 +426,9 @@ impl App {
         self.demo = demo;
         self.value = 0;
 
-        let animation = CString::new(DEMOS[demo].animation).expect("animation JSON has a NUL");
         self.canvas
             .player
-            .load_animation_data(&animation)
+            .load_animation_data(DEMOS[demo].animation)
             .expect("Failed to load animation");
 
         self.set_static();
@@ -508,8 +506,7 @@ mod tests {
         let player = &mut canvas.player;
 
         for demo in DEMOS {
-            let animation = CString::new(demo.animation).unwrap();
-            player.load_animation_data(&animation).unwrap();
+            player.load_animation_data(demo.animation).unwrap();
 
             for index in 0..demo.values {
                 (demo.set_static)(player, demo.slot_id, index)

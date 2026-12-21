@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  player = dotlottie_new_player(0);
+  player = dotlottie_new_player();
   if (!player) {
     fprintf(stderr, "Could not create dotlottie player\n");
     return 1;

@@ -2,7 +2,6 @@
 
 use dotlottie_rs::{ColorSpace, Player};
 use eframe::egui;
-use std::ffi::CString;
 use std::fs;
 use std::path::Path;
 
@@ -30,10 +29,9 @@ pub fn load_file(player: &mut Player, path: &Path) -> bool {
         Some("lottie") => {
             fs::read(path).is_ok_and(|data| player.load_dotlottie_data(&data).is_ok())
         }
-        Some("json") => fs::read_to_string(path)
-            .ok()
-            .and_then(|json| CString::new(json).ok())
-            .is_some_and(|json| player.load_animation_data(&json).is_ok()),
+        Some("json") => {
+            fs::read_to_string(path).is_ok_and(|json| player.load_animation_data(&json).is_ok())
+        }
         _ => false,
     }
 }
@@ -49,30 +47,21 @@ pub const CANVAS_SIZE: u32 = 512;
 
 pub struct Canvas {
     pub player: Box<Player>,
-    buffer: Vec<u32>,
     texture: Option<egui::TextureHandle>,
     clock: Clock,
 }
 
 impl Canvas {
     pub fn new() -> Self {
-        let mut buffer = vec![0u32; (CANVAS_SIZE * CANVAS_SIZE) as usize];
         let mut player = Box::new(Player::new());
 
         // ABGR8888 is R, G, B, A in memory: the byte order of an egui texture.
         player
-            .set_sw_target(
-                &mut buffer,
-                CANVAS_SIZE,
-                CANVAS_SIZE,
-                CANVAS_SIZE,
-                ColorSpace::ABGR8888,
-            )
+            .set_sw_target(CANVAS_SIZE, CANVAS_SIZE, ColorSpace::ABGR8888)
             .expect("Failed to set software rendering target");
 
         Self {
             player,
-            buffer,
             texture: None,
             clock: Clock::new(),
         }
@@ -84,7 +73,8 @@ impl Canvas {
 
     pub fn show(&mut self, ui: &mut egui::Ui) -> egui::Response {
         let pixels = self
-            .buffer
+            .player
+            .pixels()
             .iter()
             .map(|pixel| {
                 let [r, g, b, a] = pixel.to_le_bytes();

@@ -4,6 +4,7 @@ use std::{fs, mem};
 #[cfg(feature = "audio")]
 use crate::audio::AudioManager;
 use crate::event_queue::EventQueue;
+use crate::frame::Frame;
 #[cfg(feature = "state-machines")]
 use crate::state_machine::{Error as StateMachineEngineError, StateMachineEngine};
 use crate::{
@@ -34,18 +35,82 @@ pub enum Error {
     AnimationNotLoaded,
     #[error("insufficient condition")]
     InsufficientCondition,
+    /// The data is not a readable .lottie archive.
+    #[error("not a valid .lottie archive")]
+    InvalidArchive,
+    /// The .lottie archive has no manifest.
+    #[error("no manifest in the .lottie archive")]
+    ManifestNotFound,
+    /// The .lottie archive has no animation with the requested id, or none at all.
+    #[error("animation not found in the .lottie archive")]
+    AnimationNotFound,
+    /// The animation data is not Lottie JSON the renderer can load.
+    #[error("invalid animation data")]
+    InvalidAnimation,
 }
 
 impl From<LottieRendererError> for Error {
     fn from(err: LottieRendererError) -> Self {
         match err {
-            LottieRendererError::InvalidArgument | LottieRendererError::InvalidColor => {
-                Error::InvalidParameter
-            }
+            LottieRendererError::InvalidArgument
+            | LottieRendererError::InvalidColor
+            | LottieRendererError::SlotNotFound
+            | LottieRendererError::InvalidSlotValue => Error::InvalidParameter,
             LottieRendererError::AnimationNotLoaded => Error::AnimationNotLoaded,
+            LottieRendererError::InvalidAnimation => Error::InvalidAnimation,
             _ => Error::Unknown,
         }
     }
+}
+
+#[cfg(feature = "tvg")]
+impl From<crate::renderer::TvgError> for Error {
+    fn from(err: crate::renderer::TvgError) -> Self {
+        use crate::renderer::TvgError;
+
+        match err {
+            TvgError::InvalidArgument => Error::InvalidParameter,
+            TvgError::InsufficientCondition => Error::InsufficientCondition,
+            _ => Error::Unknown,
+        }
+    }
+}
+
+#[cfg(feature = "dotlottie")]
+fn archive_error(err: crate::dotlottie::Error) -> Error {
+    use crate::dotlottie::Error as ArchiveError;
+
+    match err {
+        ArchiveError::FileFindError => Error::ManifestNotFound,
+        ArchiveError::AnimationsNotFound => Error::AnimationNotFound,
+        _ => Error::InvalidArchive,
+    }
+}
+
+#[cfg(feature = "dotlottie")]
+fn animation_error(err: crate::dotlottie::Error) -> Error {
+    match err {
+        crate::dotlottie::Error::FileFindError => Error::AnimationNotFound,
+        _ => Error::InvalidArchive,
+    }
+}
+
+/// Set how many worker threads the rendering engine uses. The engine is shared
+/// by every player in the process, so this is not a per-player setting: call it
+/// before creating the first player. `0`, the default, renders on the calling
+/// thread.
+///
+/// `Err(InsufficientCondition)` if players exist and run on a different count;
+/// the engine reads the setting only when its first player is created.
+#[cfg(feature = "tvg")]
+pub fn set_threads(threads: u32) -> Result<()> {
+    Ok(crate::TvgRenderer::set_threads(threads)?)
+}
+
+/// The worker thread count set with [`set_threads`].
+#[cfg(feature = "tvg")]
+pub fn threads() -> u32 {
+    crate::TvgRenderer::threads()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +217,8 @@ pub enum CompletionEvent {
 
 pub struct Player {
     pub(crate) renderer: Box<dyn LottieRenderer>,
+    frame: Option<Frame>,
+    retired_frames: Vec<Frame>,
     state: State,
     tween_outcome: Option<TweenOutcome>,
     elapsed_frames: f32,
@@ -191,24 +258,19 @@ impl Default for Player {
 impl Player {
     #[cfg(feature = "tvg")]
     pub fn new() -> Self {
-        Self::with_renderer(crate::TvgRenderer::new(0))
-    }
-
-    #[cfg(feature = "tvg")]
-    pub fn with_threads(threads: u32) -> Self {
-        Self::with_renderer(crate::TvgRenderer::new(threads))
+        Self::with_renderer(crate::TvgRenderer::new())
     }
 
     #[cfg(feature = "tvg")]
     pub fn load_font(name: &str, data: &[u8]) -> Result<()> {
         use crate::renderer::Renderer;
-        crate::TvgRenderer::load_font(name, data).map_err(|_| Error::Unknown)
+        Ok(crate::TvgRenderer::load_font(name, data)?)
     }
 
     #[cfg(feature = "tvg")]
     pub fn unload_font(name: &str) -> Result<()> {
         use crate::renderer::Renderer;
-        crate::TvgRenderer::unload_font(name).map_err(|_| Error::Unknown)
+        Ok(crate::TvgRenderer::unload_font(name)?)
     }
 
     /// Set a resolver for assets outside the dotLottie container (remote URLs,
@@ -252,6 +314,8 @@ impl Player {
 
     pub fn with_renderer<R: Renderer>(renderer: R) -> Self {
         Player {
+            frame: None,
+            retired_frames: Vec::new(),
             renderer: <dyn LottieRenderer>::new(renderer),
             state: State::Idle,
             tween_outcome: None,
@@ -884,11 +948,12 @@ impl Player {
         self.current_loop_count = 0;
     }
 
-    pub fn animation_size(&self) -> Vec<f32> {
-        vec![
+    /// The animation's own `(width, height)`, as authored.
+    pub fn animation_size(&self) -> (f32, f32) {
+        (
             self.renderer.picture_width(),
             self.renderer.picture_height(),
-        ]
+        )
     }
 
     pub fn set_marker(&mut self, marker_name: Option<&CStr>) {
@@ -969,9 +1034,7 @@ impl Player {
     }
 
     pub fn set_background(&mut self, color: Rgba) -> Result<()> {
-        self.renderer
-            .set_background(color)
-            .map_err(|_| Error::Unknown)
+        Ok(self.renderer.set_background(color)?)
     }
 
     pub fn background(&self) -> Rgba {
@@ -1044,36 +1107,108 @@ impl Player {
     }
 
     pub fn segment(&self) -> Result<crate::Segment> {
-        self.renderer.segment().map_err(|_| Error::Unknown)
+        Ok(self.renderer.segment()?)
     }
 
-    /// Set software rendering target using a safe Rust slice.
+    /// Draws into a pixel buffer this player owns. Read it with [`pixels`].
+    ///
+    /// The buffer holds `width * height` pixels, row by row, and lives as long
+    /// as the player. Calling this again with the same pixel count keeps the
+    /// buffer; any other size replaces it.
+    ///
+    /// # Returns
+    /// `Err(InvalidParameter)` if either dimension is zero or the buffer
+    /// cannot be allocated, `Err` on setup failure. The previous target stays
+    /// in use on error.
+    ///
+    /// [`pixels`]: Player::pixels
+    pub fn set_sw_target(
+        &mut self,
+        width: u32,
+        height: u32,
+        color_space: ColorSpace,
+    ) -> Result<()> {
+        if width == 0 || height == 0 {
+            return Err(Error::InvalidParameter);
+        }
+        let len =
+            crate::renderer::sw_target_len(width, width, height).ok_or(Error::InvalidParameter)?;
+
+        let fresh = match &self.frame {
+            Some(frame) if frame.len() == len => None,
+            _ => Some(Frame::new(len).ok_or(Error::InvalidParameter)?),
+        };
+        let Some(pixels) = fresh.as_ref().or(self.frame.as_ref()) else {
+            return Err(Error::InvalidParameter);
+        };
+
+        let target = unsafe {
+            self.renderer
+                .set_sw_target(pixels.as_ptr(), width, width, height, color_space)
+        };
+
+        match target {
+            Ok(()) => {
+                if fresh.is_some() {
+                    self.frame = fresh;
+                }
+                self.retired_frames.clear();
+                Ok(())
+            }
+            Err(err) => {
+                self.retired_frames.extend(fresh);
+                Err(err.into())
+            }
+        }
+    }
+
+    /// The pixels of the target set with [`set_sw_target`], as they were after
+    /// the last render. Empty if the player owns no software target.
+    ///
+    /// [`set_sw_target`]: Player::set_sw_target
+    pub fn pixels(&self) -> &[u32] {
+        self.frame.as_ref().map_or(&[], Frame::as_slice)
+    }
+
+    /// Draws into memory the caller owns, such as a platform bitmap or a
+    /// region of a buffer several players share.
     ///
     /// `stride` is the number of pixels between the start of consecutive rows.
     /// Pass `width` when the buffer holds only this target. A larger stride
-    /// targets a region of a wider buffer that starts at `buffer[0]`, so
-    /// several players can draw into separate regions of one buffer. The
-    /// buffer must hold at least `stride * (height - 1) + width` pixels.
+    /// targets a region of a wider buffer that starts at the first pixel of
+    /// `buffer`. The buffer must hold at least `stride * (height - 1) + width`
+    /// pixels.
+    ///
+    /// # Safety
+    ///
+    /// `buffer` must be valid for reads and writes of its whole length until
+    /// this player is given another target or dropped, and nothing else may
+    /// access those pixels while the player ticks or renders. That holds even
+    /// if this returns `Err`.
     ///
     /// # Returns
-    /// `Err(InvalidParameter)` if `width` exceeds `stride` or the buffer is too
-    /// small, `Err` on setup failure.
-    pub fn set_sw_target(
+    /// `Err(InvalidParameter)` if `buffer` is null or too small, or `width`
+    /// exceeds `stride`, `Err` on setup failure.
+    pub unsafe fn set_sw_target_raw(
         &mut self,
-        buffer: &mut [u32],
+        buffer: *mut [u32],
         stride: u32,
         width: u32,
         height: u32,
         color_space: ColorSpace,
     ) -> Result<()> {
-        if crate::renderer::sw_target_len(stride, width, height)
-            .is_none_or(|len| buffer.len() < len)
+        if buffer.is_null()
+            || crate::renderer::sw_target_len(stride, width, height)
+                .is_none_or(|len| buffer.len() < len)
         {
             return Err(Error::InvalidParameter);
         }
 
         self.renderer
             .set_sw_target(buffer, stride, width, height, color_space)?;
+
+        self.frame = None;
+        self.retired_frames.clear();
 
         Ok(())
     }
@@ -1135,11 +1270,14 @@ impl Player {
         self.elapsed_frames = 0.0;
         self.current_loop_count = 0;
 
-        let loaded = loader(&mut *self.renderer).is_ok();
-
-        if self.renderer.set_layout(&self.layout).is_err() || !loaded {
-            return Err(Error::Unknown);
-        }
+        let loaded = loader(&mut *self.renderer);
+        let laid_out = self.renderer.set_layout(&self.layout);
+        loaded.and(laid_out).map_err(|err| match Error::from(err) {
+            Error::Unknown if self.renderer.width() == 0 || self.renderer.height() == 0 => {
+                Error::InsufficientCondition
+            }
+            err => err,
+        })?;
 
         self.state = State::Stopped;
 
@@ -1162,7 +1300,7 @@ impl Player {
         Ok(())
     }
 
-    pub fn load_animation_data(&mut self, animation_data: &CStr) -> Result<()> {
+    pub fn load_animation_data(&mut self, animation_data: &str) -> Result<()> {
         #[cfg(feature = "dotlottie")]
         {
             self.dotlottie_manager = None;
@@ -1205,9 +1343,8 @@ impl Player {
         let result = (|| {
             let path_str = file_path.to_str().map_err(|_| Error::InvalidParameter)?;
             let data = fs::read_to_string(path_str).map_err(|_| Error::InvalidParameter)?;
-            let c_data = CString::new(data).map_err(|_| Error::InvalidParameter)?;
 
-            self.load_animation_data(&c_data)
+            self.load_animation_data(&data)
         })();
 
         result.inspect_err(|_| {
@@ -1225,7 +1362,7 @@ impl Player {
         {
             self.theme_id = None;
         }
-        let manager = DotLottieManager::new(file_data).map_err(|_| Error::Unknown)?;
+        let manager = DotLottieManager::new(file_data).map_err(archive_error)?;
 
         let (active_animation, active_animation_id) =
             if let Some(anim_id) = self.animation_id.as_deref().and_then(|c| c.to_str().ok()) {
@@ -1237,16 +1374,13 @@ impl Player {
                 )
             };
 
-        let animation_data = active_animation.map_err(|_| Error::Unknown)?;
-
-        let animation_data_cstr = CString::new(animation_data).map_err(|_| Error::Unknown)?;
+        let animation_data = active_animation.map_err(animation_error)?;
 
         self.dotlottie_manager = Some(manager);
 
         let resolver = self.build_asset_resolver();
-        let result = self.load_animation_common(move |renderer| {
-            renderer.load_data(&animation_data_cstr, resolver)
-        });
+        let result = self
+            .load_animation_common(move |renderer| renderer.load_data(&animation_data, resolver));
 
         if result.is_ok() {
             self.animation_id = active_animation_id;
@@ -1263,7 +1397,10 @@ impl Player {
             self.event_queue.push(PlayerEvent::LoadError);
         }
 
-        Ok(())
+        match result {
+            Err(Error::InvalidAnimation) => result,
+            _ => Ok(()),
+        }
     }
 
     #[cfg(feature = "dotlottie")]
@@ -1283,14 +1420,12 @@ impl Player {
 
             let result = match animation_data {
                 Ok(animation_data) => {
-                    let animation_data_cstr =
-                        CString::new(animation_data).expect("Failed to create CString");
                     let resolver = self.build_asset_resolver();
                     self.load_animation_common(move |renderer| {
-                        renderer.load_data(&animation_data_cstr, resolver)
+                        renderer.load_data(&animation_data, resolver)
                     })
                 }
-                Err(_error) => Err(Error::Unknown),
+                Err(error) => Err(animation_error(error)),
             };
 
             if result.is_ok() {
@@ -1315,7 +1450,7 @@ impl Player {
 
             result
         } else {
-            Err(Error::Unknown)
+            Err(Error::InsufficientCondition)
         }
     }
 
@@ -1411,7 +1546,7 @@ impl Player {
                 let slots = theme.to_slot_types(anim_id_str);
                 self.apply_slot_types(slots)
             })
-            .unwrap_or(Err(Error::Unknown));
+            .unwrap_or(Err(Error::InvalidArchive));
 
         if result.is_ok() {
             self.theme_id = Some(theme_id.to_owned());
@@ -1846,10 +1981,137 @@ mod state_tests {
 }
 
 #[cfg(test)]
+#[cfg(all(feature = "tvg", feature = "dotlottie"))]
+mod load_error_tests {
+    use super::Error;
+    use crate::dotlottie::build_zip;
+    use crate::{ColorSpace, Player};
+
+    const MANIFEST: &[u8] = br#"{"version":"2","animations":[{"id":"a"}]}"#;
+    const ANIMATION: &[u8] = include_bytes!("../assets/animations/lottie/test.json");
+
+    fn load(load: impl FnOnce(&mut Player) -> super::Result<()>) -> super::Result<()> {
+        let mut player = Player::new();
+        player.set_sw_target(64, 64, ColorSpace::ABGR8888).unwrap();
+        load(&mut player)
+    }
+
+    fn load_archive(entries: &[(&str, &[u8], bool)]) -> super::Result<()> {
+        let archive = build_zip(entries);
+        load(|player| player.load_dotlottie_data(&archive))
+    }
+
+    #[test]
+    fn bytes_that_are_not_an_archive() {
+        assert_eq!(
+            load(|player| player.load_dotlottie_data(b"not a zip")),
+            Err(Error::InvalidArchive)
+        );
+    }
+
+    #[test]
+    fn archive_without_a_manifest() {
+        assert_eq!(
+            load_archive(&[("a/a.json", ANIMATION, false)]),
+            Err(Error::ManifestNotFound)
+        );
+    }
+
+    #[test]
+    fn archive_with_an_unreadable_manifest() {
+        assert_eq!(
+            load_archive(&[("manifest.json", b"not json", false)]),
+            Err(Error::InvalidArchive)
+        );
+    }
+
+    #[test]
+    fn manifest_that_lists_no_animations() {
+        assert_eq!(
+            load_archive(&[("manifest.json", br#"{"animations":[]}"#, false)]),
+            Err(Error::AnimationNotFound)
+        );
+    }
+
+    #[test]
+    fn manifest_naming_an_animation_the_archive_lacks() {
+        assert_eq!(
+            load_archive(&[("manifest.json", MANIFEST, false)]),
+            Err(Error::AnimationNotFound)
+        );
+    }
+
+    #[test]
+    fn animation_that_is_not_lottie() {
+        assert_eq!(
+            load_archive(&[
+                ("manifest.json", MANIFEST, false),
+                ("a/a.json", b"not lottie", false)
+            ]),
+            Err(Error::InvalidAnimation)
+        );
+        assert_eq!(
+            load(|player| player.load_animation_data("not lottie")),
+            Err(Error::InvalidAnimation)
+        );
+    }
+
+    #[test]
+    fn animation_id_the_archive_lacks() {
+        let archive = build_zip(&[
+            ("manifest.json", MANIFEST, false),
+            ("a/a.json", ANIMATION, true),
+        ]);
+        let result = load(|player| {
+            player.load_dotlottie_data(&archive)?;
+            assert!(player.total_frames() > 0.0);
+            player.load_animation(c"missing")
+        });
+        assert_eq!(result, Err(Error::AnimationNotFound));
+    }
+
+    #[test]
+    fn animation_id_with_no_archive_loaded() {
+        assert_eq!(
+            load(|player| player.load_animation(c"a")),
+            Err(Error::InsufficientCondition)
+        );
+    }
+
+    #[test]
+    fn animation_loaded_before_a_render_target() {
+        let json = std::str::from_utf8(ANIMATION).unwrap();
+        let mut player = Player::new();
+
+        assert_eq!(
+            player.load_animation_data(json),
+            Err(Error::InsufficientCondition)
+        );
+        assert_eq!(
+            player.load_animation_data("not lottie"),
+            Err(Error::InvalidAnimation)
+        );
+
+        player.set_sw_target(64, 64, ColorSpace::ABGR8888).unwrap();
+        assert_eq!(player.load_animation_data(json), Ok(()));
+    }
+
+    #[test]
+    fn archive_opens_without_a_render_target() {
+        let archive = build_zip(&[
+            ("manifest.json", MANIFEST, false),
+            ("a/a.json", ANIMATION, false),
+        ]);
+        let mut player = Player::new();
+        assert_eq!(player.load_dotlottie_data(&archive), Ok(()));
+        assert!(player.manifest().is_some());
+    }
+}
+
+#[cfg(test)]
 #[cfg(feature = "tvg")]
 mod asset_resolver_tests {
     use crate::{ColorSpace, Player};
-    use std::ffi::CString;
 
     static RED_PNG: &[u8] = include_bytes!("../assets/images/red.png");
 
@@ -1864,17 +2126,15 @@ mod asset_resolver_tests {
     #[test]
     fn user_asset_resolver_supplies_remote_image() {
         let mut player = Player::new();
-        let mut buffer = vec![0u32; 128 * 128];
         player
-            .set_sw_target(&mut buffer, 128, 128, 128, ColorSpace::ABGR8888)
+            .set_sw_target(128, 128, ColorSpace::ABGR8888)
             .unwrap();
         player
             .set_asset_resolver(|src: &str| src.starts_with("https://").then(|| RED_PNG.to_vec()));
-        let data = CString::new(EXTERNAL_ASSETS_JSON).unwrap();
-        player.load_animation_data(&data).unwrap();
+        player.load_animation_data(EXTERNAL_ASSETS_JSON).unwrap();
         render_first_frame(&mut player);
         assert!(
-            buffer.iter().any(|&px| px != 0),
+            player.pixels().iter().any(|&px| px != 0),
             "resolver-supplied remote image should render"
         );
     }
@@ -1883,15 +2143,14 @@ mod asset_resolver_tests {
     #[test]
     fn container_image_renders_via_resolver() {
         let mut player = Player::new();
-        let mut buffer = vec![0u32; 256 * 256];
         player
-            .set_sw_target(&mut buffer, 256, 256, 256, ColorSpace::ABGR8888)
+            .set_sw_target(256, 256, ColorSpace::ABGR8888)
             .unwrap();
         let data = include_bytes!("../assets/animations/dotlottie/v2/image.lottie");
         player.load_dotlottie_data(data).unwrap();
         render_first_frame(&mut player);
         assert!(
-            buffer.iter().any(|&px| px != 0),
+            player.pixels().iter().any(|&px| px != 0),
             "container image should render through the resolver"
         );
     }
@@ -1900,15 +2159,14 @@ mod asset_resolver_tests {
     #[test]
     fn container_font_renders_via_resolver() {
         let mut player = Player::new();
-        let mut buffer = vec![0u32; 256 * 256];
         player
-            .set_sw_target(&mut buffer, 256, 256, 256, ColorSpace::ABGR8888)
+            .set_sw_target(256, 256, ColorSpace::ABGR8888)
             .unwrap();
         let data = include_bytes!("../assets/animations/dotlottie/v2/elapsed_time.lottie");
         player.load_dotlottie_data(data).unwrap();
         render_first_frame(&mut player);
         assert!(
-            buffer.iter().any(|&px| px != 0),
+            player.pixels().iter().any(|&px| px != 0),
             "text with container font should render"
         );
     }
@@ -1916,19 +2174,18 @@ mod asset_resolver_tests {
     #[test]
     fn without_resolver_remote_image_renders_missing_placeholder() {
         let mut player = Player::new();
-        let mut buffer = vec![0u32; 128 * 128];
         player
-            .set_sw_target(&mut buffer, 128, 128, 128, ColorSpace::ABGR8888)
+            .set_sw_target(128, 128, ColorSpace::ABGR8888)
             .unwrap();
-        let data = CString::new(EXTERNAL_ASSETS_JSON).unwrap();
-        player.load_animation_data(&data).unwrap();
+        player.load_animation_data(EXTERNAL_ASSETS_JSON).unwrap();
         render_first_frame(&mut player);
         assert!(
-            buffer.iter().any(|&px| px != 0),
+            player.pixels().iter().any(|&px| px != 0),
             "unresolved remote image should render the missing-image placeholder"
         );
         assert!(
-            buffer
+            player
+                .pixels()
                 .iter()
                 .filter(|&&px| px != 0)
                 .all(|&px| (px & 0xFF) == ((px >> 8) & 0xFF) && (px & 0xFF) == ((px >> 16) & 0xFF)),
@@ -1941,7 +2198,6 @@ mod asset_resolver_tests {
 #[cfg(feature = "tvg")]
 mod image_slot_tests {
     use crate::{ColorSpace, ImageSlot, Player};
-    use std::ffi::CString;
 
     static RED_PNG: &[u8] = include_bytes!("../assets/images/red.png");
     static BLUE_PNG: &[u8] = include_bytes!("../assets/images/blue.png");
@@ -1967,43 +2223,37 @@ mod image_slot_tests {
 
     fn render(json: &str, slot: Option<ImageSlot>) -> u32 {
         let mut player = Player::new();
-        let mut buffer = vec![0u32; (SIZE * SIZE) as usize];
         player
-            .set_sw_target(&mut buffer, SIZE, SIZE, SIZE, ColorSpace::ABGR8888)
+            .set_sw_target(SIZE, SIZE, ColorSpace::ABGR8888)
             .unwrap();
         player.set_asset_resolver(|src: &str| match src {
             s if s.ends_with("blue.png") => Some(BLUE_PNG.to_vec()),
             s if s.ends_with("red.png") => Some(RED_PNG.to_vec()),
             _ => None,
         });
-        player
-            .load_animation_data(&CString::new(json).unwrap())
-            .unwrap();
+        player.load_animation_data(json).unwrap();
         if let Some(slot) = slot {
             player.set_image_slot("logo", slot).unwrap();
         }
         let _ = player.set_frame(0.0);
         let _ = player.render();
 
-        center(&buffer)
+        center(player.pixels())
     }
 
     #[test]
     fn resetting_a_slot_between_overrides_restores_the_original() {
         let json = animation(r#""w":100,"h":100,"#);
         let mut player = Player::new();
-        let mut buffer = vec![0u32; (SIZE * SIZE) as usize];
         player
-            .set_sw_target(&mut buffer, SIZE, SIZE, SIZE, ColorSpace::ABGR8888)
+            .set_sw_target(SIZE, SIZE, ColorSpace::ABGR8888)
             .unwrap();
         player.set_asset_resolver(|src: &str| match src {
             s if s.ends_with("blue.png") => Some(BLUE_PNG.to_vec()),
             s if s.ends_with("red.png") => Some(RED_PNG.to_vec()),
             _ => None,
         });
-        player
-            .load_animation_data(&CString::new(json.as_str()).unwrap())
-            .unwrap();
+        player.load_animation_data(json.as_str()).unwrap();
 
         let frame = |player: &mut Player| {
             let _ = player.set_frame(0.0);
@@ -2011,17 +2261,17 @@ mod image_slot_tests {
         };
 
         frame(&mut player);
-        let original = center(&buffer);
+        let original = center(player.pixels());
 
         player
             .set_image_slot("logo", ImageSlot::from_src("red.png".to_string()))
             .unwrap();
         frame(&mut player);
-        let overridden = center(&buffer);
+        let overridden = center(player.pixels());
 
         player.reset_slot("logo").unwrap();
         frame(&mut player);
-        let restored = center(&buffer);
+        let restored = center(player.pixels());
 
         assert_ne!(original, overridden, "the override takes effect");
         assert_eq!(original, restored, "resetting brings back the first asset");
@@ -2043,20 +2293,17 @@ mod image_slot_tests {
         let json = animation(r#""w":100,"h":100,"#);
         let corner = {
             let mut player = Player::new();
-            let mut buffer = vec![0u32; (SIZE * SIZE) as usize];
             player
-                .set_sw_target(&mut buffer, SIZE, SIZE, SIZE, ColorSpace::ABGR8888)
+                .set_sw_target(SIZE, SIZE, ColorSpace::ABGR8888)
                 .unwrap();
             player.set_asset_resolver(|_: &str| Some(RED_PNG.to_vec()));
-            player
-                .load_animation_data(&CString::new(json.as_str()).unwrap())
-                .unwrap();
+            player.load_animation_data(json.as_str()).unwrap();
             player
                 .set_image_slot("logo", ImageSlot::from_src("red.png".to_string()))
                 .unwrap();
             let _ = player.set_frame(0.0);
             player.render().unwrap();
-            buffer[(SIZE * (SIZE - 2) + SIZE - 2) as usize]
+            player.pixels()[(SIZE * (SIZE - 2) + SIZE - 2) as usize]
         };
 
         assert_ne!(
@@ -2075,9 +2322,8 @@ mod audio_render_tests {
     #[test]
     fn renders_dotlottie_with_audio_and_resolves_layers() {
         let mut player = Player::new();
-        let mut buffer = vec![0u32; 512 * 512];
         player
-            .set_sw_target(&mut buffer, 512, 512, 512, ColorSpace::ABGR8888)
+            .set_sw_target(512, 512, ColorSpace::ABGR8888)
             .unwrap();
 
         let data = include_bytes!("../assets/animations/dotlottie/v2/happy_birthday_audio.lottie");
@@ -2107,10 +2353,7 @@ mod audio_render_tests {
     #[test]
     fn resolves_enabled_audio_formats() {
         let mut player = Player::new();
-        let mut buffer = vec![0u32; 64 * 64];
-        player
-            .set_sw_target(&mut buffer, 64, 64, 64, ColorSpace::ABGR8888)
-            .unwrap();
+        player.set_sw_target(64, 64, ColorSpace::ABGR8888).unwrap();
 
         let data = include_bytes!("../assets/animations/dotlottie/v2/audio_formats.lottie");
         assert!(player.load_dotlottie_data(data).is_ok());
@@ -2130,10 +2373,10 @@ mod audio_render_tests {
         assert_eq!(player.audio_active_count(), expected);
     }
 
-    fn loaded_audio_player(buffer: &mut [u32]) -> Player {
+    fn loaded_audio_player() -> Player {
         let mut player = Player::new();
         player
-            .set_sw_target(buffer, 512, 512, 512, ColorSpace::ABGR8888)
+            .set_sw_target(512, 512, ColorSpace::ABGR8888)
             .unwrap();
         let data = include_bytes!("../assets/animations/dotlottie/v2/happy_birthday_audio.lottie");
         assert!(player.load_dotlottie_data(data).is_ok());
@@ -2150,8 +2393,7 @@ mod audio_render_tests {
     /// The example's X→P flow: after stop, audio must restart on the next play.
     #[test]
     fn audio_restarts_after_stop_then_play() {
-        let mut buffer = vec![0u32; 512 * 512];
-        let mut player = loaded_audio_player(&mut buffer);
+        let mut player = loaded_audio_player();
 
         player.play().unwrap();
         tick_some(&mut player);
@@ -2174,8 +2416,7 @@ mod audio_render_tests {
     /// positions as entering that frame directly (the segment-start bug).
     #[test]
     fn seek_matches_direct_entry_offsets() {
-        let mut buffer1 = vec![0u32; 512 * 512];
-        let mut seeked = loaded_audio_player(&mut buffer1);
+        let mut seeked = loaded_audio_player();
         seeked.play().unwrap();
         // A first tick renders near frame 0 and activates early layers.
         assert!(seeked.tick(1000.0 / 60.0).unwrap());
@@ -2183,8 +2424,7 @@ mod audio_render_tests {
         seeked.render().unwrap();
         let mut via_seek = seeked.audio_layer_offsets();
 
-        let mut buffer2 = vec![0u32; 512 * 512];
-        let mut direct = loaded_audio_player(&mut buffer2);
+        let mut direct = loaded_audio_player();
         direct.play().unwrap();
         direct.set_frame(100.0).unwrap();
         direct.render().unwrap(); // first activation happens at frame 100
@@ -2205,10 +2445,9 @@ mod audio_render_tests {
     /// `set_speed` must reach the audio manager, before and after load.
     #[test]
     fn speed_propagates_to_audio() {
-        let mut buffer = vec![0u32; 512 * 512];
         let mut player = Player::new();
         player
-            .set_sw_target(&mut buffer, 512, 512, 512, ColorSpace::ABGR8888)
+            .set_sw_target(512, 512, ColorSpace::ABGR8888)
             .unwrap();
         player.set_speed(2.0);
 
@@ -2223,8 +2462,7 @@ mod audio_render_tests {
     /// Reverse playback suspends audio; returning to forward resumes it.
     #[test]
     fn reverse_direction_suspends_audio() {
-        let mut buffer = vec![0u32; 512 * 512];
-        let mut player = loaded_audio_player(&mut buffer);
+        let mut player = loaded_audio_player();
 
         assert!(player.audio_is_forward());
         player.set_mode(crate::Mode::Reverse);
@@ -2237,8 +2475,7 @@ mod audio_render_tests {
     /// offset, not from the beginning of the clip.
     #[test]
     fn loop_wrap_resyncs_to_segment_start() {
-        let mut buffer = vec![0u32; 512 * 512];
-        let mut player = loaded_audio_player(&mut buffer);
+        let mut player = loaded_audio_player();
         // Inside the piano_keys layer range (75..254): its clip offset at the
         // segment start is (90 - 75) / 30 = 0.5s, never 0.
         player
@@ -2277,8 +2514,7 @@ mod audio_render_tests {
     /// The example's S→P flow: pause keeps the active set so resume continues.
     #[test]
     fn audio_survives_pause_resume() {
-        let mut buffer = vec![0u32; 512 * 512];
-        let mut player = loaded_audio_player(&mut buffer);
+        let mut player = loaded_audio_player();
 
         player.play().unwrap();
         tick_some(&mut player);
@@ -2304,8 +2540,7 @@ mod audio_render_tests {
     /// active there back to the player, not just keep it in the active set.
     #[test]
     fn stop_then_play_restarts_every_active_clip() {
-        let mut buffer = vec![0u32; 512 * 512];
-        let mut player = loaded_audio_player(&mut buffer);
+        let mut player = loaded_audio_player();
 
         player.play().unwrap();
         for _ in 0..200 {
@@ -2333,11 +2568,9 @@ mod audio_render_tests {
     const OFF_GRID_FRAMES: [f32; 5] = [0.4, 1.2, 3.012, 5.471, 24.12];
 
     /// A player whose full-span audio layers first activate at `frame`.
-    fn full_span_audio_player(buffer: &mut [u32], frame: f32) -> Player {
+    fn full_span_audio_player(frame: f32) -> Player {
         let mut player = Player::new();
-        player
-            .set_sw_target(buffer, 64, 64, 64, ColorSpace::ABGR8888)
-            .unwrap();
+        player.set_sw_target(64, 64, ColorSpace::ABGR8888).unwrap();
         let data = include_bytes!("../assets/animations/dotlottie/v2/audio_formats.lottie");
         assert!(player.load_dotlottie_data(data).is_ok());
         player.set_loop(true);
@@ -2362,8 +2595,7 @@ mod audio_render_tests {
     #[test]
     fn full_span_audio_replays_on_loop() {
         for frame in OFF_GRID_FRAMES {
-            let mut buffer = vec![0u32; 64 * 64];
-            let mut player = full_span_audio_player(&mut buffer, frame);
+            let mut player = full_span_audio_player(frame);
 
             for _ in 0..200 {
                 let _ = player.tick(1000.0 / 60.0);
@@ -2379,8 +2611,7 @@ mod audio_render_tests {
     #[test]
     fn full_span_audio_replays_after_seek_to_start() {
         for frame in OFF_GRID_FRAMES {
-            let mut buffer = vec![0u32; 64 * 64];
-            let mut player = full_span_audio_player(&mut buffer, frame);
+            let mut player = full_span_audio_player(frame);
 
             player.set_frame(0.0).unwrap();
             assert_all_clips_playing(&player, &format!("replays after seek (from {frame})"));
@@ -2390,8 +2621,7 @@ mod audio_render_tests {
     #[test]
     fn full_span_audio_replays_after_stop_then_play() {
         for frame in OFF_GRID_FRAMES {
-            let mut buffer = vec![0u32; 64 * 64];
-            let mut player = full_span_audio_player(&mut buffer, frame);
+            let mut player = full_span_audio_player(frame);
 
             player.stop().unwrap();
             player.play().unwrap();

@@ -10,7 +10,7 @@
 
 use dotlottie_rs::state_machine::OpenUrlPolicy;
 use dotlottie_rs::Event;
-use dotlottie_rs::{Player, Rgba, StateMachineEngine, StateMachineEvent};
+use dotlottie_rs::{InputType, Player, Rgba, StateMachineEngine, StateMachineEvent};
 use eframe::egui;
 use std::collections::VecDeque;
 use std::ffi::CString;
@@ -201,27 +201,18 @@ impl Playground {
 
     fn discover_inputs(&mut self, engine: &StateMachineEngine) {
         self.inputs.clear();
-        let raw = engine.get_inputs();
-        for pair in raw.chunks(2) {
-            if pair.len() < 2 {
-                break;
-            }
-            let name = pair[0].clone();
-            let kind = match pair[1].as_str() {
-                "Boolean" => {
-                    let val = engine.get_boolean_input(&name).unwrap_or(false);
-                    InputKind::Boolean(val)
+        for (name, kind) in engine.get_inputs() {
+            let kind = match kind {
+                InputType::Boolean => {
+                    InputKind::Boolean(engine.get_boolean_input(&name).unwrap_or(false))
                 }
-                "Numeric" => {
-                    let val = engine.get_numeric_input(&name).unwrap_or(0.0);
-                    InputKind::Numeric(val)
+                InputType::Numeric => {
+                    InputKind::Numeric(engine.get_numeric_input(&name).unwrap_or(0.0))
                 }
-                "String" => {
-                    let val = engine.get_string_input(&name).unwrap_or_default();
-                    InputKind::StringInput(val)
+                InputType::String => {
+                    InputKind::StringInput(engine.get_string_input(&name).unwrap_or_default())
                 }
-                "Event" => InputKind::Event,
-                _ => continue,
+                InputType::Event => InputKind::Event,
             };
             self.inputs.push(InputEntry { name, kind });
         }

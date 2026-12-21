@@ -230,9 +230,6 @@ pub struct DotLottiePlayerWasm {
     #[cfg(feature = "state-machines")]
     state_machine: Option<crate::StateMachineEngine<'static>>,
     player: std::mem::ManuallyDrop<Player>,
-    /// Owned pixel buffer for the SW renderer (ARGB8888 u32 values).
-    #[cfg(not(any(feature = "webgl", feature = "webgpu")))]
-    sw_buffer: Vec<u32>,
     width: u32,
     height: u32,
     #[cfg(feature = "webgl")]
@@ -255,8 +252,6 @@ impl DotLottiePlayerWasm {
             #[cfg(feature = "state-machines")]
             state_machine: None,
             player: std::mem::ManuallyDrop::new(Player::new()),
-            #[cfg(not(any(feature = "webgl", feature = "webgpu")))]
-            sw_buffer: Vec::new(),
             width: 0,
             height: 0,
             #[cfg(feature = "webgl")]
@@ -369,18 +364,8 @@ impl DotLottiePlayerWasm {
     pub fn setup_sw_target(&mut self, width: u32, height: u32) -> bool {
         self.width = width;
         self.height = height;
-        let required = (width * height) as usize;
-        if self.sw_buffer.len() != required {
-            self.sw_buffer.resize(required, 0);
-        }
         self.player
-            .set_sw_target(
-                &mut self.sw_buffer,
-                width,
-                width,
-                height,
-                ColorSpace::ABGR8888S,
-            )
+            .set_sw_target(width, height, ColorSpace::ABGR8888S)
             .is_ok()
     }
 
@@ -392,10 +377,7 @@ impl DotLottiePlayerWasm {
     pub fn load_animation(&mut self, data: &str) -> bool {
         #[cfg(feature = "webgl")]
         self.activate_gl();
-        let Ok(c_data) = CString::new(data) else {
-            return false;
-        };
-        self.player.load_animation_data(&c_data).is_ok()
+        self.player.load_animation_data(data).is_ok()
     }
 
     /// Load a .lottie archive from raw bytes.
@@ -461,12 +443,9 @@ impl DotLottiePlayerWasm {
     /// with different dimensions).
     #[cfg(not(any(feature = "webgl", feature = "webgpu")))]
     pub fn get_pixel_buffer(&self) -> Uint8Array {
-        let bytes = unsafe {
-            std::slice::from_raw_parts(
-                self.sw_buffer.as_ptr() as *const u8,
-                self.sw_buffer.len() * 4,
-            )
-        };
+        let pixels = self.player.pixels();
+        let bytes =
+            unsafe { std::slice::from_raw_parts(pixels.as_ptr() as *const u8, pixels.len() * 4) };
         unsafe { Uint8Array::view(bytes) }
     }
 
@@ -526,7 +505,8 @@ impl DotLottiePlayerWasm {
 
     /// `[width, height]` of the animation in its native coordinate space.
     pub fn animation_size(&self) -> Float32Array {
-        vec_to_f32array(self.player.animation_size())
+        let (width, height) = self.player.animation_size();
+        vec_to_f32array(vec![width, height])
     }
 
     // ── Playback settings ─────────────────────────────────────────────────────
@@ -1256,7 +1236,7 @@ impl DotLottiePlayerWasm {
         #[cfg(feature = "state-machines")]
         {
             if let Some(ref mut sm) = self.state_machine {
-                sm.reset_input(key, true, false);
+                let _ = sm.reset_input(key, true, false);
             }
         }
     }
@@ -1422,22 +1402,6 @@ impl DotLottiePlayerWasm {
         }
     }
 
-    /// Override the current state.
-    #[cfg_attr(not(feature = "state-machines"), allow(unused_variables))]
-    pub fn sm_override_current_state(&mut self, state: &str, immediate: bool) -> bool {
-        #[cfg(not(feature = "state-machines"))]
-        {
-            return false;
-        }
-        #[cfg(feature = "state-machines")]
-        {
-            let Some(ref mut sm) = self.state_machine else {
-                return false;
-            };
-            sm.override_current_state(state, immediate).is_ok()
-        }
-    }
-
     // ── SM introspection ──────────────────────────────────────────────────
 
     /// Returns the framework setup listeners as a JS array of strings.
@@ -1471,10 +1435,10 @@ impl DotLottiePlayerWasm {
             let Some(ref sm) = self.state_machine else {
                 return Array::new().into();
             };
-            let inputs = sm.get_inputs();
             let arr = Array::new();
-            for i in &inputs {
-                arr.push(&i.as_str().into());
+            for (name, kind) in sm.get_inputs() {
+                arr.push(&name.as_str().into());
+                arr.push(&kind.as_str().into());
             }
             arr.into()
         }

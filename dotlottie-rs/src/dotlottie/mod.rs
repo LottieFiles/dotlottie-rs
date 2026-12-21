@@ -2,6 +2,8 @@ mod archive;
 mod errors;
 mod manifest;
 
+#[cfg(test)]
+pub(crate) use archive::test_util::build_zip;
 pub use errors::*;
 pub use manifest::*;
 
@@ -21,8 +23,7 @@ pub struct DotLottieManager {
 
 impl DotLottieManager {
     pub fn new(dotlottie: &[u8]) -> Result<Self, Error> {
-        let archive =
-            Arc::new(Archive::new(dotlottie.to_vec()).map_err(|_| Error::ArchiveOpenError)?);
+        let archive = Archive::shared(dotlottie).map_err(|_| Error::ArchiveOpenError)?;
 
         let manifest = Self::read_file(&archive, "manifest.json")?;
         let manifest_str = std::str::from_utf8(&manifest).map_err(|_| Error::ReadContentError)?;
@@ -229,6 +230,32 @@ mod tests {
         let manager = DotLottieManager::new(&buffer).expect("manager creation");
         assert!(!manager.active_animation_id().is_empty());
         assert!(!manager.manifest().animations.is_empty());
+    }
+
+    #[test]
+    fn managers_of_the_same_file_share_one_archive() {
+        let first = DotLottieManager::new(IMAGE_LOTTIE).expect("create manager");
+        let copy = IMAGE_LOTTIE.to_vec();
+        let second = DotLottieManager::new(&copy).expect("create manager");
+        let other = DotLottieManager::new(FONT_LOTTIE).expect("create manager");
+
+        assert!(Arc::ptr_eq(&first.archive, &second.archive));
+        assert!(!Arc::ptr_eq(&first.archive, &other.archive));
+    }
+
+    #[test]
+    fn shared_archive_is_freed_with_its_last_manager() {
+        let first = DotLottieManager::new(IMAGE_LOTTIE).expect("create manager");
+        let second = DotLottieManager::new(IMAGE_LOTTIE).expect("create manager");
+        let archive = Arc::downgrade(&first.archive);
+
+        drop(first);
+        assert!(archive.upgrade().is_some(), "still held by the second");
+        drop(second);
+        assert!(archive.upgrade().is_none(), "nothing keeps it alive");
+
+        let reloaded = DotLottieManager::new(IMAGE_LOTTIE).expect("create manager");
+        assert!(reloaded.assets().get("image_0.png").is_some());
     }
 
     #[test]

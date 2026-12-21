@@ -263,7 +263,7 @@ pub type AssetResolver = Box<dyn FnMut(&str) -> Option<Vec<u8>>>;
 pub trait Animation: Default {
     type Error: error::Error;
 
-    fn load_data(&mut self, data: &CStr, mimetype: &CStr) -> Result<(), Self::Error>;
+    fn load_data(&mut self, data: &str, mimetype: &CStr) -> Result<(), Self::Error>;
 
     /// Install the asset resolver. Must be called before `load_data`.
     fn install_asset_resolver(&mut self, resolver: AssetResolver) -> Result<(), Self::Error>;
@@ -317,14 +317,17 @@ pub trait Renderer: Sized + 'static {
 
     fn set_viewport(&mut self, x: i32, y: i32, w: i32, h: i32) -> Result<(), Self::Error>;
 
+    /// Draws into `buffer` from now on. On `Err` the previous target, if any,
+    /// is still the one in use.
+    ///
     /// # Safety
     ///
-    /// `buffer` must be a valid pointer to a mutable u32 array with at least
-    /// `stride (Width))` elements. The buffer must remain valid for the lifetime
-    /// of rendering operations using this target.
-    fn set_sw_target(
+    /// `buffer` must be valid for reads and writes of its whole length until
+    /// another target replaces it or the renderer is dropped, and nothing else
+    /// may access it while the renderer draws.
+    unsafe fn set_sw_target(
         &mut self,
-        buffer: &mut [u32],
+        buffer: *mut [u32],
         stride: u32,
         width: u32,
         height: u32,

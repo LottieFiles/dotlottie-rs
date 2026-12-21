@@ -87,7 +87,7 @@ mod tests {
             .expect("load should succeed");
         let inputs = sm.get_inputs();
         assert!(
-            !inputs.iter().any(|name| name == "@bogus"),
+            !inputs.iter().any(|(name, _)| name == "@bogus"),
             "expected @bogus to be filtered out of inputs, got: {inputs:?}",
         );
     }

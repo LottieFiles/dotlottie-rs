@@ -4,7 +4,7 @@ use std::{fs, mem};
 #[cfg(feature = "audio")]
 use crate::audio::AudioManager;
 use crate::event_queue::EventQueue;
-use crate::frame::Frame;
+use crate::pixels::Pixels;
 #[cfg(feature = "state-machines")]
 use crate::state_machine::{Error as StateMachineEngineError, StateMachineEngine};
 use crate::{
@@ -217,8 +217,8 @@ pub enum CompletionEvent {
 
 pub struct Player {
     pub(crate) renderer: Box<dyn LottieRenderer>,
-    frame: Option<Frame>,
-    retired_frames: Vec<Frame>,
+    pixels: Option<Pixels>,
+    retired_pixels: Vec<Pixels>,
     state: State,
     tween_outcome: Option<TweenOutcome>,
     elapsed_frames: f32,
@@ -314,8 +314,8 @@ impl Player {
 
     pub fn with_renderer<R: Renderer>(renderer: R) -> Self {
         Player {
-            frame: None,
-            retired_frames: Vec::new(),
+            pixels: None,
+            retired_pixels: Vec::new(),
             renderer: <dyn LottieRenderer>::new(renderer),
             state: State::Idle,
             tween_outcome: None,
@@ -1134,11 +1134,11 @@ impl Player {
         let len =
             crate::renderer::sw_target_len(width, width, height).ok_or(Error::InvalidParameter)?;
 
-        let fresh = match &self.frame {
-            Some(frame) if frame.len() == len => None,
-            _ => Some(Frame::new(len).ok_or(Error::InvalidParameter)?),
+        let fresh = match &self.pixels {
+            Some(current) if current.len() == len => None,
+            _ => Some(Pixels::new(len).ok_or(Error::InvalidParameter)?),
         };
-        let Some(pixels) = fresh.as_ref().or(self.frame.as_ref()) else {
+        let Some(pixels) = fresh.as_ref().or(self.pixels.as_ref()) else {
             return Err(Error::InvalidParameter);
         };
 
@@ -1150,13 +1150,13 @@ impl Player {
         match target {
             Ok(()) => {
                 if fresh.is_some() {
-                    self.frame = fresh;
+                    self.pixels = fresh;
                 }
-                self.retired_frames.clear();
+                self.retired_pixels.clear();
                 Ok(())
             }
             Err(err) => {
-                self.retired_frames.extend(fresh);
+                self.retired_pixels.extend(fresh);
                 Err(err.into())
             }
         }
@@ -1167,7 +1167,7 @@ impl Player {
     ///
     /// [`set_sw_target`]: Player::set_sw_target
     pub fn pixels(&self) -> &[u32] {
-        self.frame.as_ref().map_or(&[], Frame::as_slice)
+        self.pixels.as_ref().map_or(&[], Pixels::as_slice)
     }
 
     /// Draws into memory the caller owns, such as a platform bitmap or a
@@ -1207,8 +1207,8 @@ impl Player {
         self.renderer
             .set_sw_target(buffer, stride, width, height, color_space)?;
 
-        self.frame = None;
-        self.retired_frames.clear();
+        self.pixels = None;
+        self.retired_pixels.clear();
 
         Ok(())
     }

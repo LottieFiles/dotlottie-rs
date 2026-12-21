@@ -3,9 +3,9 @@ mod audio;
 #[cfg(feature = "dotlottie")]
 pub mod dotlottie;
 mod event_queue;
-mod frame;
 pub(crate) mod json;
 mod layout;
+mod pixels;
 pub mod player;
 pub mod renderer;
 #[cfg(feature = "state-machines")]

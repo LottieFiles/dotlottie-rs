@@ -494,7 +494,6 @@ mod thorvg {
                 writeln!(thorvg_config_h, "#define THORVG_AVX_SUPPORT")?;
                 simd_flags.push("/arch:AVX2");
             } else if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") {
-                // By arch, not triple: arm64_32-apple-watchos is AArch64 too.
                 writeln!(thorvg_config_h, "#define THORVG_NEON_SUPPORT")?;
             } else if target_triple.contains("armv7") {
                 writeln!(thorvg_config_h, "#define THORVG_NEON_SUPPORT")?;

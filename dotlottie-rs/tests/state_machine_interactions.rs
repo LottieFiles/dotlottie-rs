@@ -13,10 +13,8 @@ mod tests {
 
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert_eq!(
@@ -43,10 +41,8 @@ mod tests {
             include_str!("../assets/statemachines/interaction_tests/pointer_down.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -75,10 +71,8 @@ mod tests {
             include_str!("../assets/statemachines/interaction_tests/pointer_enter.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -123,10 +117,8 @@ mod tests {
             include_str!("../assets/statemachines/interaction_tests/pointer_enter.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -171,10 +163,8 @@ mod tests {
             include_str!("../assets/statemachines/interaction_tests/pointer_exit.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -206,10 +196,8 @@ mod tests {
             include_str!("../assets/statemachines/interaction_tests/pointer_exit.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -269,10 +257,8 @@ mod tests {
             include_str!("../assets/statemachines/interaction_tests/pointer_move.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -310,10 +296,8 @@ mod tests {
             include_str!("../assets/statemachines/interaction_tests/on_complete.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -351,10 +335,8 @@ mod tests {
             include_str!("../assets/statemachines/interaction_tests/pigeon_fsm.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -392,10 +374,8 @@ mod tests {
             include_str!("../assets/statemachines/interaction_tests/on_loop_complete.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player

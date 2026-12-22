@@ -84,10 +84,8 @@ mod tests {
                 let _ = player.set_segment(Some(seg));
             }
 
-            let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
             assert!(player
-                .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+                .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
                 .is_ok());
 
             assert!(

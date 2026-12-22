@@ -471,8 +471,8 @@ mod tests {
 
     #[test]
     fn hash_matches_str() {
-        use std::collections::HashMap;
-        let mut m: HashMap<DotString, i32> = HashMap::new();
+        use rustc_hash::FxHashMap;
+        let mut m: FxHashMap<DotString, i32> = FxHashMap::default();
         m.insert(DotString::new("key"), 42);
 
         // Borrow<str> allows &str lookups.

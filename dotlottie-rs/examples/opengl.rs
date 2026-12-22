@@ -300,9 +300,7 @@ mod opengl_impl {
 
             let animation_data = include_str!("../assets/animations/lottie/bouncy_ball.json");
 
-            let c_data = CString::new(animation_data).expect("CString conversion failed");
-
-            if player.load_animation_data(&c_data).is_err() {
+            if player.load_animation_data(animation_data).is_err() {
                 eprintln!("Failed to load animation");
                 return;
             }

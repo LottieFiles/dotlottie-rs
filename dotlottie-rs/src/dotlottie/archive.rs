@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 const EOCD_SIG: u32 = 0x0605_4b50;
 const CDIR_SIG: u32 = 0x0201_4b50;
@@ -60,7 +61,30 @@ fn range_at(data: &[u8], start: usize, len: usize) -> Option<Range<usize>> {
     Some(start..end)
 }
 
+static LIVE: Mutex<Vec<Weak<Archive>>> = Mutex::new(Vec::new());
+
 impl Archive {
+    /// The archive for `bytes`: the one already in use if some player holds an
+    /// identical file, otherwise a new one over a copy of `bytes`.
+    pub fn shared(bytes: &[u8]) -> Result<Arc<Self>, ArchiveError> {
+        let in_use = {
+            let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+            live.retain(|archive| archive.strong_count() > 0);
+            live.iter()
+                .filter_map(Weak::upgrade)
+                .find(|archive| archive.data == bytes)
+        };
+        if let Some(archive) = in_use {
+            return Ok(archive);
+        }
+
+        let archive = Arc::new(Self::new(bytes.to_vec())?);
+        LIVE.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Arc::downgrade(&archive));
+        Ok(archive)
+    }
+
     pub fn new(data: Vec<u8>) -> Result<Self, ArchiveError> {
         let eocd = Self::find_eocd(&data).ok_or(ArchiveError::Invalid)?;
         let disk_number = u16_at(&data, eocd + 4).ok_or(ArchiveError::Invalid)?;

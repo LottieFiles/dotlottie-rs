@@ -45,6 +45,8 @@ pub enum Error {
     SlotNotFound,
     #[error("invalid slot value")]
     InvalidSlotValue,
+    #[error("invalid animation data")]
+    InvalidAnimation,
 }
 
 /// Pixels a software target spans: `stride * (height - 1) + width`. `None` if
@@ -68,14 +70,18 @@ fn into_lottie<R: Renderer>(_err: R::Error) -> Error {
 }
 
 pub trait LottieRenderer {
+    /// Draws into `buffer` from now on. On `Err` either the previous target
+    /// or `buffer` may be the one in use.
+    ///
     /// # Safety
     ///
-    /// `buffer` must be a valid pointer to a mutable u32 array with at least
-    /// `stride (Width)` elements. The buffer must remain valid for the lifetime
-    /// of rendering operations using this target.
-    fn set_sw_target(
+    /// `buffer` must be valid for reads and writes of its whole length until
+    /// another target replaces it or the renderer is dropped, and nothing else
+    /// may access it while the renderer draws. That holds even if this
+    /// returns `Err`.
+    unsafe fn set_sw_target(
         &mut self,
-        buffer: &mut [u32],
+        buffer: *mut [u32],
         stride: u32,
         width: u32,
         height: u32,
@@ -106,11 +112,8 @@ pub trait LottieRenderer {
         target_type: WgpuTargetType,
     ) -> Result<(), Error>;
 
-    fn load_data(
-        &mut self,
-        data: &CStr,
-        asset_resolver: Option<AssetResolver>,
-    ) -> Result<(), Error>;
+    fn load_data(&mut self, data: &str, asset_resolver: Option<AssetResolver>)
+        -> Result<(), Error>;
 
     /// Register a callback for audio layer playback changes, or `None` to clear.
     #[cfg(feature = "audio")]
@@ -301,7 +304,7 @@ impl<R: Renderer> LottieRendererImpl<R> {
 
     fn load_animation(
         &mut self,
-        data: &CStr,
+        data: &str,
         resolver: AssetResolver,
     ) -> Result<R::Animation, Error> {
         let mut animation = R::Animation::default();
@@ -313,7 +316,7 @@ impl<R: Renderer> LottieRendererImpl<R> {
         let mimetype = c"lottie+json";
         animation
             .load_data(data, mimetype)
-            .map_err(into_lottie::<R>)?;
+            .map_err(|_| Error::InvalidAnimation)?;
 
         let (pw, ph) = animation.get_size().map_err(into_lottie::<R>)?;
         self.picture_width = pw;
@@ -475,16 +478,16 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
         R::unload_font(name).map_err(into_lottie::<R>)
     }
 
-    fn set_sw_target(
+    unsafe fn set_sw_target(
         &mut self,
-        buffer_ptr: &mut [u32],
+        buffer: *mut [u32],
         stride: u32,
         width: u32,
         height: u32,
         color_space: ColorSpace,
     ) -> Result<(), Error> {
         self.renderer
-            .set_sw_target(buffer_ptr, stride, width, height, color_space)
+            .set_sw_target(buffer, stride, width, height, color_space)
             .map_err(into_lottie::<R>)?;
         let changed = (self.width, self.height) != (width, height);
         self.width = width;
@@ -539,19 +542,12 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
 
     fn load_data(
         &mut self,
-        data: &CStr,
+        data: &str,
         asset_resolver: Option<AssetResolver>,
     ) -> Result<(), Error> {
         self.clear()?;
 
-        // Extract default slot values BEFORE passing to ThorVG, because
-        // ThorVG's load_data with copy=false may parse the JSON in-place
-        // and mutate the buffer (nulling out string terminators).
-        let default_slots = data
-            .to_str()
-            .ok()
-            .map(slots::extract_slots_from_animation)
-            .unwrap_or_default();
+        let default_slots = slots::extract_slots_from_animation(data);
 
         // Always install a resolver so unresolved images render the placeholder.
         let resolver = asset_resolver.unwrap_or_else(|| Box::new(|_: &str| None) as AssetResolver);

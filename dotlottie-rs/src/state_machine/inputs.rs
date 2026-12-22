@@ -31,6 +31,27 @@ pub(crate) fn input_from_json(v: &Value) -> Option<Input> {
     })
 }
 
+/// The kind of value a state machine input holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InputType {
+    Numeric,
+    Boolean,
+    String,
+    Event,
+}
+
+impl InputType {
+    /// The name the state machine format uses for this type.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            InputType::Numeric => "Numeric",
+            InputType::Boolean => "Boolean",
+            InputType::String => "String",
+            InputType::Event => "Event",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum InputValue {
     Numeric(f32),

@@ -90,18 +90,44 @@ impl From<TvgEngineOption> for tvg::Tvg_Engine_Option {
     }
 }
 
-static RENDERERS_COUNT: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+struct Engine {
+    renderers: usize,
+    threads: u32,
+}
+
+static ENGINE: std::sync::Mutex<Engine> = std::sync::Mutex::new(Engine {
+    renderers: 0,
+    threads: 0,
+});
 
 pub struct TvgRenderer {
     raw_canvas: Option<tvg::Tvg_Canvas>,
 }
 
 impl TvgRenderer {
-    pub fn new(threads: u32) -> Self {
-        let mut count = RENDERERS_COUNT.lock().unwrap();
+    /// Set how many worker threads the engine uses, for every renderer in the
+    /// process. `InsufficientCondition` if renderers are alive on a different count.
+    pub fn set_threads(threads: u32) -> Result<(), TvgError> {
+        let mut engine = ENGINE.lock().unwrap();
 
-        if *count == 0 {
-            unsafe { tvg::tvg_engine_init(threads).into_result() }.unwrap();
+        if engine.renderers > 0 && engine.threads != threads {
+            return Err(TvgError::InsufficientCondition);
+        }
+        engine.threads = threads;
+
+        Ok(())
+    }
+
+    pub fn threads() -> u32 {
+        ENGINE.lock().unwrap().threads
+    }
+
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        let mut engine = ENGINE.lock().unwrap();
+
+        if engine.renderers == 0 {
+            unsafe { tvg::tvg_engine_init(engine.threads).into_result() }.unwrap();
 
             #[cfg(feature = "tvg-ttf")]
             {
@@ -110,7 +136,7 @@ impl TvgRenderer {
             }
         }
 
-        *count += 1;
+        engine.renderers += 1;
 
         TvgRenderer { raw_canvas: None }
     }
@@ -193,15 +219,17 @@ impl Renderer for TvgRenderer {
         }
     }
 
-    fn set_sw_target(
+    unsafe fn set_sw_target(
         &mut self,
-        frame_ptr: &mut [u32],
+        buffer: *mut [u32],
         stride: u32,
         width: u32,
         height: u32,
         color_space: ColorSpace,
     ) -> Result<(), TvgError> {
-        if super::sw_target_len(stride, width, height).is_none_or(|len| frame_ptr.len() < len) {
+        if buffer.is_null()
+            || super::sw_target_len(stride, width, height).is_none_or(|len| buffer.len() < len)
+        {
             return Err(TvgError::InvalidArgument);
         }
 
@@ -213,7 +241,7 @@ impl Renderer for TvgRenderer {
             unsafe {
                 tvg::tvg_swcanvas_set_target(
                     raw_canvas,
-                    frame_ptr.as_mut_ptr(),
+                    buffer.cast::<u32>(),
                     stride,
                     width,
                     height,
@@ -369,7 +397,7 @@ impl Renderer for TvgRenderer {
 
 impl Drop for TvgRenderer {
     fn drop(&mut self) {
-        let mut count = RENDERERS_COUNT.lock().unwrap();
+        let mut engine = ENGINE.lock().unwrap();
 
         if let Some(raw_canvas) = self.raw_canvas {
             unsafe {
@@ -377,9 +405,9 @@ impl Drop for TvgRenderer {
             }
         }
 
-        *count = count.checked_sub(1).unwrap();
+        engine.renderers = engine.renderers.checked_sub(1).unwrap();
 
-        if *count == 0 {
+        if engine.renderers == 0 {
             unsafe { tvg::tvg_engine_term() };
         }
     }
@@ -414,7 +442,6 @@ impl LayerIdMap {
 pub struct TvgAnimation {
     raw_animation: tvg::Tvg_Animation,
     raw_paint: tvg::Tvg_Paint,
-    data: Option<CString>,
     segment: Option<Segment>,
     markers: Vec<Marker>,
     total_frames: f32,
@@ -602,7 +629,6 @@ impl Default for TvgAnimation {
         Self {
             raw_animation,
             raw_paint,
-            data: None,
             segment: None,
             markers: Vec::new(),
             total_frames: 0.0,
@@ -695,7 +721,7 @@ impl TvgAnimation {
             data_len,
             mimetype_ptr,
             ptr::null(),
-            false,
+            true,
         )
         .into_result()
     }
@@ -705,18 +731,22 @@ impl TvgAnimation {
 /// the last value, so `[100, 0]` plays silent. Blank everything after the left
 /// channel, which lottie-web uses too.
 #[cfg(feature = "audio")]
-fn keep_left_audio_level(json: CString) -> CString {
+fn keep_left_audio_level(json: &[u8]) -> Option<Vec<u8>> {
     const KEY: &[u8] = br#""lv""#;
 
-    let mut bytes = json.into_bytes();
+    let mut patched: Option<Vec<u8>> = None;
     let mut at = 0;
-    while let Some(found) = bytes[at..].windows(KEY.len()).position(|w| w == KEY) {
+    loop {
+        let bytes = patched.as_deref().unwrap_or(json);
+        let Some(found) = bytes[at..].windows(KEY.len()).position(|w| w == KEY) else {
+            break;
+        };
         at += found + KEY.len();
-        if let Some(rest) = after_left_level(&bytes, at) {
-            bytes[rest].fill(b' ');
+        if let Some(rest) = after_left_level(bytes, at) {
+            patched.get_or_insert_with(|| json.to_vec())[rest].fill(b' ');
         }
     }
-    CString::new(bytes).unwrap_or_default()
+    patched
 }
 
 /// The span after the first number of a static `"k": [left, right]`, for the
@@ -779,17 +809,18 @@ fn after_left_level(json: &[u8], mut i: usize) -> Option<std::ops::Range<usize>>
 impl Animation for TvgAnimation {
     type Error = TvgError;
 
-    fn load_data(&mut self, data: &CStr, mimetype: &CStr) -> Result<(), TvgError> {
-        let data_owned = data.to_owned();
+    fn load_data(&mut self, data: &str, mimetype: &CStr) -> Result<(), TvgError> {
+        let data = data.as_bytes();
         #[cfg(feature = "audio")]
-        let data_owned = keep_left_audio_level(data_owned);
-        let data_len_u32 =
-            u32::try_from(data.to_bytes().len()).map_err(|_| TvgError::InvalidArgument)?;
+        let patched = keep_left_audio_level(data);
+        #[cfg(feature = "audio")]
+        let data = patched.as_deref().unwrap_or(data);
+        let data_len_u32 = u32::try_from(data.len()).map_err(|_| TvgError::InvalidArgument)?;
 
         let result = unsafe {
             TvgAnimation::tvg_load_data_dispatch(
                 self.raw_paint,
-                data_owned.as_ptr(),
+                data.as_ptr() as *const c_char,
                 data_len_u32,
                 mimetype.as_ptr(),
             )
@@ -797,8 +828,6 @@ impl Animation for TvgAnimation {
 
         match result {
             Ok(()) => {
-                // Keep the payload alive for ThorVG
-                self.data = Some(data_owned);
                 self.total_frames = self.get_total_frame()?;
                 self.duration = self.get_duration()?;
                 self.load_markers();
@@ -806,7 +835,6 @@ impl Animation for TvgAnimation {
                 Ok(())
             }
             Err(e) => {
-                self.data = None;
                 self.markers.clear();
                 self.total_frames = 0.0;
                 self.duration = 0.0;
@@ -1068,13 +1096,13 @@ mod tests {
         let volume = Rc::new(Cell::new(None));
         let seen = volume.clone();
         let mut buffer = vec![0u32; 64 * 64];
-        let mut renderer = <dyn LottieRenderer>::new(TvgRenderer::new(0));
-        renderer
-            .set_sw_target(&mut buffer, 64, 64, 64, ColorSpace::ABGR8888)
-            .unwrap();
-        renderer
-            .load_data(&CString::new(json).unwrap(), None)
-            .unwrap();
+        let mut renderer = <dyn LottieRenderer>::new(TvgRenderer::new());
+        unsafe {
+            renderer
+                .set_sw_target(buffer.as_mut_slice(), 64, 64, 64, ColorSpace::ABGR8888)
+                .unwrap();
+        }
+        renderer.load_data(&json, None).unwrap();
         renderer
             .set_audio_resolver(Some(Box::new(move |event| {
                 if event.active {
@@ -1132,9 +1160,8 @@ mod tests {
             include_bytes!("../../assets/animations/dotlottie/v2/happy_birthday_audio.lottie");
         let mgr = crate::DotLottieManager::new(data).unwrap();
         let json = mgr.get_active_animation().unwrap();
-        let cjson = CString::new(json).unwrap();
 
-        let mut renderer = TvgRenderer::new(0);
+        let mut renderer = TvgRenderer::new();
         renderer.create_sw_canvas().unwrap();
         let canvas = renderer.raw_canvas.unwrap();
         let mut buf = vec![0u32; 128 * 128];
@@ -1150,7 +1177,7 @@ mod tests {
         }
 
         let mut anim = TvgAnimation::default();
-        anim.load_data(&cjson, c"lottie+json").unwrap();
+        anim.load_data(&json, c"lottie+json").unwrap();
         let total = anim.total_frames;
 
         unsafe {
@@ -1197,7 +1224,7 @@ mod tests {
             let handle = thread::spawn(move || {
                 barrier_clone.wait();
 
-                let renderer = TvgRenderer::new(0);
+                let renderer = TvgRenderer::new();
                 drop(renderer);
             });
             handles.push(handle);
@@ -1210,32 +1237,36 @@ mod tests {
 
     #[test]
     fn set_sw_target_rejects_undersized_buffer() {
-        let mut renderer = TvgRenderer::new(0);
+        let mut renderer = TvgRenderer::new();
         let mut buffer = vec![0u32; 16];
 
-        assert!(renderer
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_err());
-        assert!(renderer
-            .set_sw_target(&mut buffer, 2, 4, 4, ColorSpace::ABGR8888)
-            .is_err());
-        assert!(renderer
-            .set_sw_target(&mut buffer, 4, 4, 4, ColorSpace::ABGR8888)
-            .is_ok());
+        let pixels: *mut [u32] = buffer.as_mut_slice();
+        let null = std::ptr::slice_from_raw_parts_mut(std::ptr::null_mut::<u32>(), 16);
+        let cs = ColorSpace::ABGR8888;
+
+        unsafe {
+            assert!(renderer.set_sw_target(pixels, 100, 100, 100, cs).is_err());
+            assert!(renderer.set_sw_target(pixels, 2, 4, 4, cs).is_err());
+            assert!(renderer.set_sw_target(null, 4, 4, 4, cs).is_err());
+            assert!(renderer.set_sw_target(pixels, 4, 4, 4, cs).is_ok());
+        }
     }
 
     #[test]
     fn set_sw_target_accepts_window_into_wider_buffer() {
         const STRIDE: usize = 8;
-        let mut renderer = TvgRenderer::new(0);
+        let mut renderer = TvgRenderer::new();
         let mut buffer = vec![0u32; STRIDE * 8];
 
         // 4x4 window at (2, 2): three full strides plus the last row's 4 pixels.
         let start = 2 * STRIDE + 2;
-        let window = &mut buffer[start..start + 3 * STRIDE + 4];
-        assert!(renderer
-            .set_sw_target(window, STRIDE as u32, 4, 4, ColorSpace::ABGR8888)
-            .is_ok());
+        let first = buffer.as_mut_ptr().wrapping_add(start);
+        let window = std::ptr::slice_from_raw_parts_mut(first, 3 * STRIDE + 4);
+        unsafe {
+            assert!(renderer
+                .set_sw_target(window, STRIDE as u32, 4, 4, ColorSpace::ABGR8888)
+                .is_ok());
+        }
 
         let mut shape = TvgShape::default();
         shape.append_rect(0.0, 0.0, 4.0, 4.0, 0.0, 0.0).unwrap();
@@ -1251,18 +1282,20 @@ mod tests {
             assert_eq!(*pixel != 0, inside, "pixel ({x}, {y})");
         }
 
-        let short = &mut buffer[start..start + 3 * STRIDE + 3];
-        assert!(renderer
-            .set_sw_target(short, STRIDE as u32, 4, 4, ColorSpace::ABGR8888)
-            .is_err());
+        let short = std::ptr::slice_from_raw_parts_mut(first, 3 * STRIDE + 3);
+        unsafe {
+            assert!(renderer
+                .set_sw_target(short, STRIDE as u32, 4, 4, ColorSpace::ABGR8888)
+                .is_err());
+        }
     }
 
     /// Load test.json (1500×1500, layers: "B" solid, "R"/"E" shapes) into a fresh TvgAnimation.
     fn load_test_animation() -> (TvgRenderer, TvgAnimation) {
-        let renderer = TvgRenderer::new(0);
+        let renderer = TvgRenderer::new();
         let mut animation = TvgAnimation::default();
-        let data = CString::new(include_str!("../../assets/animations/lottie/test.json")).unwrap();
-        animation.load_data(&data, c"lottie+json").unwrap();
+        let data = include_str!("../../assets/animations/lottie/test.json");
+        animation.load_data(data, c"lottie+json").unwrap();
         (renderer, animation)
     }
 
@@ -1341,7 +1374,7 @@ mod tests {
         "assets":[{"id":"img0","w":16,"h":16,"u":"images/","p":"img_0.png","e":0}],
         "layers":[{"ddd":0,"ind":1,"ty":2,"nm":"i0","refId":"img0","ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[50,50,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ip":0,"op":10,"st":0}]}"#;
 
-        let mut renderer = TvgRenderer::new(0);
+        let mut renderer = TvgRenderer::new();
         renderer.create_sw_canvas().unwrap();
         let canvas = renderer.raw_canvas.unwrap();
         let mut buf = vec![0u32; 128 * 128];
@@ -1362,9 +1395,7 @@ mod tests {
             src.ends_with(".png").then(|| RED_PNG.to_vec())
         });
         anim.install_asset_resolver(resolver).unwrap();
-
-        let cjson = CString::new(JSON).unwrap();
-        anim.load_data(&cjson, c"lottie+json").unwrap();
+        anim.load_data(JSON, c"lottie+json").unwrap();
 
         unsafe {
             tvg::tvg_canvas_add(canvas, anim.raw_paint);
@@ -1387,7 +1418,7 @@ mod tests {
         "assets":[{"id":"img0","w":16,"h":16,"u":"images/","p":"img_0.png","e":0}],
         "layers":[{"ddd":0,"ind":1,"ty":2,"nm":"i0","refId":"img0","ks":{"o":{"a":0,"k":100},"r":{"a":0,"k":0},"p":{"a":0,"k":[50,50,0]},"a":{"a":0,"k":[0,0,0]},"s":{"a":0,"k":[100,100,100]}},"ip":0,"op":10,"st":0}]}"#;
 
-        let mut renderer = TvgRenderer::new(0);
+        let mut renderer = TvgRenderer::new();
         renderer.create_sw_canvas().unwrap();
         let canvas = renderer.raw_canvas.unwrap();
         let mut buf = vec![0u32; 128 * 128];
@@ -1405,9 +1436,7 @@ mod tests {
         let mut anim = TvgAnimation::default();
         let resolver: AssetResolver = Box::new(|_| None);
         anim.install_asset_resolver(resolver).unwrap();
-
-        let cjson = CString::new(JSON).unwrap();
-        anim.load_data(&cjson, c"lottie+json").unwrap();
+        anim.load_data(JSON, c"lottie+json").unwrap();
 
         unsafe {
             tvg::tvg_canvas_add(canvas, anim.raw_paint);
@@ -1441,7 +1470,7 @@ mod tests {
 
         let run = |supply: bool| -> usize {
             CALLS.lock().unwrap().clear();
-            let mut renderer = TvgRenderer::new(0);
+            let mut renderer = TvgRenderer::new();
             renderer.create_sw_canvas().unwrap();
             let canvas = renderer.raw_canvas.unwrap();
             let mut buf = vec![0u32; 128 * 128];
@@ -1461,8 +1490,7 @@ mod tests {
                 supply.then(|| fallback_font::font().1)
             });
             anim.install_asset_resolver(resolver).unwrap();
-            let cjson = CString::new(FONT_JSON).unwrap();
-            anim.load_data(&cjson, c"lottie+json").unwrap();
+            anim.load_data(FONT_JSON, c"lottie+json").unwrap();
             unsafe {
                 tvg::tvg_canvas_add(canvas, anim.raw_paint);
             }

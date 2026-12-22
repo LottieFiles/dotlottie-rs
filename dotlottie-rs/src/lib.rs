@@ -5,6 +5,7 @@ pub mod dotlottie;
 mod event_queue;
 pub(crate) mod json;
 mod layout;
+mod pixels;
 pub mod player;
 pub mod renderer;
 #[cfg(feature = "state-machines")]
@@ -38,6 +39,8 @@ pub use dotlottie::{
     ManifestTheme,
 };
 pub use layout::{Fit, Layout};
+#[cfg(feature = "tvg")]
+pub use player::{set_threads, threads};
 pub use player::{CompletionEvent, Mode, Player, PlayerEvent, Status};
 pub use renderer::{
     slots_from_json_string, Animation, Bezier, BezierPath, BezierPathSlot, BezierValue, ColorSlot,
@@ -51,7 +54,7 @@ pub use renderer::{TvgAnimation, TvgRenderer, TvgShape};
 #[cfg(feature = "state-machines")]
 pub use state_machine::events::{Event, EventKind, StateMachineEvent, StateMachineInternalEvent};
 #[cfg(feature = "state-machines")]
-pub use state_machine::{OpenUrlPolicy, StateMachineEngine, StateMachineEngineStatus};
+pub use state_machine::{InputType, OpenUrlPolicy, StateMachineEngine, StateMachineEngineStatus};
 #[cfg(feature = "theming")]
 pub use theme::{
     transform_theme_to_lottie_slots, BezierPathKeyframe, BezierPathRule, ColorKeyframe, ColorRule,

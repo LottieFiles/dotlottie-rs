@@ -16,11 +16,7 @@ mod tests {
         let mut player = Player::new();
         player.set_autoplay(true);
 
-        let mut buffer: Vec<u32> = vec![0; (500 * 500) as usize];
-
-        assert!(player
-            .set_sw_target(&mut buffer, 500, 500, 500, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(500, 500, ColorSpace::ABGR8888).is_ok());
 
         let mut markers =
             File::open("assets/statemachines/normal_usecases/sm_exploding_pigeon.lottie")
@@ -344,10 +340,7 @@ mod tests {
         let sm_json = include_str!("../assets/statemachines/smileys.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -389,10 +382,7 @@ mod tests {
         let sm_json = include_str!("../assets/statemachines/tween_no_segment.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -435,10 +425,7 @@ mod tests {
         let sm_json = include_str!("../assets/statemachines/tween_no_segment.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -494,10 +481,7 @@ mod tests {
         let sm_json = include_str!("../assets/statemachines/tween_reverse_segment.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -550,10 +534,7 @@ mod tests {
         let sm_json = include_str!("../assets/statemachines/tween_reverse_segment.json");
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -621,64 +602,35 @@ mod tests {
         let r = sm.start(&OpenUrlPolicy::default());
         assert_eq!(r, Ok(()));
 
-        let predefined_inputs = [
-            "a_exited",
-            "Boolean",
-            "Step",
-            "Event",
-            "rating",
-            "Numeric",
-            "b_exited",
-            "String",
+        use dotlottie_rs::InputType;
+        use rustc_hash::FxHashSet;
+
+        let expected: FxHashSet<(&str, InputType)> = [
+            ("a_exited", InputType::Boolean),
+            ("Step", InputType::Event),
+            ("rating", InputType::Numeric),
+            ("b_exited", InputType::String),
             // Built-in: every state machine exposes the @elapsedTime input.
-            "@elapsedTime",
-            "Numeric",
-        ];
+            ("@elapsedTime", InputType::Numeric),
+        ]
+        .into_iter()
+        .collect();
 
         let inputs = sm.get_inputs();
+        assert_eq!(inputs.len(), expected.len(), "no input listed twice");
 
-        // Check that the lengths match
-        assert_eq!(
-            inputs.len(),
-            predefined_inputs.len(),
-            "Length mismatch: got {} elements, expected {}",
-            inputs.len(),
-            predefined_inputs.len()
-        );
-
-        assert_eq!(
-            inputs.len() % 2,
-            0,
-            "Input array must have even length (key-value pairs)"
-        );
-
-        // Convert both arrays into sets of (key, type) pairs
-        use std::collections::HashSet;
-
-        let expected_set: HashSet<(&str, &str)> = predefined_inputs
-            .chunks(2)
-            .map(|chunk| (chunk[0], chunk[1]))
+        let actual: FxHashSet<(&str, InputType)> = inputs
+            .iter()
+            .map(|(name, kind)| (name.as_str(), *kind))
             .collect();
 
-        let actual_set: HashSet<(&str, &str)> = inputs
-            .chunks(2)
-            .map(|chunk| (chunk[0].as_str(), chunk[1].as_str()))
-            .collect();
-
-        assert_eq!(
-            actual_set, expected_set,
-            "Input key-value pairs do not match"
-        );
+        assert_eq!(actual, expected);
     }
 
     fn setup_tween_redirection_sm(player: &mut Player) -> StateMachineEngine<'_> {
         let sm_json = include_str!("../assets/statemachines/tween_redirection.json");
 
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
-        std::mem::forget(buffer);
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
 
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -822,15 +774,8 @@ mod tests {
         const SIZE: usize = 300;
 
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; SIZE * SIZE];
         assert!(player
-            .set_sw_target(
-                &mut buffer,
-                SIZE as u32,
-                SIZE as u32,
-                SIZE as u32,
-                ColorSpace::ABGR8888
-            )
+            .set_sw_target(SIZE as u32, SIZE as u32, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -848,14 +793,14 @@ mod tests {
         assert_eq!(sm.get_current_state_name(), "pose_center");
 
         let _ = sm.tick(0.0);
-        let start = blob_centroid(&buffer, SIZE);
+        let start = blob_centroid(sm.player.pixels(), SIZE);
 
         sm.set_numeric_input("pose", 1.0, true, false)
             .expect("input should be set");
         assert_eq!(sm.status, StateMachineEngineStatus::Tweening);
         let _ = sm.tick(500.0);
 
-        let mid_up = blob_centroid(&buffer, SIZE);
+        let mid_up = blob_centroid(sm.player.pixels(), SIZE);
         assert!(
             mid_up.1 < start.1 - 20.0,
             "blob should have moved up mid-tween: start y={}, mid y={}",
@@ -868,7 +813,7 @@ mod tests {
         assert_eq!(sm.status, StateMachineEngineStatus::Tweening);
 
         let _ = sm.tick(500.0);
-        let mid_right = blob_centroid(&buffer, SIZE);
+        let mid_right = blob_centroid(sm.player.pixels(), SIZE);
         assert!(
             mid_right.0 > mid_up.0 + 20.0,
             "blob should be heading right after the interrupt: was x={}, now x={}",
@@ -880,7 +825,7 @@ mod tests {
         assert_eq!(sm.get_current_state_name(), "pose_right");
         assert_eq!(sm.status, StateMachineEngineStatus::Running);
 
-        let landed = blob_centroid(&buffer, SIZE);
+        let landed = blob_centroid(sm.player.pixels(), SIZE);
         assert!(
             landed.0 > mid_right.0,
             "blob should finish further right than mid-tween: {} -> {}",
@@ -910,15 +855,8 @@ mod tests {
         const CENTER: (f32, f32) = (150.0, 150.0);
 
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; SIZE * SIZE];
         assert!(player
-            .set_sw_target(
-                &mut buffer,
-                SIZE as u32,
-                SIZE as u32,
-                SIZE as u32,
-                ColorSpace::ABGR8888
-            )
+            .set_sw_target(SIZE as u32, SIZE as u32, ColorSpace::ABGR8888)
             .is_ok());
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -937,7 +875,7 @@ mod tests {
         sm.post_event(&Event::PointerDown { x: UP.0, y: UP.1 });
         assert_eq!(sm.status, StateMachineEngineStatus::Tweening);
         let _ = sm.tick(500.0);
-        let mid = blob_centroid(&buffer, SIZE);
+        let mid = blob_centroid(sm.player.pixels(), SIZE);
         assert!(mid.1 < 130.0, "ball should be on its way up, y={}", mid.1);
 
         // The centre is the state we are tweening away from.
@@ -949,7 +887,7 @@ mod tests {
         assert_eq!(sm.status, StateMachineEngineStatus::Tweening);
 
         let _ = sm.tick(500.0);
-        let coming_back = blob_centroid(&buffer, SIZE);
+        let coming_back = blob_centroid(sm.player.pixels(), SIZE);
         assert!(
             coming_back.1 > mid.1 + 10.0,
             "ball should be heading back down to the centre: y {} -> {}",
@@ -1017,10 +955,7 @@ mod tests {
         }"#;
 
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; 300 * 300];
-        assert!(player
-            .set_sw_target(&mut buffer, 300, 300, 300, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(300, 300, ColorSpace::ABGR8888).is_ok());
         assert!(player
             .load_dotlottie_data(include_bytes!(
                 "../assets/statemachines/normal_usecases/tween_poses.lottie"
@@ -1096,15 +1031,8 @@ mod tests {
         }"#;
 
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; SIZE * SIZE];
         assert!(player
-            .set_sw_target(
-                &mut buffer,
-                SIZE as u32,
-                SIZE as u32,
-                SIZE as u32,
-                ColorSpace::ABGR8888
-            )
+            .set_sw_target(SIZE as u32, SIZE as u32, ColorSpace::ABGR8888)
             .is_ok());
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -1119,13 +1047,13 @@ mod tests {
             .expect("state machine should start");
 
         let _ = sm.tick(0.0);
-        let center = blob_centroid(&buffer, SIZE);
+        let center = blob_centroid(sm.player.pixels(), SIZE);
 
         sm.set_numeric_input("pose", 1.0, true, false)
             .expect("input should be set");
         assert_eq!(sm.status, StateMachineEngineStatus::Tweening);
         let _ = sm.tick(1000.0);
-        let mid = blob_centroid(&buffer, SIZE);
+        let mid = blob_centroid(sm.player.pixels(), SIZE);
         assert!(mid.1 < center.1 - 20.0, "ball should be on its way up");
 
         // pose_center's segment is already the active marker, so cancelling the tween
@@ -1137,7 +1065,7 @@ mod tests {
         assert!(!sm.player.is_tweening());
 
         let _ = sm.tick(1000.0 / 60.0);
-        let after = blob_centroid(&buffer, SIZE);
+        let after = blob_centroid(sm.player.pixels(), SIZE);
         assert!(
             (after.1 - center.1).abs() < 2.0,
             "cancelling the tween must snap back to the centre pose (y={}), \
@@ -1156,15 +1084,8 @@ mod tests {
         const EMPTY: (f32, f32) = (10.0, 10.0);
 
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; SIZE * SIZE];
         assert!(player
-            .set_sw_target(
-                &mut buffer,
-                SIZE as u32,
-                SIZE as u32,
-                SIZE as u32,
-                ColorSpace::ABGR8888
-            )
+            .set_sw_target(SIZE as u32, SIZE as u32, ColorSpace::ABGR8888)
             .is_ok());
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -1196,7 +1117,7 @@ mod tests {
         assert_eq!(sm.status, StateMachineEngineStatus::Tweening);
 
         let _ = sm.tick(500.0);
-        let mid = blob_centroid(&buffer, SIZE);
+        let mid = blob_centroid(sm.player.pixels(), SIZE);
         assert!(mid.1 < 130.0, "ball should be on its way up, y={}", mid.1);
 
         sm.post_event(&Event::PointerMove {
@@ -1211,7 +1132,7 @@ mod tests {
         assert_eq!(sm.status, StateMachineEngineStatus::Tweening);
 
         let _ = sm.tick(500.0);
-        let redirected = blob_centroid(&buffer, SIZE);
+        let redirected = blob_centroid(sm.player.pixels(), SIZE);
         assert!(
             redirected.0 > mid.0 + 20.0,
             "ball should now be heading right: x {} -> {}",
@@ -1242,15 +1163,8 @@ mod tests {
         const LEFT: (f32, f32) = (55.0, 150.0);
 
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; SIZE * SIZE];
         assert!(player
-            .set_sw_target(
-                &mut buffer,
-                SIZE as u32,
-                SIZE as u32,
-                SIZE as u32,
-                ColorSpace::ABGR8888
-            )
+            .set_sw_target(SIZE as u32, SIZE as u32, ColorSpace::ABGR8888)
             .is_ok());
         assert!(player
             .load_dotlottie_data(include_bytes!(
@@ -1275,7 +1189,7 @@ mod tests {
         assert_eq!(sm.status, StateMachineEngineStatus::Tweening);
 
         let _ = sm.tick(500.0);
-        let mid = blob_centroid(&buffer, SIZE);
+        let mid = blob_centroid(sm.player.pixels(), SIZE);
         assert!(mid.1 < 130.0, "ball should be on its way up, y={}", mid.1);
 
         sm.post_event(&Event::PointerDown {
@@ -1290,7 +1204,7 @@ mod tests {
         assert_eq!(sm.status, StateMachineEngineStatus::Tweening);
 
         let _ = sm.tick(500.0);
-        let redirected = blob_centroid(&buffer, SIZE);
+        let redirected = blob_centroid(sm.player.pixels(), SIZE);
         assert!(
             redirected.0 < mid.0 - 20.0,
             "ball should now be heading left: x {} -> {}",
@@ -1364,10 +1278,7 @@ mod tests {
         }"#;
 
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (100 * 100) as usize];
-        assert!(player
-            .set_sw_target(&mut buffer, 100, 100, 100, ColorSpace::ABGR8888)
-            .is_ok());
+        assert!(player.set_sw_target(100, 100, ColorSpace::ABGR8888).is_ok());
         assert!(player
             .load_dotlottie_data(include_bytes!(
                 "../assets/animations/dotlottie/v1/smiley-slider.lottie"

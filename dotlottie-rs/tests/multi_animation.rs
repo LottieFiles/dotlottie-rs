@@ -15,10 +15,8 @@ mod tests {
 
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -36,10 +34,8 @@ mod tests {
     pub fn test_load_animation() {
         let mut player = Player::new();
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player

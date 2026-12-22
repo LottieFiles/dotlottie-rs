@@ -458,7 +458,7 @@ impl Action {
                 Ok(())
             }
             Action::Reset { input_name } => {
-                engine.reset_input(input_name, run_pipeline, called_from_action);
+                let _ = engine.reset_input(input_name, run_pipeline, called_from_action);
 
                 Ok(())
             }

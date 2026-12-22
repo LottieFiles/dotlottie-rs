@@ -15,10 +15,8 @@ mod tests {
         player.set_autoplay(true);
 
         let valid_theme_id = CString::new("test_theme").expect("Failed to create CString");
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert_eq!(
@@ -51,10 +49,8 @@ mod tests {
         player.set_autoplay(true);
 
         let invalid_theme_id = CString::new("invalid_theme").expect("Failed to create CString");
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert_eq!(
@@ -93,10 +89,8 @@ mod tests {
             Ok(())
         );
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -125,10 +119,8 @@ mod tests {
             Ok(())
         );
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert!(player
@@ -146,10 +138,8 @@ mod tests {
         player.set_autoplay(true);
 
         let valid_theme_id = CString::new("test_theme").expect("Failed to create CString");
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert_eq!(
@@ -174,8 +164,7 @@ mod tests {
 
         let data_str = std::str::from_utf8(include_bytes!("../assets/animations/lottie/test.json"))
             .expect("Invalid data.");
-        let data = CString::new(data_str).expect("Failed to create CString");
-        assert_eq!(player.load_animation_data(&data), Ok(()));
+        assert_eq!(player.load_animation_data(data_str), Ok(()));
         assert!(player.theme_id().is_none());
 
         assert_eq!(player.status(), Status::Playing);
@@ -187,10 +176,8 @@ mod tests {
         player.set_autoplay(true);
 
         let valid_theme_id = CString::new("test_theme").expect("Failed to create CString");
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         assert_eq!(
@@ -224,10 +211,8 @@ mod tests {
         let mut player = Player::new();
         player.set_autoplay(true);
 
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         let valid_theme_id = CString::new("test_theme").expect("Failed to create CString");
@@ -262,10 +247,8 @@ mod tests {
 
         let theme_id = CString::new("red").expect("Failed to create CString");
         let second_anim = CString::new("rect").expect("Failed to create CString");
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
-
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
         // Load a .lottie with two animations (circle, rect) and two themes (red, yellow)
@@ -298,14 +281,12 @@ mod tests {
         use dotlottie_rs::ColorSlot;
 
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
         assert!(player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .is_ok());
 
-        let data = CString::new(include_str!("../assets/animations/lottie/bouncy_ball.json"))
-            .expect("Failed to create CString");
-        assert_eq!(player.load_animation_data(&data), Ok(()));
+        let data = include_str!("../assets/animations/lottie/bouncy_ball.json");
+        assert_eq!(player.load_animation_data(data), Ok(()));
 
         let mut original_ids = player.get_slot_ids();
         original_ids.sort();
@@ -356,14 +337,12 @@ mod tests {
 
     fn load_bezier_path_player() -> Player {
         let mut player = Player::new();
-        let mut buffer: Vec<u32> = vec![0; (WIDTH * HEIGHT) as usize];
         player
-            .set_sw_target(&mut buffer, WIDTH, WIDTH, HEIGHT, ColorSpace::ABGR8888)
+            .set_sw_target(WIDTH, HEIGHT, ColorSpace::ABGR8888)
             .unwrap();
 
-        let data = CString::new(include_str!("../assets/animations/lottie/bezier_path.json"))
-            .expect("Failed to create CString");
-        assert_eq!(player.load_animation_data(&data), Ok(()));
+        let data = include_str!("../assets/animations/lottie/bezier_path.json");
+        assert_eq!(player.load_animation_data(data), Ok(()));
         player
     }
 

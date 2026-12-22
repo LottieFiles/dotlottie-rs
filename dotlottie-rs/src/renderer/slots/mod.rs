@@ -322,6 +322,10 @@ fn slots_from_object(v: &Value) -> Option<BTreeMap<String, SlotType>> {
 }
 
 pub fn extract_slots_from_animation(animation_json: &str) -> BTreeMap<String, SlotType> {
+    if !animation_json.contains("\"sid\"") && !animation_json.contains("\"slots\"") {
+        return BTreeMap::new();
+    }
+
     let Ok(json) = Value::parse(animation_json) else {
         return BTreeMap::new();
     };
@@ -499,6 +503,20 @@ mod tests {
         let anim = r#"{"v":"5.0","fr":30,"w":100,"h":100,"layers":[]}"#;
         let slots = extract_slots_from_animation(anim);
         assert!(slots.is_empty());
+    }
+
+    #[test]
+    fn extract_finds_sid_with_spaced_key() {
+        let anim = r#"{ "layers" : [ { "ks" : { "o" : { "a" : 0, "k" : [0.5, 0.5, 0.5], "sid" : "my_color" } } } ] }"#;
+        let slots = extract_slots_from_animation(anim);
+        assert_eq!(slots.len(), 1);
+        assert!(slots.contains_key("my_color"));
+    }
+
+    #[test]
+    fn extract_sid_as_a_value_is_not_a_slot() {
+        let anim = r#"{"nm":"sid","layers":[{"nm":"slots"}]}"#;
+        assert!(extract_slots_from_animation(anim).is_empty());
     }
 
     // ── Group B: parse_slot_type static branches ──────────────────

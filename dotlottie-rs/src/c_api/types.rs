@@ -21,26 +21,50 @@ pub enum DotLottieResult {
     AnimationNotLoaded = 4,
     InsufficientCondition = 5,
     FeatureNotEnabled = 6,
+    /// The caller's buffer cannot hold the string; `size_out` has the size needed.
+    BufferTooSmall = 7,
+    /// The data is not a readable .lottie archive.
+    InvalidArchive = 8,
+    /// The .lottie archive has no animation with that id, or none at all.
+    AnimationNotFound = 9,
+    /// The animation data is not Lottie JSON the renderer can load.
+    InvalidAnimation = 10,
 }
 
 impl From<PlayerError> for DotLottieResult {
     fn from(err: PlayerError) -> Self {
         match err {
-            PlayerError::Unknown => DotLottieResult::Error,
             PlayerError::InvalidParameter => DotLottieResult::InvalidParameter,
             PlayerError::AnimationNotLoaded => DotLottieResult::AnimationNotLoaded,
             PlayerError::InsufficientCondition => DotLottieResult::InsufficientCondition,
+            PlayerError::InvalidArchive => DotLottieResult::InvalidArchive,
+            PlayerError::ManifestNotFound => DotLottieResult::ManifestNotAvailable,
+            PlayerError::AnimationNotFound => DotLottieResult::AnimationNotFound,
+            PlayerError::InvalidAnimation => DotLottieResult::InvalidAnimation,
+            _ => DotLottieResult::Error,
+        }
+    }
+}
+
+#[cfg(feature = "state-machines")]
+impl From<crate::state_machine::Error> for DotLottieResult {
+    fn from(err: crate::state_machine::Error) -> Self {
+        use crate::state_machine::Error;
+        match err {
+            Error::StateNotFound | Error::FireEventError | Error::InputNotFound => {
+                DotLottieResult::InvalidParameter
+            }
+            Error::NotRunningError | Error::NoInitialState => {
+                DotLottieResult::InsufficientCondition
+            }
+            _ => DotLottieResult::Error,
         }
     }
 }
 
 impl From<LottieRendererError> for DotLottieResult {
     fn from(err: LottieRendererError) -> Self {
-        match err {
-            LottieRendererError::InvalidArgument => DotLottieResult::InvalidParameter,
-            LottieRendererError::AnimationNotLoaded => DotLottieResult::AnimationNotLoaded,
-            _ => DotLottieResult::Error,
-        }
+        PlayerError::from(err).into()
     }
 }
 

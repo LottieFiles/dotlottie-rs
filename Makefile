@@ -124,16 +124,13 @@ clean: native-clean
 test:
 	cargo test --manifest-path dotlottie-rs/Cargo.toml -- --test-threads=1
 
-# Scripts, on the engine of this host and on the interpreter iOS has. The runner
-# is for macOS, and only there.
-SCRIPT_RUNNER = CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER=$(CURDIR)/dotlottie-rs/benches/script/macos/run.sh
-
+# Scripts, on the engine of this host and on the interpreter iOS has.
 test-script:
-	$(SCRIPT_RUNNER) cargo test --manifest-path dotlottie-rs/Cargo.toml --features script-bench --lib --test script -- --test-threads=1
+	cargo test --manifest-path dotlottie-rs/Cargo.toml --features script-bench --lib --test script -- --test-threads=1
 	RUSTFLAGS="--cfg script_wamr" cargo test --manifest-path dotlottie-rs/Cargo.toml --target-dir dotlottie-rs/target/wamr --features script-bench --lib --test script -- --test-threads=1
 
 bench-script:
-	$(SCRIPT_RUNNER) cargo bench --manifest-path dotlottie-rs/Cargo.toml --features script-bench --bench script
+	cargo bench --manifest-path dotlottie-rs/Cargo.toml --features script-bench --bench script
 
 # The scripts of dotlottie-script/, each in Rust or C.
 script-examples:

@@ -5,11 +5,10 @@ Apple M1 Pro, macOS 26.5.2, rustc 1.98.1, 2026-12-23, on top of 6258049d.
     make bench-script
     make wasm-script-bench script-examples && node dotlottie-rs/benches/script/web/run.mjs
 
-`make test-script` and the first of these sign what they run with the entitlement
-`com.apple.security.cs.allow-jit`. A plain `cargo test` or `cargo bench` on macOS
-is of scripts that are interpreted. `RUSTFLAGS="--cfg script_wasmtime"` and
-`"--cfg script_wamr"` are for the other engines. WAMR is what iOS has, measured
-here on the Mac.
+**macOS runs scripts on wasmtime now.** The columns called macOS are of JavaScriptCore, which
+it had until then: `RUSTFLAGS="--cfg script_jsc"`, in an app with the entitlement
+`com.apple.security.cs.allow-jit`. Those of wasmtime are of the same Mac. WAMR is what iOS
+has, measured here with `RUSTFLAGS="--cfg script_wamr"`.
 
 ## Against the targets
 
@@ -525,6 +524,19 @@ best of three runs on macOS and of two on WAMR, which differ by up to a tenth:
   a file without a script take within 2% of what they did.
 - Not measured: wasmtime, where compiling the script takes 119 ms of any of these, and
   browsers.
+
+## In dotlottie-web
+
+What its users download, before scripts and with them, by brotli at its highest:
+
+|                              | Before    | With scripts | More    | Brotli, more |
+| ---------------------------- | --------- | ------------ | ------- | ------------ |
+| `dotlottie-player.wasm`      | 1,222,184 | 1,397,299    | 175,115 | 55,525       |
+| what `wasm-bindgen` makes    | 55,580    | 75,010       | 19,430  | 3,188        |
+
+195 KB together, and 220 are allowed. An animation without a script takes as long as it did:
+0.233 ms a frame before and after for `test.json` at 512 by 512 in Chromium, and 0.252 for
+`test.lottie`. A second run had both 0.7% faster. Both players were on one page and took turns.
 
 ## Engines
 

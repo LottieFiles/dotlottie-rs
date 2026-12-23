@@ -584,7 +584,7 @@ fn far(index: u32, rest: &[u8]) -> Result<Far, Refused> {
 /// Has every call end in a flush, which a job may not do: the tape is full and there
 /// are no ids. Answers what [`open`] is to put back.
 #[cfg(not(target_arch = "wasm32"))]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(script_jsc, allow(dead_code))]
 pub(crate) fn close(memory: &mut [u8]) -> [u8; 4] {
     let (end, ids) = (TAPE_END as usize, IDS_LEN as usize);
     memory[end..end + 4].fill(0xFF);
@@ -595,7 +595,7 @@ pub(crate) fn close(memory: &mut [u8]) -> [u8; 4] {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(script_jsc, allow(dead_code))]
 pub(crate) fn open(memory: &mut [u8], left: [u8; 4]) {
     let (end, ids) = (TAPE_END as usize, IDS_LEN as usize);
     memory[end..end + 4].fill(0);
@@ -604,7 +604,7 @@ pub(crate) fn open(memory: &mut [u8], left: [u8; 4]) {
 
 /// Puts what the script is told of input in its mailbox: `memory` is all of its memory.
 #[cfg(not(target_arch = "wasm32"))]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(script_jsc, allow(dead_code))]
 pub(crate) fn tell(memory: &mut [u8], words: &[u32]) -> Result<(), Refused> {
     let slots = memory
         .get_mut(mailbox::INPUT as usize..IDS as usize)
@@ -619,7 +619,7 @@ pub(crate) fn tell(memory: &mut [u8], words: &[u32]) -> Result<(), Refused> {
 /// The number of an [`Answer`] and its jobs: small enough that the loop of
 /// [`Host::replay`] does not hold on to where it goes.
 #[cfg(not(target_arch = "wasm32"))]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(script_jsc, allow(dead_code))]
 pub(crate) struct Drained {
     pub(crate) number: u32,
     pub(crate) jobs: u32,
@@ -629,7 +629,7 @@ pub(crate) struct Drained {
 /// call.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(
-    target_os = "macos",
+    script_jsc,
     allow(dead_code, reason = "JavaScriptCore does not give out the memory")
 )]
 pub(crate) fn drain(host: &mut Host, memory: &mut [u8]) -> Result<Drained, Refused> {

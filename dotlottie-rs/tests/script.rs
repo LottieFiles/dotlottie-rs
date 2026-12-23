@@ -558,7 +558,7 @@ fn a_frame_costs_what_it_did() {
         ),
     ] {
         let mut bridge = Bridge::load_with_inputs(guest(true), scene, count as f32).unwrap();
-        let mut frame = |bridge: &mut Bridge| {
+        let frame = |bridge: &mut Bridge| {
             bridge.set_numbers(set[0]);
             if set[1] > 0 {
                 bridge.set_lists(set[1]);

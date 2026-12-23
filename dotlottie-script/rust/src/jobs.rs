@@ -35,8 +35,8 @@ impl<T> Items<T> {
 /// `each` may read anything and write its own item. It may not allocate, nor call the
 /// player: that stops the script. Gather what the items came to, and draw it after.
 ///
-/// It has 64 KiB of stack. More than that writes over other memory, and nothing says so:
-/// keep large arrays in the script, not in `each`.
+/// It has 64 KiB of stack, and needing more stops the script too: keep large arrays in the
+/// script, not in `each`.
 ///
 /// It is worth it from about a quarter of a millisecond of work on. To split a grid, make
 /// each of its rows an item. Where there is one core to have, all is done on that.

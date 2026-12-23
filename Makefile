@@ -134,7 +134,7 @@ bench-script:
 
 # The scripts of dotlottie-script/, each in Rust or C.
 script-examples:
-	RUSTFLAGS="-Ctarget-feature=+simd128 -Clink-arg=--export=__stack_pointer" cargo build --release --examples --target wasm32-unknown-unknown --manifest-path dotlottie-script/rust/Cargo.toml --target-dir dotlottie-script/target
+	RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --release --examples --target wasm32-unknown-unknown --manifest-path dotlottie-script/rust/Cargo.toml --target-dir dotlottie-script/target
 	@mkdir -p release/script-examples
 	@for name in fire explosion light lava paint chimes chart; do \
 		cp dotlottie-script/target/wasm32-unknown-unknown/release/examples/$$name.wasm release/script-examples/; \

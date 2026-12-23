@@ -8,9 +8,10 @@ use wasmtime::{
 
 use crate::scene::Refused;
 use crate::script::{
-    host::{close, drain, open, tell, Host, OUTSIDE},
+    host::{close, drain, open, tell, Host, NO_STACKS, OUTSIDE},
     link::{
-        kept, Script, Sharing, FUEL, JOB, MAX_LANES, PLACE, REFUEL, STACK, STACK_PAGES, UPDATE,
+        kept, stack_overflow, stack_top, Script, Sharing, FUEL, JOB, MAX_LANES, PLACE, REFUEL,
+        STACK, STACK_PAGES, UPDATE,
     },
     mailbox, ScriptError,
 };
@@ -56,7 +57,6 @@ struct Jobs {
     fuel: Global,
     globals: Vec<Global>,
     lanes: Lanes,
-    has_started: bool,
 }
 
 /// What an instance for another thread is made of.
@@ -111,13 +111,12 @@ impl Lane {
     /// Runs one job, and answers what is left of `fuel`.
     fn job(&mut self, round: &Round, nth: u32, fuel: i32) -> Result<i32, ScriptError> {
         let store = &mut self.store;
+        let top = stack_top(round.stacks, self.index);
         let mut run = || {
             for (global, value) in self.globals.iter().zip(&round.globals) {
                 global.set(&mut *store, *value)?;
             }
-            // The thread that asked goes on below what the script has on its own.
-            if let (Some(stack), 1..) = (self.stack, self.index) {
-                let top = round.stacks + ((self.index * STACK_PAGES) << 16);
+            if let Some(stack) = self.stack {
                 stack.set(&mut *store, Val::I32(top as i32))?;
             }
             self.fuel.set(&mut *store, Val::I32(fuel))?;
@@ -125,11 +124,14 @@ impl Lane {
         };
         let ran = run();
         let left = self.fuel.get(&mut *store).i32().unwrap_or(-1);
+        let stack = self.stack.and_then(|stack| stack.get(&mut *store).i32());
 
         match ran {
             Ok(()) => Ok(left),
             Err(_) if left < 0 => Err(ScriptError::OutOfFuel),
-            Err(error) => Err(ScriptError::Trap(format!("{:#}", error.root_cause()))),
+            Err(error) => Err(stack
+                .and_then(|stack| stack_overflow(stack as u32, top))
+                .unwrap_or_else(|| ScriptError::Trap(format!("{:#}", error.root_cause())))),
         }
     }
 }
@@ -189,12 +191,11 @@ fn run_jobs(mut store: impl AsContextMut<Data = Data>, count: u32) -> Result<(),
         Some(Bytes::Shared(memory)) => memory.clone(),
         _ => return Err(OUTSIDE),
     };
-    if count > 1 && !jobs.has_started {
-        jobs.has_started = true;
+    if !jobs.lanes.has_stacks() {
         // What the script has of memory is below, so nothing of it is there.
-        if let Ok(pages) = memory.grow(u64::from(MAX_LANES * STACK_PAGES)) {
-            jobs.lanes.start(((pages as u32) << 16) - mailbox::SIZE);
-        }
+        let pages = memory.grow(u64::from(MAX_LANES * STACK_PAGES));
+        let pages = pages.map_err(|_| NO_STACKS)? as u32;
+        jobs.lanes.place((pages << 16) - mailbox::SIZE);
     }
     let fuel = jobs.fuel.get(&mut store).i32().unwrap_or(-1);
     // SAFETY: no job runs.
@@ -288,7 +289,6 @@ impl Vm {
                 fuel,
                 globals,
                 lanes: Lanes::new(seed)?,
-                has_started: false,
             });
         } else {
             let memory = instance.get_memory(&mut store, "memory");

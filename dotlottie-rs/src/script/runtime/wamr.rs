@@ -12,10 +12,10 @@ use std::{
 
 use crate::scene::Refused;
 use crate::script::{
-    host::{close, drain, open, tell, Host, OUTSIDE},
+    host::{close, drain, open, tell, Host, NO_STACKS, OUTSIDE},
     link::{
-        Script, Sharing, FLUSH, FUEL, JOB, MAX_LANES, REFUEL, STACK as STACK_POINTER, STACK_PAGES,
-        UPDATE,
+        stack_overflow, stack_top, Script, Sharing, FLUSH, FUEL, JOB, MAX_LANES, REFUEL,
+        STACK as STACK_POINTER, STACK_PAGES, UPDATE,
     },
     mailbox, ScriptError,
 };
@@ -61,7 +61,6 @@ struct Shared {
     fuel: Cell<*mut i32>,
     /// `None` if it has no jobs.
     lanes: RefCell<Option<Lanes>>,
-    has_started: Cell<bool>,
     /// What stopped a job.
     stopped: Cell<Option<ScriptError>>,
 }
@@ -167,9 +166,9 @@ impl Lane {
             if size as usize == round.globals.len() {
                 ptr::copy_nonoverlapping(round.globals.as_ptr(), globals, round.globals.len());
             }
-            // The thread that asked goes on below what the script has on its own.
-            if self.index > 0 && !self.stack.is_null() {
-                *self.stack = round.stacks + ((self.index * STACK_PAGES) << 16);
+            let top = stack_top(round.stacks, self.index);
+            if !self.stack.is_null() {
+                *self.stack = top;
             }
             *self.fuel = fuel;
             let mut args = [nth];
@@ -178,12 +177,12 @@ impl Lane {
                 return Ok(*self.fuel);
             }
             let why = exception(self.instance);
+            if *self.fuel < 0 {
+                return Err(ScriptError::OutOfFuel);
+            }
+            let overflow = self.stack.as_ref().and_then(|at| stack_overflow(*at, top));
 
-            Err(if *self.fuel < 0 {
-                ScriptError::OutOfFuel
-            } else {
-                ScriptError::Trap(why)
-            })
+            Err(overflow.unwrap_or(ScriptError::Trap(why)))
         }
     }
 }
@@ -300,12 +299,13 @@ unsafe fn run_jobs(
 ) -> Result<(), Refused> {
     let mut lanes = shared.lanes.borrow_mut();
     let lanes = lanes.as_mut().ok_or("jobs, and has none")?;
-    if count > 1 && !shared.has_started.replace(true) {
+    if !lanes.has_stacks() {
         // What the script has of memory is below, so nothing of it is there.
         let pages = memory(instance).ok_or(OUTSIDE)?.len() as u32 >> 16;
-        if ffi::wasm_runtime_enlarge_memory(instance, u64::from(MAX_LANES * STACK_PAGES)) {
-            lanes.start((pages << 16) - mailbox::SIZE);
+        if !ffi::wasm_runtime_enlarge_memory(instance, u64::from(MAX_LANES * STACK_PAGES)) {
+            return Err(NO_STACKS);
         }
+        lanes.place((pages << 16) - mailbox::SIZE);
     }
     let fuel = shared.fuel.get();
     // SAFETY: no job runs, here and below. The script grows no memory from one.
@@ -357,7 +357,6 @@ impl Vm {
                 refused: Cell::new(None),
                 fuel: Cell::new(ptr::null_mut()),
                 lanes: RefCell::new(None),
-                has_started: Cell::new(false),
                 stopped: Cell::new(None),
             }),
             update: ptr::null_mut(),

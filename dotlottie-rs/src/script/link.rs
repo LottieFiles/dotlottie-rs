@@ -43,11 +43,32 @@ pub(crate) const PLACE: &str = "dotlottie:place";
 /// Where the memory is imported from, if it is.
 #[cfg_attr(script_wamr, allow(dead_code))]
 pub(crate) const MEMORY: (&str, &str) = ("dotlottie", "memory");
-/// What a script exports its stack pointer as.
+/// What a script may export its stack pointer as, if the linker cannot tell which it is.
 const STACK_POINTER: &str = "__stack_pointer";
 /// The most threads that run jobs, and how many pages of stack each has.
 pub(crate) const MAX_LANES: u32 = 8;
 pub(crate) const STACK_PAGES: u32 = 1;
+/// The bytes of it a job may set its stack pointer to. LLVM has a function that calls no
+/// other use up to 128 more below that, and not say so.
+const STACK_ROOM: u32 = (STACK_PAGES << 16) - 128;
+
+/// Where the stack of the thread `index` starts, from which it goes down.
+#[cfg_attr(script_jsc, allow(dead_code))]
+pub(crate) const fn stack_top(stacks: u32, index: u32) -> u32 {
+    stacks + (((index + 1) * STACK_PAGES) << 16)
+}
+
+/// What stopped a job that left its stack pointer at `stack`, if it is that it needed more
+/// than there is from `top` on.
+#[cfg_attr(script_jsc, allow(dead_code))]
+pub(crate) fn stack_overflow(stack: u32, top: u32) -> Option<ScriptError> {
+    ((stack as i32) < (top - STACK_ROOM) as i32).then(out_of_stack)
+}
+
+#[cfg_attr(script_jsc, allow(dead_code))]
+pub(crate) fn out_of_stack() -> ScriptError {
+    ScriptError::Trap("a job needs more than its 64 KiB of stack".into())
+}
 
 /// Where the instances of a script that has jobs have their one memory from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -266,8 +287,18 @@ struct Module {
     /// How many numbers each function of its own takes.
     params: Vec<u32>,
     has_jobs: bool,
+    /// Its stack pointer, if it has jobs and one.
+    stack: Option<u32>,
     /// Its `cabi_realloc`, which makes room for what it is given.
     realloc: Option<u32>,
+}
+
+impl Module {
+    /// The global after the script's and those every script is given: how low the stack
+    /// pointer may be.
+    const fn stack_limit(&self) -> u32 {
+        self.globals + 1 + CHECKS_ACCESS as u32
+    }
 }
 
 /// How much of the tape a call takes.
@@ -339,6 +370,15 @@ impl Body<'_> {
         self.access(op::I32_LOAD, 2, mailbox::TAPE_END);
         self.constant(u32::MAX);
         self.emit(&[op::I32_EQ, op::IF, NO_RESULT, op::UNREACHABLE, op::END]);
+    }
+
+    /// Stops the script if it just set its stack pointer lower than a job may. Nothing was
+    /// written there yet, and what it is set to says why it stopped. An address is never
+    /// below 0, but what is left after a very large array may be.
+    fn check_stack(&mut self, stack: u32) {
+        self.op(op::GLOBAL_GET, stack);
+        self.op(op::GLOBAL_GET, self.module.stack_limit());
+        self.emit(&[op::I32_LT_S, op::IF, NO_RESULT, op::UNREACHABLE, op::END]);
     }
 
     #[inline(never)]
@@ -909,8 +949,15 @@ impl Body<'_> {
                     self.emit(raw);
                 }
             }
-            op::GLOBAL_GET | op::GLOBAL_SET if immediates.u32()? >= self.module.globals => {
-                return refused("a global it does not have");
+            op::GLOBAL_GET | op::GLOBAL_SET => {
+                let global = immediates.u32()?;
+                if global >= self.module.globals {
+                    return refused("a global it does not have");
+                }
+                self.emit(raw);
+                if instruction == op::GLOBAL_SET && self.module.stack == Some(global) {
+                    self.check_stack(global);
+                }
             }
             op::LOCAL_GET | op::LOCAL_SET | op::LOCAL_TEE if immediates.u32()? >= self.locals => {
                 return refused("a local it does not have");
@@ -999,11 +1046,17 @@ fn vector_access_of(code: u32) -> (u32, Option<u8>) {
 }
 
 /// The globals the linker adds, for a memory that starts with so many pages.
-fn added_globals(pages: u32) -> Vec<u8> {
+fn added_globals(pages: u32, has_stack: bool) -> Vec<u8> {
     let mut out = vec![I32, 1, op::I32_CONST, 0, op::END];
     if CHECKS_ACCESS {
         out.extend([I64, 1, op::I64_CONST]);
         put_signed(&mut out, i64::from(pages) << 16);
+        out.push(op::END);
+    }
+    if has_stack {
+        // None is lower: what runs outside of jobs has a stack of the script's making.
+        out.extend([I32, 1, op::I32_CONST]);
+        put_signed(&mut out, i32::MIN.into());
         out.push(op::END);
     }
 
@@ -1146,19 +1199,23 @@ fn skip(code: &mut Reader<'_>, instruction: u8) -> Linked<()> {
 }
 
 /// The bodies of the module's functions, written anew, and those of
-/// [`REFUEL`] and [`UPDATE`], which calls `update`. After them is `place`, if there is one.
+/// [`REFUEL`] and [`UPDATE`], which calls `update`. After them is `place`, if there is one,
+/// and what runs `job` on a stack that has an end, if there is a stack.
 fn code(
     mut section: Reader<'_>,
     module: &Module,
     update: u32,
     place: Option<Vec<u8>>,
+    job: Option<u32>,
 ) -> Linked<Vec<u8>> {
     let count = section.u32()?;
     if count as usize != module.params.len() {
         return refused("a function without a body");
     }
     let mut out = Vec::with_capacity(section.0.len() * 3 / 2);
-    put(&mut out, count + 2 + u32::from(place.is_some()));
+    let stacked = module.stack.zip(job);
+    let added = 2 + u32::from(place.is_some()) + u32::from(stacked.is_some());
+    put(&mut out, count + added);
     for &params in &module.params {
         let len = section.u32()? as usize;
         let mut function = Reader(section.bytes(len)?);
@@ -1225,6 +1282,19 @@ fn code(
         put(&mut out, place.len() as u32);
         out.extend(place);
     }
+    if let Some((stack, job)) = stacked {
+        let mut body = vec![0, op::GLOBAL_GET];
+        put(&mut body, stack);
+        body.push(op::I32_CONST);
+        put_signed(&mut body, STACK_ROOM.into());
+        body.extend([op::I32_SUB, op::GLOBAL_SET]);
+        put(&mut body, module.stack_limit());
+        body.extend([op::LOCAL_GET, 0, op::CALL]);
+        put(&mut body, job);
+        body.push(op::END);
+        put(&mut out, body.len() as u32);
+        out.extend(body);
+    }
 
     Ok(out)
 }
@@ -1233,7 +1303,9 @@ fn code(
 /// by a function, also what that does.
 fn data(mut section: Reader<'_>, is_called: bool) -> Linked<(Vec<u8>, Vec<u8>)> {
     let mut out = Vec::with_capacity(section.0.len() + 16);
-    let mut place = vec![0];
+    // WAMR never lets a memory grow whose size no code asks for, and the stacks are to be
+    // after it.
+    let mut place = vec![0, op::MEMORY_SIZE, 0, op::DROP];
     let count = section.u32()?;
     put(&mut out, count);
     for nth in 0..count {
@@ -1323,19 +1395,121 @@ fn check_elements(mut section: Reader<'_>, functions: u32) -> Linked<()> {
     Ok(())
 }
 
-/// Reads the script's globals, which may start as a function. Answers those that change,
-/// and their types.
-fn check_globals(mut section: Reader<'_>, functions: u32) -> Linked<Vec<(u32, u8)>> {
+/// A global of the script's that may change.
+struct Changing {
+    index: u32,
+    ty: u8,
+    /// What it starts as, if that is one plain `i32`.
+    start: Option<i32>,
+}
+
+/// Reads the script's globals, which may start as a function. Answers those that change.
+fn check_globals(mut section: Reader<'_>, functions: u32) -> Linked<Vec<Changing>> {
     let mut changing = Vec::new();
-    for nth in 0..section.u32()? {
+    for index in 0..section.u32()? {
         let ty = types(&mut section, 1)?[0];
-        if section.byte()? != 0 {
-            changing.push((nth, ty));
-        }
+        let changes = section.byte()? != 0;
+        let mut start = Reader(section.0);
         constant(&mut section, functions)?;
+        if changes {
+            let number = match start.byte()? {
+                op::I32_CONST => Some(start.i32()?),
+                _ => None,
+            };
+            let start = number.filter(|_| start.byte() == Ok(op::END));
+            changing.push(Changing { index, ty, start });
+        }
     }
 
     Ok(changing)
+}
+
+/// Which global is the stack pointer of a script that has jobs, if it has one: two threads
+/// on one stack would write over each other.
+///
+/// No compiler says, unless told to export it. But each has a function make room in one way,
+/// `global.get`, `i32.const`, `i32.sub`, whatever it optimizes: always by a multiple of 16,
+/// from a start that is one too. Of those globals there has to be exactly one. A guess that
+/// is wrong would give each thread another value of something else.
+fn stack_pointer(
+    mut exported: Reader<'_>,
+    mut code: Reader<'_>,
+    changing: &[Changing],
+    pages: u32,
+) -> Linked<Option<u32>> {
+    for _ in 0..exported.u32()? {
+        let (name, kind) = (exported.name()?, exported.byte()?);
+        let index = exported.u32()?;
+        if (name, kind) == (STACK_POINTER, check::GLOBAL) {
+            return match changing.iter().find(|global| global.index == index) {
+                Some(global) if global.ty == I32 => Ok(Some(index)),
+                _ => refused("a stack pointer that is not a number"),
+            };
+        }
+    }
+
+    let (mut read, mut lowered) = (Vec::new(), Vec::new());
+    for _ in 0..code.u32()? {
+        let len = code.u32()? as usize;
+        let mut function = Reader(code.bytes(len)?);
+        for _ in 0..function.u32()? {
+            function.u32()?;
+            types(&mut function, 1)?;
+        }
+        // The global whose value is on the stack, and whether what may be taken from it is
+        // on top of that.
+        let mut top = None;
+        while !function.0.is_empty() {
+            let instruction = function.byte()?;
+            let mut immediates = Reader(function.0);
+            skip(&mut function, instruction)?;
+            top = match (instruction, top) {
+                (op::GLOBAL_GET, _) => {
+                    let global = immediates.u32()?;
+                    if !read.contains(&global) {
+                        read.push(global);
+                    }
+                    Some((global, false))
+                }
+                (op::LOCAL_TEE, Some((global, false))) => Some((global, false)),
+                (op::I32_CONST, Some((global, false))) => {
+                    let size = immediates.i32()?;
+                    (size > 0 && size % 16 == 0).then_some((global, true))
+                }
+                (op::I32_SUB, Some((global, true))) => {
+                    if !lowered.contains(&global) {
+                        lowered.push(global);
+                    }
+                    None
+                }
+                _ => None,
+            };
+        }
+    }
+    let may_be = |global: &&Changing| {
+        let is_within = |start| start > 0 && start % 16 == 0 && start as u32 <= pages << 16;
+        lowered.contains(&global.index) && global.start.is_some_and(is_within)
+    };
+    let mut found = changing
+        .iter()
+        .filter(|global| global.ty == I32)
+        .filter(may_be);
+
+    match (found.next(), found.next()) {
+        (Some(global), None) => Ok(Some(global.index)),
+        // One that nothing reads is no one's stack.
+        (None, _)
+            if !changing
+                .iter()
+                .any(|global| global.ty == I32 && read.contains(&global.index)) =>
+        {
+            Ok(None)
+        }
+        _ => refused(
+            "jobs, but not which global is its stack pointer: \
+             link it with `--export=__stack_pointer`",
+        ),
+    }
 }
 
 /// How little and how much of a memory or a table there is, `most` at most.
@@ -1384,20 +1558,20 @@ fn sections(wasm: &[u8]) -> Linked<Vec<(u8, &[u8])>> {
 /// as an export does, but by some names an engine would run one, or go by an
 /// address the linker moved.
 ///
-/// Answers also which function the script's `update` is.
+/// Answers also which functions the script's `update` and `job` are.
 fn exports(
     mut body: Reader<'_>,
     module: &Module,
     start: Option<u32>,
-    changing: &[(u32, u8)],
+    changing: &[Changing],
     is: impl Fn(u32, &[Num], Option<Num>) -> bool,
-) -> Linked<(Vec<u8>, u32)> {
+) -> Linked<(Vec<u8>, u32, Option<u32>)> {
     let functions = (module.imports.len() + module.params.len()) as u32;
     // How many there are, which is until the end of it.
     body.u32()?;
     let mut exported = Vec::new();
     let (mut initialize, mut init, mut update) = (None, None, None);
-    let (mut job, mut stack) = (None, None);
+    let mut job = None;
     while !body.0.is_empty() {
         let name = body.name()?;
         let kind = body.byte()?;
@@ -1424,7 +1598,6 @@ fn exports(
                 }
                 initialize = Some(index);
             }
-            (check::GLOBAL, _) if name == STACK_POINTER => stack = Some(index),
             _ => {}
         }
         let name = match kind {
@@ -1447,25 +1620,18 @@ fn exports(
     exported.extend(added);
     if module.has_jobs {
         let job = job.ok_or(ScriptError::MissingExport("work.job"))?;
-        exported.push((JOB.to_owned(), check::FUNC, job));
+        let stacked = module.stack.map(|_| functions + 3);
+        exported.push((JOB.to_owned(), check::FUNC, stacked.unwrap_or(job)));
         // Where only one instance runs any, it is not called.
         exported.push((PLACE.to_owned(), check::FUNC, functions + 2));
-        match stack.map(|stack| changing.contains(&(stack, I32))) {
-            Some(true) => exported.extend(stack.map(|at| (STACK.to_owned(), check::GLOBAL, at))),
-            Some(false) => return refused("a stack pointer that is not a number"),
-            // Two threads on one stack would write over each other.
-            None if changing.iter().any(|(_, ty)| *ty == I32) => {
-                return refused("jobs, but does not export its `__stack_pointer`");
-            }
-            None => {}
-        }
+        exported.extend((module.stack).map(|at| (STACK.to_owned(), check::GLOBAL, at)));
         if changing
             .iter()
-            .any(|(_, ty)| ![I32, I64, F32, F64].contains(ty))
+            .any(|global| ![I32, I64, F32, F64].contains(&global.ty))
         {
             return refused("jobs, and a global that is not a plain number");
         }
-        let own = changing.iter().map(|(at, _)| *at);
+        let own = changing.iter().map(|global| global.index);
         let bytes = CHECKS_ACCESS.then_some(module.globals + 1);
         for (nth, at) in own.chain(bytes).enumerate() {
             exported.push((kept(nth), check::GLOBAL, at));
@@ -1480,7 +1646,7 @@ fn exports(
     }
 
     let update = update.ok_or(ScriptError::MissingExport("lifecycle.update"))?;
-    Ok((out, update))
+    Ok((out, update, job))
 }
 
 /// Links `wasm`, a module that passed [`check::check`], as if no other thread had jobs.
@@ -1541,7 +1707,7 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
     for _ in 0..functions.u32()? {
         function_types.push(functions.u32()?);
     }
-    let params = function_types
+    let params: Vec<u32> = function_types
         .iter()
         .map(|&ty| Ok(signature(ty)?.params.len() as u32))
         .collect::<Linked<_>>()?;
@@ -1569,8 +1735,22 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
             return Err(ScriptError::MissingExport(REALLOC));
         }
     }
+    let functions = (imports.len() + params.len()) as u32;
+    let changing = check_globals(body(section::GLOBAL), functions)?;
+    let stack = if has_jobs {
+        let mut memory = body(section::MEMORY);
+        let pages = match memory.u32()? {
+            0 => 0,
+            _ => limits(&mut memory, MAX_PAGES)?[0],
+        };
+        let [exported, code] = [section::EXPORT, section::CODE].map(body);
+        stack_pointer(exported, code, &changing, pages)?
+    } else {
+        None
+    };
     let module = Module {
         realloc,
+        stack,
         globals: body(section::GLOBAL).u32()?,
         has_jobs,
         imports,
@@ -1588,16 +1768,14 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
     }
     let start = sections.iter().find(|(id, _)| *id == section::START);
     let start = start.map(|(_, body)| Reader(body).u32()).transpose()?;
-    let functions = (module.imports.len() + module.params.len()) as u32;
     if start.is_some_and(|start| start >= functions) {
         return refused("a function it does not have");
     }
     check_elements(body(section::ELEMENT), functions)?;
-    let changing = check_globals(body(section::GLOBAL), functions)?;
     // The types the linker adds are after the script's.
     let flush = signatures.len() as u32;
     let [refuel, updating] = [flush + 1, flush + 2];
-    let (exported, update) = exports(body(section::EXPORT), &module, start, &changing, is)?;
+    let (exported, update, job) = exports(body(section::EXPORT), &module, start, &changing, is)?;
     let imported = match sharing {
         Sharing::Imported { is_shared } if has_jobs => Some(is_shared),
         _ => None,
@@ -1621,14 +1799,15 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
     out.extend(&wasm[..HEADER]);
     let mut has_globals = false;
     let mut pages = 0;
-    let globals_added = 1 + u32::from(CHECKS_ACCESS);
+    let has_stack = module.stack.is_some();
+    let globals_added = 1 + u32::from(CHECKS_ACCESS) + u32::from(has_stack);
     for (id, body) in &sections {
         let mut body = Reader(body);
         if *id > section::GLOBAL && !has_globals {
             has_globals = true;
             let mut globals = Vec::new();
             put(&mut globals, globals_added);
-            globals.extend(added_globals(pages));
+            globals.extend(added_globals(pages, has_stack));
             put_section(&mut out, section::GLOBAL, &globals);
         }
         let mut linked = Vec::with_capacity(body.0.len() + 16);
@@ -1666,12 +1845,16 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
                 }
             }
             section::FUNCTION => {
-                put(&mut linked, body.u32()? + 2 + u32::from(has_jobs));
+                let added = 2 + u32::from(has_jobs) + u32::from(has_stack);
+                put(&mut linked, body.u32()? + added);
                 linked.extend(body.0);
                 put(&mut linked, refuel);
                 put(&mut linked, updating);
                 if has_jobs {
                     put(&mut linked, updating + 1);
+                }
+                if has_stack {
+                    put(&mut linked, refuel);
                 }
             }
             section::TABLE => {
@@ -1707,11 +1890,11 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
                 has_globals = true;
                 put(&mut linked, body.u32()? + globals_added);
                 linked.extend(body.0);
-                linked.extend(added_globals(pages));
+                linked.extend(added_globals(pages, has_stack));
             }
             section::EXPORT => linked.extend(&exported),
             section::START => continue,
-            section::CODE => linked = code(body, &module, update, place.take())?,
+            section::CODE => linked = code(body, &module, update, place.take(), job)?,
             section::DATA => linked.extend(&placed),
             _ => linked.extend(body.0),
         }

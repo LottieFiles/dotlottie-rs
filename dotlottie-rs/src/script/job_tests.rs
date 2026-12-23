@@ -221,7 +221,7 @@ fn a_job_deep_in_an_update_fits_on_a_small_thread() {
 }
 
 #[test]
-fn jobs_need_a_job_and_a_stack() {
+fn jobs_need_a_job() {
     let module = |more: &str| {
         let text = format!(
             r#"(module (import "dotlottie:script/jobs@0.1.0" "run" (func $run (param i32)))
@@ -234,8 +234,139 @@ fn jobs_need_a_job_and_a_stack() {
     let job = r#"(func (export "dotlottie:script/work@0.1.0#job") (param i32))"#;
     assert_eq!(module(""), Err(ScriptError::MissingExport("work.job")));
     assert_eq!(module(job), Ok(()));
-    let ran = module(&format!("{job} (global (mut i32) (i32.const 0))"));
-    assert!(matches!(ran, Err(ScriptError::Unsupported(_))), "{ran:?}");
+}
+
+/// What stops a job that needs more than its stack, wherever it runs. What is next to the
+/// stack is as it was.
+#[test]
+fn a_job_has_so_much_stack_and_no_more() {
+    // The first stack is after the 5 pages of the script. With one job there is no other.
+    const END: u32 = 5 << 16;
+    const ROOM: u32 = 65_536 - 128;
+    let over = Err(ScriptError::Trap(
+        "a job needs more than its 64 KiB of stack".into(),
+    ));
+    let _player = player();
+    // Takes so much, writes the `$below` bytes under it as a function that calls no other
+    // may, and a word `$at` bytes above.
+    let more = "(func $take (param $size i32) (param $below i32) (param $at i32) (local $to i32)
+            (global.set $stack (local.tee $to (i32.sub (global.get $stack) (local.get $size))))
+            (memory.fill (i32.sub (local.get $to) (local.get $below)) (i32.const 85) (local.get $below))
+            (i32.store (i32.add (local.get $to) (local.get $at)) (i32.const 0x55555555)))
+        (func $down (global.set $stack (i32.sub (global.get $stack) (i32.const 1024)))
+            (memory.fill (global.get $stack) (i32.const 85) (i32.const 1024))
+            (call $down))";
+    let take = |size: u32, below: u32, at: u32| {
+        format!("(call $take (i32.const {size}) (i32.const {below}) (i32.const {at}))")
+    };
+    let fits = take(ROOM, 128, 0);
+    for (job, is_over) in [
+        (fits.as_str(), false),
+        (&take(ROOM + 16, 128, 0), true),
+        // Past 0, from where the word would be back in what the script has.
+        (&take(10 << 20, 0, (10 << 20) - 200_000), true),
+        (&take(1 << 30, 0, (1 << 30) - 200_000), true),
+        ("(call $down)", true),
+    ] {
+        for (count, which) in [(1, 0), (64, 0), (64, 40)] {
+            let job = format!("(if (i32.eq (local.get $n) (i32.const {which})) (then {job}))");
+            let run = format!("(call $run (i32.const {count}))");
+            let mut script = load(&script(more, &job, &run)).unwrap();
+            let ran = script.update(0.0);
+            let wanted = if is_over { over.clone() } else { Ok(()) };
+            assert_eq!(ran.map(drop), wanted, "{job}");
+            // The script has nothing but zeros.
+            let own = (0..END).step_by(4);
+            let written = own
+                .filter(|&at| script.vm.read(at) != 0)
+                .collect::<Vec<_>>();
+            assert!(written.is_empty(), "{job}: {written:?}");
+            if count == 1 {
+                let lowest = if is_over && !job.contains("down") {
+                    0
+                } else {
+                    0x5555_5555
+                };
+                let lowest_at = END + if is_over { 1024 } else { 0 };
+                assert_eq!(script.vm.read(lowest_at), lowest, "{job}");
+            }
+        }
+    }
+}
+
+/// Outside of jobs a script has the stack it was linked with, as large as that is.
+#[test]
+fn a_script_with_jobs_has_its_own_stack_besides() {
+    let more = "(global $deep (mut i32) (i32.const 0))";
+    let body = "(global.set $stack (i32.sub (global.get $stack) (i32.const 49984)))
+        (i32.store (global.get $stack) (i32.const 7))
+        (call $run (i32.const 64))
+        (i32.store (i32.const 60000) (i32.load (global.get $stack)))
+        (global.set $stack (i32.add (global.get $stack) (i32.const 49984)))";
+    // Had a job gone on below that, it would be past 0.
+    let job = "(global.set $stack (i32.sub (global.get $stack) (i32.const 4096)))
+        (i32.store (global.get $stack) (i32.const 9))";
+    assert_eq!(run(more, job, body, 3), Ok(7));
+}
+
+#[test]
+fn the_stack_pointer_is_found() {
+    let linked = |more: &str, body: &str| {
+        let text = format!(
+            r#"(module (import "dotlottie:script/jobs@0.1.0" "run" (func $run (param i32)))
+            (memory (export "memory") 2) {more}
+            (func (export "dotlottie:script/work@0.1.0#job") (param i32))
+            (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32))
+            (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32)
+                (local $a i32) {body}))"#
+        );
+        let script = link_for(&wat::parse_str(text).unwrap(), Sharing::Lent)?;
+        // Which of the script's globals it is: the byte after the name and the kind.
+        let name = super::link::STACK.as_bytes();
+        let at = script.code.windows(name.len()).position(|at| at == name);
+        Ok(at.map(|at| script.code[at + name.len() + 1]))
+    };
+    let stack = "(global $s (mut i32) (i32.const 66560))";
+    let other = "(global $o (mut i32) (i32.const 1024))";
+    // What `clang` and `rustc` write, optimized or not, and for aligned variables.
+    let frame = "global.get $s i32.const 112 i32.sub local.tee $a global.set $s";
+    for body in [
+        frame,
+        "global.get $s i32.const 288 i32.sub local.set $a local.get $a global.set $s",
+        "global.get $s local.tee $a i32.const 128 i32.sub i32.const -64 i32.and global.set $s",
+        "global.get $s i32.const 96 i32.sub local.tee $a i32.load drop",
+    ] {
+        assert_eq!(linked(stack, body), Ok(Some(0)), "{body}");
+        let both = format!("{other} {stack}");
+        assert_eq!(linked(&both, body), Ok(Some(1)), "{body}");
+    }
+    assert_eq!(linked("", ""), Ok(None));
+    // One that is only there.
+    assert_eq!(linked(stack, ""), Ok(None));
+    assert_eq!(linked(stack, "i32.const 8 global.set $s"), Ok(None));
+
+    // It is not guessed: a heap that grows up, a count, what starts elsewhere, or two.
+    let both = format!("{stack} {other}");
+    let two = format!("{frame} {}", frame.replace("$s", "$o"));
+    for (more, body) in [
+        (stack, "global.get $s i32.const 112 i32.add global.set $s"),
+        (stack, "global.get $s i32.const 1 i32.sub global.set $s"),
+        (stack, "global.get $s i32.const -16 i32.sub global.set $s"),
+        (stack, "global.get $s global.set $s"),
+        ("(global $s (mut i32) (i32.const 0))", frame),
+        ("(global $s (mut i32) (i32.const 1000))", frame),
+        ("(global $s (mut i32) (i32.const 131088))", frame),
+        (&both, &two),
+    ] {
+        let ran = linked(more, body);
+        assert!(
+            matches!(ran, Err(ScriptError::Unsupported(why)) if why.contains("--export=__stack_pointer")),
+            "{more} {body}: {ran:?}"
+        );
+    }
+    // A script that says is not doubted.
+    let told = format!(r#"{both} (export "__stack_pointer" (global $o))"#);
+    assert_eq!(linked(&told, &two), Ok(Some(1)));
 }
 
 /// One that has none is the same module, wherever its memory would be from.

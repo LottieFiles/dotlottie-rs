@@ -13,9 +13,13 @@ onmessage = ({ data: { module, memory, control, index } }) => {
   for (let global; (global = exports[`dotlottie:global:${globals.length}`]); )
     globals.push([global, typeof global.value === 'bigint' ? wide : numbers]);
 
+  // As `stack_top` and `STACK_ROOM` in `link.rs`.
+  const top = () => ints[STACKS] + (index + 1) * 65536;
+  const isOver = () => stack && stack.value < top() - (65536 - 128);
+
   const run = (nth) => {
     globals.forEach(([global, from], at) => (global.value = from[at]));
-    if (stack) stack.value = ints[STACKS] + index * 65536;
+    if (stack) stack.value = top();
     const left = ints[FUEL] - 16 * Atomics.load(ints, SPENT);
     fuel.value = left;
     if (left < 0) throw new Error();
@@ -37,7 +41,7 @@ onmessage = ({ data: { module, memory, control, index } }) => {
       try {
         run(ints[COUNT] - left);
       } catch (error) {
-        if (Atomics.compareExchange(ints, FAILED, 0, fuel.value < 0 ? 1 : 2) === 0) {
+        if (Atomics.compareExchange(ints, FAILED, 0, fuel.value < 0 ? 1 : isOver() ? 4 : 2) === 0) {
           const words = new TextEncoder().encode(`${error.message}`).slice(0, 128);
           said.set(words);
           ints[SAID] = words.length;

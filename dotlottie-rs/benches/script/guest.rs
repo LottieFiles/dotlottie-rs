@@ -170,10 +170,7 @@ pub fn effect(name: &str) -> Vec<u8> {
         .arg(root.join("../dotlottie-script/rust/Cargo.toml"))
         .arg("--target-dir")
         .arg(&target)
-        .env(
-            "RUSTFLAGS",
-            "-Ctarget-feature=+simd128 -Clink-arg=--export=__stack_pointer",
-        )
+        .env("RUSTFLAGS", "-Ctarget-feature=+simd128")
         .status()
         .expect("cargo runs");
     assert!(status.success(), "the effect builds");

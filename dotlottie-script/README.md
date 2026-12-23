@@ -150,16 +150,12 @@ parallel(&mut self.dots, |nth, dot| dot.step(nth, delta));
 does the closure with every item, on all the cores the player may use, and goes on once all
 are done. The closure reads what it likes and writes its own item. It may not allocate, nor
 call the player: gather what the items came to, and draw it after. [`lava`](rust/examples/lava.rs)
-does so with the rows of a picture. Each thread needs a stack of its own, so such a script
-is linked with one flag more:
+does so with the rows of a picture. Such a script is built as any other.
 
-    RUSTFLAGS="-Ctarget-feature=+simd128 -Clink-arg=--export=__stack_pointer" cargo build …
-
-The closure has 64 KiB of stack, whatever the script has: on a thread of its own, a local
-array larger than that writes over other memory, and nothing says so. Keep large buffers in
-the script and not on the stack. Within that the result is the same on any number of cores,
-one included, which is what there is on macOS and on a web page that is not cross-origin
-isolated.
+The closure has 64 KiB of stack, whatever the script has. One that needs more stops the
+script, on any core: keep large buffers in the script and not on the stack. The result is
+the same on any number of cores, one included, which is what there is on a web page that is
+not cross-origin isolated.
 
 ## In C
 
@@ -174,7 +170,12 @@ Inputs are found by `dl_inputs_find`. A script that reads a text or a list has t
 they go, once and outside of all functions: `DL_ROOM(4096)`, for up to 4,096 bytes. Each that
 is read writes over the last.
 
-With jobs (`DL_JOB` and `dl_jobs_run`), add `-Wl,--export=__stack_pointer`.
+Jobs are `DL_JOB` and `dl_jobs_run`. If a script brings a `malloc`, a job may not call it:
+one that knows nothing of threads gives two jobs the same memory, and nothing says so.
+
+A player finds the stack pointer of a script that has jobs by how `clang` and `rustc` use
+it. If it says that it cannot, as it may of another compiler, add
+`-Wl,--export=__stack_pointer`.
 
 The clang that comes with Xcode makes no WebAssembly. That of Homebrew's `llvm` does.
 

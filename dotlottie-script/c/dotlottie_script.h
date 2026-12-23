@@ -235,9 +235,9 @@ DL_IMPORT("animation", "is-complete") bool dl_animation_is_complete(dl_node n);
 
 /* effects, of groups */
 // Has DL_JOB called with each number below `count`, on any thread, and goes on once all
-// are done. A job may write what no other reads or writes, and call none of these. Link
-// with -Wl,--export=__stack_pointer, as each thread has a stack of its own. That is 64 KiB:
-// a job that needs more writes over other memory, and nothing says so.
+// are done. A job may write what no other reads or writes, and call none of these, nor a
+// malloc that knows nothing of threads. It has 64 KiB of stack: one that needs more stops
+// the script.
 DL_IMPORT("jobs", "run") void dl_jobs_run(uint32_t count);
 
 DL_IMPORT("effects", "clear") void dl_effects_clear(dl_node n);

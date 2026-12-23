@@ -13,8 +13,13 @@ use js_sys::{
 use wasm_bindgen::prelude::*;
 
 use super::{export, said, uncompiled};
+use crate::scene::Refused;
 use crate::script::{
-    link::{kept, FLUSH, FUEL, JOB, MAX_LANES, MEMORY, STACK_PAGES},
+    host::NO_STACKS,
+    link::{
+        kept, out_of_stack, stack_overflow, stack_top, FLUSH, FUEL, JOB, MAX_LANES, MEMORY, STACK,
+        STACK_PAGES,
+    },
     mailbox, ScriptError,
 };
 
@@ -55,7 +60,7 @@ const LANE: &str = include_str!("lane.js");
 const TICKET: u32 = 0;
 const COUNT: u32 = 1;
 const DONE: u32 = 2;
-/// Whether a job failed: 1 for fuel, 2 in a worker, 3 here.
+/// Whether a job failed: 1 for fuel, 2 in a worker, 3 here, 4 in a worker for its stack.
 const FAILED: u32 = 3;
 /// The fuel there was.
 const LEFT: u32 = 4;
@@ -107,6 +112,10 @@ pub(super) struct Lanes {
     memory: Memory,
     module: Module,
     round: i32,
+    /// The stack pointer of the instance here.
+    stack: Option<Global>,
+    /// Where the stacks of the threads are, for `stack_top`, once there are any.
+    stacks: Option<u32>,
     workers: Vec<Worker>,
     _flush: Closure<dyn Fn() -> i32>,
 }
@@ -154,9 +163,26 @@ impl Lanes {
             memory,
             module,
             round: 0,
+            stack: Reflect::get(&own, &STACK.into())
+                .ok()
+                .and_then(|stack| stack.dyn_into().ok()),
+            stacks: None,
             workers: Vec::new(),
             _flush: refuse,
         })
+    }
+
+    /// Has the stacks of all threads after what the script has of memory.
+    pub(super) fn place(&mut self) -> Result<(), Refused> {
+        if self.stacks.is_some() {
+            return Ok(());
+        }
+        let lanes = if self.control.is_some() { MAX_LANES } else { 1 };
+        let growing: &Growing = self.memory.unchecked_ref();
+        let pages = growing.grow(lanes * STACK_PAGES).map_err(|_| NO_STACKS)?;
+        self.stacks = Some((pages << 16) - mailbox::SIZE);
+
+        Ok(())
     }
 
     /// Starts the workers. Where one cannot be, there are fewer. They begin once the page
@@ -165,10 +191,7 @@ impl Lanes {
         let Some(control) = &self.control else {
             return Ok(());
         };
-        let growing: &Growing = self.memory.unchecked_ref();
-        // What the script has of memory is below, so nothing of it is there.
-        let pages = growing.grow(MAX_LANES * STACK_PAGES)?;
-        let stacks = (pages << 16) - mailbox::SIZE;
+        let stacks = self.stacks.unwrap_or_default();
         control.ints.set_index(STACKS, stacks as i32);
         let url = lane_url()?;
         let navigator = Reflect::get(&js_sys::global(), &"navigator".into())?;
@@ -197,6 +220,10 @@ impl Lanes {
         for (from, own) in &self.globals {
             own.set_value(&from.value());
         }
+        let top = stack_top(self.stacks.unwrap_or_default(), 0);
+        if let Some(stack) = &self.stack {
+            stack.set_value(&top.into());
+        }
         self.fuel.set_value(&fuel.into());
         let ran = self.job.call1(&JsValue::UNDEFINED, &nth.into());
         let left = self.fuel.value().as_f64().unwrap_or(-1.0) as i32;
@@ -204,7 +231,11 @@ impl Lanes {
         match ran {
             Ok(_) => Ok(left),
             Err(_) if left < 0 => Err(ScriptError::OutOfFuel),
-            Err(thrown) => Err(ScriptError::Trap(said(&thrown))),
+            Err(thrown) => {
+                let stack = self.stack.as_ref().and_then(|at| at.value().as_f64());
+                let overflow = stack.and_then(|stack| stack_overflow(stack as i32 as u32, top));
+                Err(overflow.unwrap_or_else(|| ScriptError::Trap(said(&thrown))))
+            }
         }
     }
 
@@ -299,6 +330,7 @@ impl Lanes {
                 Ok(left.max(0) as i32)
             }
             1 => Err(ScriptError::OutOfFuel),
+            4 => Err(out_of_stack()),
             _ => {
                 let len = ints.get_index(SAID) as u32;
                 let words = Uint8Array::new_with_byte_offset_and_length(&control.buffer, 32, len);

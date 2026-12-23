@@ -35,7 +35,7 @@ pub(super) struct Round {
     /// What the jobs may use between them.
     pub(super) fuel: i32,
     pub(super) globals: Globals,
-    /// Where the stacks of all threads but the one that asked are.
+    /// Where the stacks of the threads are, for `stack_top`.
     pub(super) stacks: u32,
 }
 
@@ -162,6 +162,7 @@ impl Shared {
 }
 
 pub(super) struct Lanes {
+    has_started: bool,
     own: Lane,
     round: u32,
     seed: Seed,
@@ -179,6 +180,7 @@ impl Lanes {
         };
 
         Ok(Self {
+            has_started: false,
             own: Lane::new(&seed, 0)?,
             round: 0,
             seed,
@@ -196,11 +198,21 @@ impl Lanes {
         })
     }
 
-    /// Starts the other threads, whose stacks are at `stacks`. Where one cannot be, there
-    /// are fewer.
-    pub(super) fn start(&mut self, stacks: u32) {
+    /// Whether it was said where the stacks are.
+    pub(super) fn has_stacks(&self) -> bool {
+        // SAFETY: it is written only by `place`, which has this to itself.
+        unsafe { (*self.shared.round.get()).stacks != 0 }
+    }
+
+    /// Has the stacks of all threads at `stacks`.
+    pub(super) fn place(&mut self, stacks: u32) {
         // SAFETY: there was no round, and no thread to read it.
         unsafe { (*self.shared.round.get()).stacks = stacks };
+    }
+
+    /// Starts the other threads. Where one cannot be, there are fewer.
+    fn start(&mut self) {
+        self.has_started = true;
         let cores = thread::available_parallelism().map_or(1, |cores| cores.get() as u32);
         #[cfg(feature = "script-bench")]
         let cores = cores.min(LANES.load(Ordering::Relaxed));
@@ -230,6 +242,9 @@ impl Lanes {
     ) -> Result<i32, ScriptError> {
         if count == 0 {
             return Ok(fuel);
+        }
+        if count > 1 && !self.has_started {
+            self.start();
         }
         let shared = &*self.shared;
         // SAFETY: every job of the round before is done.

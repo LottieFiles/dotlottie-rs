@@ -8,6 +8,8 @@ use super::mailbox::{MAX_ANSWER, MAX_IDS};
 use crate::scene::{finite, Along, Effect, Kind, Refused, Scene, TOO_MANY};
 use crate::sound::Sounds;
 
+#[cfg_attr(script_jsc, allow(dead_code))]
+pub(crate) const NO_STACKS: Refused = "jobs, for whose stacks there is no memory";
 pub(crate) const OUTSIDE: Refused = "an address outside the script's memory";
 const NO_INPUTS: Refused = "an input, and has none";
 const CUT: Refused = "a tape that ends early";

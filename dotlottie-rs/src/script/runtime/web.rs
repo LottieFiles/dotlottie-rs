@@ -138,6 +138,8 @@ struct Shared {
 impl Shared {
     fn run_jobs(&mut self, count: u32) -> Result<(), Refused> {
         let lanes = self.lanes.as_mut().ok_or("jobs, and has none")?;
+        lanes.place()?;
+        self.bytes.refresh();
         let words = &self.bytes.words;
         // See `close` in `host.rs`.
         let ids = words.get_index(IDS_LEN / 4);

@@ -338,7 +338,8 @@ interface jobs {
   // on any thread, and goes on once all are done. A job sees the script's memory as it
   // is. It may write what no other job reads or writes, and call nothing of the player's,
   // nor have the memory grow: that stops the script. Globals, but for memory, are for each
-  // job as they were here, and what a job sets them to is gone after it.
+  // job as they were here, and what a job sets them to is gone after it. It has a stack of
+  // its own, of 64 KiB, and one that needs more stops the script.
   run: func(count: u32);
 }
 
@@ -353,8 +354,7 @@ world script {
   export lifecycle;
 }
 
-// One that has jobs. It exports its `__stack_pointer`, if it has one: each thread is
-// given a stack of 64 KiB, and a job that needs more writes over other memory.
+// One that has jobs.
 world script-with-jobs {
   include script;
   import jobs;

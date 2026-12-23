@@ -2,7 +2,7 @@
 //! nothing and waits for nothing there: it would be heard.
 
 use std::sync::{
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicU32, AtomicUsize, Ordering},
     mpsc::Receiver,
     Arc,
 };
@@ -27,6 +27,8 @@ pub(super) struct Shared {
     pub(super) volume: AtomicU32,
     /// How many records were taken.
     pub(super) taken: AtomicU32,
+    /// How many samples of the script's were freed, since it last looked.
+    pub(super) freed: AtomicUsize,
     /// One of those below.
     pub(super) device: AtomicU32,
 }
@@ -47,6 +49,16 @@ pub(super) struct Whole {
 pub(super) enum Samples {
     Mono(Vec<[f32; 1]>),
     Stereo(Vec<[f32; 2]>),
+}
+
+impl Samples {
+    /// How many there are, of both channels together.
+    pub(super) fn count(&self) -> usize {
+        match self {
+            Self::Mono(all) => all.len(),
+            Self::Stereo(all) => 2 * all.len(),
+        }
+    }
 }
 
 /// A long sound as it is decoded, a second ahead of what is heard, round after round. One
@@ -540,6 +552,7 @@ impl Mixing {
             beat: AtomicU32::new(0),
             volume: AtomicU32::new(1.0_f32.to_bits()),
             taken: AtomicU32::new(0),
+            freed: AtomicUsize::new(0),
             device: AtomicU32::new(OPEN),
         });
         let (tell, records) = std::sync::mpsc::sync_channel(MAX_PLAYING);
@@ -604,6 +617,7 @@ mod tests {
                 beat: AtomicU32::new(0),
                 volume: AtomicU32::new(1.0_f32.to_bits()),
                 taken: AtomicU32::new(0),
+                freed: AtomicUsize::new(0),
                 device: AtomicU32::new(OPEN),
             });
             let mut mixer = Mixer::new(told, heard, shared.clone(), RATE);

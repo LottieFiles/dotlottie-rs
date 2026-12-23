@@ -5,7 +5,7 @@ use std::{
     io::Cursor,
     num::NonZero,
     sync::{
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicU32, AtomicUsize, Ordering},
         mpsc::{
             channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError,
         },
@@ -56,6 +56,8 @@ pub(crate) struct Output {
     shared: Arc<Shared>,
     /// The long sounds.
     long: Vec<u32>,
+    /// How many samples of the script's are to be freed.
+    leaving: usize,
 }
 
 impl Output {
@@ -66,9 +68,11 @@ impl Output {
                 beat: AtomicU32::new(0),
                 volume: AtomicU32::new(volume.to_bits()),
                 taken: AtomicU32::new(0),
+                freed: AtomicUsize::new(0),
                 device: AtomicU32::new(OPENING),
             }),
             long: Vec::new(),
+            leaving: 0,
         }
     }
 
@@ -98,7 +102,9 @@ impl Output {
                 sent: 0,
             }
         });
-        let _ = open.jobs.send(job);
+        if open.jobs.send(job).is_err() {
+            shared.device.store(NONE, Ordering::Release);
+        }
     }
 
     pub(crate) fn add_file(&mut self, sound: u32, data: Vec<u8>, info: Info) {
@@ -119,9 +125,23 @@ impl Output {
         self.send(Job::Samples(sound, Whole { rate, samples }));
     }
 
-    pub(crate) fn remove(&mut self, sound: u32) {
+    pub(crate) fn remove(&mut self, sound: u32, samples: usize) {
         self.long.retain(|long| *long != sound);
+        self.leaving += samples;
         self.send(Job::Remove(sound));
+    }
+
+    /// How many samples of the script's it no longer has, of those it was told to remove.
+    /// Until then they are in the way of others: the thread that has them may be behind.
+    pub(crate) fn freed(&mut self) -> usize {
+        // Without a device that thread is gone, with all it had.
+        let freed = match self.shared.device.load(Ordering::Acquire) {
+            NONE => self.leaving,
+            _ => self.shared.freed.swap(0, Ordering::Relaxed),
+        };
+        self.leaving -= freed;
+
+        freed
     }
 
     /// Called once a frame while anything plays, also when none of it is new. Whether it is
@@ -378,9 +398,13 @@ fn run(jobs: &Receiver<Job>, records: Receiver<Record>, shared: Arc<Shared>) {
         block: [[0.0; 2]; BLOCK],
         taken: 2 * BLOCK,
     });
-    if !now(OPEN) {
-        return;
+    if now(OPEN) {
+        serve(jobs, &news, &shared);
     }
+}
+
+/// Decodes for the mixer until the script is gone.
+fn serve(jobs: &Receiver<Job>, news: &SyncSender<News>, shared: &Shared) {
     // By its number each. What the mixer has too is kept until it has not, as the last to
     // have it frees it.
     let mut wholes: Vec<(u32, Arc<Whole>)> = Vec::new();
@@ -397,7 +421,7 @@ fn run(jobs: &Receiver<Job>, records: Receiver<Record>, shared: Arc<Shared>) {
         let mut add = |sound: u32, whole: Whole| {
             let whole = Arc::new(whole);
             wholes.push((sound, whole.clone()));
-            tell(&news, &shared, News::Sound(sound, whole))
+            tell(news, shared, News::Sound(sound, whole))
         };
         let is_heard = match job {
             Err(RecvTimeoutError::Disconnected) => return,
@@ -417,7 +441,7 @@ fn run(jobs: &Receiver<Job>, records: Receiver<Record>, shared: Arc<Shared>) {
                 if let Some(at) = wholes.iter().position(|(known, _)| *known == sound) {
                     leaving.push(wholes.swap_remove(at).1);
                 }
-                tell(&news, &shared, News::Gone(sound))
+                tell(news, shared, News::Gone(sound))
             }
             Ok(Job::Start { sound, tag, from }) => {
                 let long = longs.iter().find(|(long, ..)| *long == sound);
@@ -426,14 +450,21 @@ fn run(jobs: &Receiver<Job>, records: Receiver<Record>, shared: Arc<Shared>) {
                     stream.fill();
                     let pipe = News::Pipe(tag, stream.pipe.clone());
                     streams.push(stream);
-                    tell(&news, &shared, pipe)
+                    tell(news, shared, pipe)
                 })
             }
         };
         if !is_heard {
             return;
         }
-        leaving.retain(|whole| Arc::strong_count(whole) > 1);
+        leaving.retain(|whole| {
+            let is_heard = Arc::strong_count(whole) > 1;
+            if !is_heard {
+                let count = whole.samples.count();
+                shared.freed.fetch_add(count, Ordering::Relaxed);
+            }
+            is_heard
+        });
         streams.retain_mut(|stream| {
             let is_wanted = Arc::strong_count(&stream.pipe) > 1;
             if is_wanted {
@@ -446,7 +477,10 @@ fn run(jobs: &Receiver<Job>, records: Receiver<Record>, shared: Arc<Shared>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::Glide, *};
+    use super::{
+        super::{Glide, LOOPING},
+        *,
+    };
 
     /// How far samples are on average from what they were encoded from: a wave that starts at
     /// zero, and that the encoder made softer by a 20th.
@@ -477,21 +511,187 @@ mod tests {
         assert!(left < 0.005 && right < 0.005, "{left} {right}");
     }
 
+    /// A WAV of 8,000 frames in a second, of one channel.
+    fn wav(kind: u16, bits: u16, data: &[u8]) -> Vec<u8> {
+        let mut file = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0".to_vec();
+        let width = u32::from(bits / 8);
+        file.extend([kind, 1].iter().flat_map(|half| half.to_le_bytes()));
+        let rates = [8_000, 8_000 * width];
+        file.extend(rates.iter().flat_map(|word| word.to_le_bytes()));
+        file.extend([bits / 8, bits].iter().flat_map(|half| half.to_le_bytes()));
+        file.extend(b"data");
+        file.extend((data.len() as u32).to_le_bytes());
+        file.extend(data);
+        file
+    }
+
+    /// Frames of a sound that is decoded as it plays. Each is how far in it is, of 1.
+    const LONG: usize = 84_000;
+
+    fn long() -> Vec<u8> {
+        let all = (0..LONG).flat_map(|nth| (nth as f32 / LONG as f32).to_le_bytes());
+        wav(3, 32, &all.collect::<Vec<u8>>())
+    }
+
+    fn start(slot: u32, bits: u32, position: f32) -> Record {
+        Record {
+            bits: slot | STARTED | bits,
+            sound: slot,
+            tag: slot,
+            delay: 0.0,
+            position,
+            volume: Glide::ONE,
+            speed: Glide::ONE,
+        }
+    }
+
+    /// All there is but the device: what it would ask for is asked for here.
+    struct Rig {
+        output: Output,
+        mixer: Mixer,
+        /// Frames that were heard.
+        heard: usize,
+    }
+
+    impl Rig {
+        fn new(rate: u32) -> Self {
+            let mut output = Output::new(1.0);
+            let shared = output.shared.clone();
+            shared.device.store(OPEN, Ordering::Release);
+            let (jobs, to_do) = channel();
+            let (records, told) = sync_channel(MAX_RECORDS);
+            let (news, new) = sync_channel(MAX_NEWS);
+            let mixer = Mixer::new(told, new, shared.clone(), rate);
+            thread::spawn(move || serve(&to_do, &news, &shared));
+            output.open = Some(Open {
+                jobs,
+                records,
+                sent: 0,
+            });
+
+            Self {
+                output,
+                mixer,
+                heard: 0,
+            }
+        }
+
+        fn block(&mut self) -> [[f32; 2]; BLOCK] {
+            let mut block = [[0.0; 2]; BLOCK];
+            assert!(!self.output.play(&[]));
+            self.mixer.render(&mut block);
+            self.heard += BLOCK;
+            block
+        }
+
+        /// Goes on until something is heard, and then to where it no longer fades in.
+        fn wait(&mut self) {
+            let start = std::time::Instant::now();
+            while self.block() == [[0.0; 2]; BLOCK] {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                thread::sleep(Duration::from_millis(5));
+            }
+            self.block();
+        }
+    }
+
+    #[test]
+    fn a_short_file_is_heard_as_it_is() {
+        let data = include_bytes!("../../assets/audio/two_tones.mp3").to_vec();
+        let info = Info::of(&data).unwrap();
+        let Samples::Stereo(all) = whole(&data[..].into(), &info).unwrap().samples else {
+            panic!("one channel of two");
+        };
+        let mut rig = Rig::new(info.rate);
+        rig.output.add_file(0, data, info);
+        rig.output.play(&[start(0, LOOPING, 0.0)]);
+        rig.wait();
+        for _ in 0..200 {
+            let first = rig.heard;
+            for (nth, frame) in rig.block().iter().enumerate() {
+                let is = all[(first + nth) % all.len()];
+                let off = (frame[0] - is[0]).abs().max((frame[1] - is[1]).abs());
+                assert!(off < 1e-3, "{first} {nth}: {frame:?} {is:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_file_is_heard_past_its_end_and_after_a_pause() {
+        let mut rig = Rig::new(8_000);
+        let data = long();
+        let info = Info::of(&data).unwrap();
+        assert!(info.seconds() > MAX_WHOLE);
+        rig.output.add_file(0, data, info);
+        // A quarter of a second before it ends.
+        let from = LONG - 2_000;
+        let record = start(0, LOOPING, from as f32 / 8_000.0);
+        rig.output.play(&[record]);
+        rig.wait();
+        let of = |frame: [f32; 2]| (frame[0] * LONG as f32).round() as usize;
+        for round in 0..3 {
+            // Less than the pipe has, and all of them more.
+            for _ in 0..40 {
+                let first = from + rig.heard;
+                for (nth, frame) in rig.block().into_iter().enumerate() {
+                    assert_eq!(of(frame), (first + nth) % LONG, "{round}");
+                }
+            }
+            thread::sleep(4 * FILLS);
+        }
+
+        let last = of(rig.block()[BLOCK - 1]);
+        let bits = LOOPING | super::super::PAUSED;
+        rig.output.play(&[Record { bits, ..record }]);
+        rig.block();
+        assert_eq!(rig.block(), [[0.0; 2]; BLOCK]);
+        let bits = LOOPING;
+        rig.output.play(&[Record { bits, ..record }]);
+        rig.block();
+        // It went on only as it faded: a block at most, and the one that it came back in.
+        let next = of(rig.block()[0]);
+        assert!(
+            (last + 1..last + 2 * BLOCK + 2).contains(&next),
+            "{last} {next}"
+        );
+    }
+
+    #[test]
+    fn samples_count_until_they_are_freed() {
+        let mut rig = Rig::new(8_000);
+        rig.output.add_samples(0, &[0.5; 9_000], 8_000, true);
+        rig.output.play(&[start(0, LOOPING, 0.0)]);
+        rig.wait();
+        // What plays keeps them.
+        rig.output.remove(0, 9_000);
+        thread::sleep(4 * FILLS);
+        rig.block();
+        assert_eq!(rig.output.freed(), 0);
+        let stopped = super::super::STOPPING;
+        rig.output.play(&[Record {
+            bits: stopped,
+            ..start(0, 0, 0.0)
+        }]);
+        let start = std::time::Instant::now();
+        let mut freed = 0;
+        while freed == 0 {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            rig.block();
+            thread::sleep(Duration::from_millis(5));
+            freed = rig.output.freed();
+        }
+        assert_eq!((freed, rig.output.leaving), (9_000, 0));
+
+        // Without a device no one has them.
+        let mut output = Output::new(0.0);
+        output.shared.device.store(NONE, Ordering::Release);
+        output.leaving = 5;
+        assert_eq!((output.freed(), output.freed()), (5, 0));
+    }
+
     #[test]
     fn a_wav_of_any_width_is_the_same() {
         let sound = [0.0, 0.5, -0.5, 0.25, -1.0, 0.75_f32];
-        let file = |kind: u16, bits: u16, data: &[u8]| {
-            let mut file = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0".to_vec();
-            let width = u32::from(bits / 8);
-            file.extend([kind, 1].iter().flat_map(|half| half.to_le_bytes()));
-            let rates = [8_000, 8_000 * width];
-            file.extend(rates.iter().flat_map(|word| word.to_le_bytes()));
-            file.extend([bits / 8, bits].iter().flat_map(|half| half.to_le_bytes()));
-            file.extend(b"data");
-            file.extend((data.len() as u32).to_le_bytes());
-            file.extend(data);
-            Arc::<[u8]>::from(file)
-        };
         let whole_of = |bits: u32| {
             let scale = (1_i64 << (bits - 1)) as f64;
             let one = move |of: &f32| {
@@ -503,10 +703,11 @@ mod tests {
         };
         let floats: Vec<u8> = sound.iter().flat_map(|of| of.to_le_bytes()).collect();
         let mut files: Vec<_> = [8, 16, 24, 32]
-            .map(|bits| file(1, bits as u16, &whole_of(bits)))
+            .map(|bits| wav(1, bits as u16, &whole_of(bits)))
             .into();
-        files.push(file(3, 32, &floats));
+        files.push(wav(3, 32, &floats));
         for file in files {
+            let file: Arc<[u8]> = file.into();
             let info = Info::of(&file).unwrap();
             let decoded: Vec<f32> = Decoding::new(&file, &info).unwrap().collect();
             assert_eq!(decoded, sound, "{:?}", info.format);
@@ -540,20 +741,13 @@ mod tests {
         };
         let mut output = Output::new(0.0);
         output.add_samples(0, &[0.5; 8_000], 8_000, false);
-        output.add_samples(1, &[0.5; 8_000], 8_000, false);
+        let data = long();
+        let info = Info::of(&data).unwrap();
+        output.add_file(1, data, info);
         wait("it opens", &mut || !output.play(&[]));
         let shared = output.shared.clone();
         assert_eq!(shared.device.load(Ordering::Acquire), OPEN);
-        let records = [0, 1].map(|slot| Record {
-            bits: slot | STARTED,
-            sound: slot,
-            tag: slot,
-            delay: 0.0,
-            position: 0.0,
-            volume: Glide::ONE,
-            speed: Glide::ONE,
-        });
-        output.play(&records);
+        output.play(&[0, 1].map(|slot| start(slot, 0, 0.0)));
         wait("it takes them", &mut || {
             output.play(&[]);
             shared.taken.load(Ordering::Acquire) == 2
@@ -574,7 +768,7 @@ mod tests {
             output.play(&[]);
             assert!(output.has_room());
         }
-        output.remove(0);
+        output.remove(0, 8_000);
         drop(output);
         assert!(start.elapsed() < Duration::from_millis(500));
     }

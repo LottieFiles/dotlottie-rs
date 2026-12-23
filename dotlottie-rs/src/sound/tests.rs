@@ -16,6 +16,13 @@ fn sounds() -> Sounds {
         "tone.wav" => Some(TONE.to_vec()),
         "two.mp3" => Some(TWO_TONES.to_vec()),
         "words" => Some(b"neither of the two".to_vec()),
+        // They say that they are 4 minutes long.
+        "vast 1" | "vast 2" | "vast 3" => {
+            let mut vast = TWO_TONES.to_vec();
+            let said = vast.windows(4).position(|of| of == b"Info").unwrap();
+            vast[said + 8..said + 12].copy_from_slice(&10_000_u32.to_be_bytes());
+            Some(vast)
+        }
         _ => None,
     };
     let assets = Assets {
@@ -243,6 +250,16 @@ fn a_file_is_read_once() {
 }
 
 #[test]
+fn files_have_a_limit_together() {
+    let mut sounds = sounds();
+    let mut load = |name: &str| sounds.load(name, |_| Ok(()));
+    for name in ["vast 1", "vast 2", "vast 1", "tone.wav"] {
+        assert!(matches!(load(name), Ok(Some(_))), "{name}");
+    }
+    assert!(load("vast 3").is_err());
+}
+
+#[test]
 fn samples_that_are_none_are_refused() {
     let mut sounds = sounds();
     assert!(sounds.make(7_999, false, &[0.0]).is_err());
@@ -257,9 +274,14 @@ fn samples_that_are_none_are_refused() {
     assert_eq!(sounds.position(tag), None);
 
     let minute = vec![0.0; 96_000 * 60];
-    assert!(sounds.make(96_000, false, &minute).is_ok());
+    let sound = sounds.make(96_000, false, &minute).unwrap();
     assert!(sounds.make(96_000, false, &minute).is_ok());
     assert!(sounds.make(96_000, false, &minute).is_err());
+    // One that is let go is in the way until the output no longer has it.
+    sounds.release(sound);
+    assert!(sounds.make(96_000, false, &minute).is_err());
+    sounds.flush();
+    assert!(sounds.make(96_000, false, &minute).is_ok());
     let mut many = super::tests::sounds();
     let made = (0..2_000).take_while(|_| many.make(8_000, false, &[0.0]).is_ok());
     assert_eq!(made.count(), MAX_SOUNDS);

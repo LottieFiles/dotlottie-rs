@@ -4,6 +4,7 @@ use super::{file::Info, Record};
 
 #[derive(Default)]
 pub(crate) struct Output {
+    freed: usize,
     /// What was told since a test last looked.
     #[cfg(test)]
     pub(super) told: Vec<Vec<Record>>,
@@ -30,9 +31,15 @@ impl Output {
         self.sounds.push(_sound);
     }
 
-    pub(crate) fn remove(&mut self, _sound: u32) {
+    pub(crate) fn remove(&mut self, _sound: u32, samples: usize) {
+        self.freed += samples;
         #[cfg(test)]
         self.sounds.retain(|of| *of != _sound);
+    }
+
+    /// How many samples of the script's it no longer has, of those it was told to remove.
+    pub(crate) fn freed(&mut self) -> usize {
+        std::mem::take(&mut self.freed)
     }
 
     #[cfg(feature = "audio")]

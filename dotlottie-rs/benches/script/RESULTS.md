@@ -58,7 +58,7 @@ Those in bold miss. 25 ns on web is for now.
 | `scattered` (in no order)         | 26.9   |          |         |        | 28.4     | 50.7   |               |
 | `transform` (`set-transform`)     | 32.1   | 33.7     | 51.8    | 36.6   | 36.9     | 57.5   | 302           |
 | `still` (nothing changes)         | 13.8   | 13.2     | 18.6    | 13.7   | 14.9     | 35.3   | 220           |
-| `rect` (`clear`, `rect`, `fill`)  | 45.1   | 51.7     | 67.4    | 50.8   | 48.6     | 66.2   |               |
+| `rect` (`clear`, `rect`, `fill`)  | 45.1   | 51.7     | 67.4    | 73     | 48.6     | 66.2   |               |
 | `path` (`set-path`)               | 73.9   | 98.2     | 135     | 66.4   | 101      | 122    | 790           |
 | `churn` (make, add, detach, drop) | 2,872  |          |         |        | 2,895    | 2,932  |               |
 | `native-move` (the same in Rust)  | 8.5    | 15.0     | 10.0    | 9.5    | 8.6      | 8.4    | 8.5           |
@@ -541,8 +541,18 @@ are 2.67 ms:
   nothing says where that starts.
 - On web a sound is decoded whole, some 21 MB for a minute of stereo. Natively one of more
   than 10 seconds is decoded as it plays.
-- `rect` in WebKit takes 70 to 74 µs by now, also with the player from before sound: that is
-  another WebKit than the one in the tables above. `idle` and `move` are as they were.
+- A script without sounds takes 3.5 ns more a frame: `idle` is 58 ns on macOS, and was 55. It
+  was 64 until such a script was asked first whether it ever had any. `move`, `transform`,
+  `bounds`, `frame` and `looping` are as they were, natively and in the three browsers. So is
+  `set-text` with the same script: that of the benchmarks has grown by 9 KB, which alone
+  makes it 6 to 8% slower.
+- `rect` in WebKit was 51 µs in the table above and is 73 now. That is no doing of sound, nor
+  of any commit: the first that has scripts takes as long today, in the same WebKit. What was
+  measured then is not known, so the table has what can be measured.
+- The files that a script loads are up to 2^26 samples together, 256 MB once decoded, and the
+  samples it makes up to 2^24. The latter count until the thread that has them frees them.
+- Tested on macOS, without a device and with the real one. Linux and Windows are of the same
+  code, which was not run there.
 - Not measured: how long it takes from a touch to a sound, and headphones that are pulled out.
 
 ## Scripts of a .lottie
@@ -571,9 +581,9 @@ What its users download, before scripts and with them, by brotli at its highest:
 
 |                         | Before    | With scripts | And sound | More    | Brotli, more |
 | ----------------------- | --------- | ------------ | --------- | ------- | ------------ |
-| `dotlottie-player.wasm` | 1,222,184 | 1,397,299    | 1,413,501 | 191,317 | 61,649       |
+| `dotlottie-player.wasm` | 1,222,184 | 1,397,299    | 1,413,705 | 191,521 | 61,689       |
 | `index.js`              | 167,615   | 195,794      | 206,308   | 38,693  | 7,051        |
-| both                    | 1,389,799 | 1,593,093    | 1,619,809 | 230,010 | 68,700       |
+| both                    | 1,389,799 | 1,593,093    | 1,620,013 | 230,214 | 68,740       |
 
 `index.js` is the player's own JavaScript with what `wasm-bindgen` makes, which is in it twice:
 for the page and for the worker.

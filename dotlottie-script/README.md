@@ -96,9 +96,10 @@ gets to a volume or a speed evenly, in as many seconds as it is told, and stoppi
 out likewise. `play_in` starts one a little later, so that notes can be in time with each
 other whatever the frames are.
 
-There are up to 32 playbacks at once. One more ends the oldest that does not loop. Time goes
-on for a playback also where nobody hears it, so `position` is the same for everyone: what
-is seen can go by it.
+The files that a script loads may come to some twelve minutes in stereo, and the samples that
+it makes to three. There are up to 32 playbacks at once. One more ends the oldest that does
+not loop. Time goes on for a playback also where nobody hears it, so `position` is the same
+for everyone: what is seen can go by it.
 
 ### Work on every core
 

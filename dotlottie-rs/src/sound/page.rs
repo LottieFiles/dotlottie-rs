@@ -63,6 +63,7 @@ pub(crate) struct Output {
     volume: f32,
     /// It was told of a sound.
     is_open: bool,
+    freed: usize,
 }
 
 impl Output {
@@ -76,6 +77,7 @@ impl Output {
             page,
             volume,
             is_open: false,
+            freed: 0,
         }
     }
 
@@ -108,10 +110,16 @@ impl Output {
         }
     }
 
-    pub(crate) fn remove(&mut self, sound: u32) {
+    pub(crate) fn remove(&mut self, sound: u32, samples: usize) {
+        self.freed += samples;
         if let Some(page) = &self.page {
             let _ = page.remove(sound);
         }
+    }
+
+    /// How many samples of the script's it no longer has, of those it was told to remove.
+    pub(crate) fn freed(&mut self) -> usize {
+        std::mem::take(&mut self.freed)
     }
 
     /// Called once a frame while anything plays, also when none of it is new. Whether it is

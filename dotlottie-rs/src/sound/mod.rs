@@ -46,6 +46,8 @@ const MAX_SOUNDS: usize = 1 << SOUND_BITS;
 const SOUND_BITS: u32 = 10;
 /// How many samples of its own it may hold: three minutes of 44,100 in stereo.
 const MAX_SAMPLES: usize = 1 << 24;
+/// How many there may be in all of its files, which are decoded whole on the web: 12 minutes.
+const MAX_FILE_SAMPLES: u64 = 1 << 26;
 const MANY_SOUNDS: Refused = "more sounds than a script may have";
 /// The longest a frame may take for sound to go on. After that it is still until the next,
 /// as when an app no longer draws.
@@ -214,14 +216,16 @@ pub(crate) struct Sounds {
     sounds: Rows<Sound>,
     /// How many of them were made.
     made: u32,
-    /// The samples that the script holds.
+    /// The samples that the script holds, and those that the output still has of it.
     samples: usize,
+    /// Those of its files.
+    file_samples: u64,
     /// The files it asked for, and the sound of each that is one.
     files: Vec<(Box<str>, Option<u16>)>,
     /// What is told of a frame.
     told: Vec<Record>,
-    /// The sounds that ended in it.
-    gone: Vec<u32>,
+    /// The sounds that ended in it, and how many samples of the script each has.
+    gone: Vec<(u32, usize)>,
     assets: Assets,
     output: Output,
 }
@@ -236,12 +240,19 @@ impl Sounds {
             sounds: Rows::new(),
             made: 0,
             samples: 0,
+            file_samples: 0,
             files: Vec::new(),
             told: Vec::with_capacity(MAX_PLAYING),
             gone: Vec::new(),
             assets,
             output,
         }
+    }
+
+    /// Whether there ever was a sound. Most scripts have none, and nothing to do for any.
+    #[inline]
+    pub(crate) fn is_used(&self) -> bool {
+        self.made != 0
     }
 
     #[cfg(feature = "audio")]
@@ -297,6 +308,10 @@ impl Sounds {
         spend(data.len())?;
         let mut index = None;
         if let Some(info) = file::Info::of(&data) {
+            self.file_samples += u64::from(info.frames) * u64::from(info.channels);
+            if self.file_samples > MAX_FILE_SAMPLES {
+                return Err("longer sound files than a script may have");
+            }
             let sound = self.put(info.seconds(), 0, 2)?;
             self.output.add_file(self.sounds[sound].number, data, info);
             index = Some(sound);
@@ -342,8 +357,7 @@ impl Sounds {
         let sound = &mut self.sounds[index];
         sound.holders -= 1;
         if sound.holders == 0 {
-            self.samples -= sound.samples;
-            self.gone.push(sound.number);
+            self.gone.push((sound.number, sound.samples));
             self.sounds.end(index);
         }
     }
@@ -504,8 +518,9 @@ impl Sounds {
         if (!self.told.is_empty() || self.playing != 0) && self.output.play(&self.told) {
             self.tell_all();
         }
-        for number in self.gone.drain(..) {
-            self.output.remove(number);
+        for (number, samples) in self.gone.drain(..) {
+            self.output.remove(number, samples);
         }
+        self.samples -= self.output.freed();
     }
 }

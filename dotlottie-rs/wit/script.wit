@@ -258,11 +258,13 @@ interface input {
 interface audio {
   resource sound {
     // An MP3 or a WAV of the .lottie, by its name. None if there is none, or if it is
-    // another kind of file.
+    // another kind of file. All that a script loads may come to some twelve minutes in
+    // stereo.
     load: static func(asset: string) -> option<sound>;
     // One that the script made. Samples from -1 to 1, or the nearer of the two: left,
     // right, left if stereo. There are 8,000 to 96,000 of them in a second, or twice as
-    // many. A script may hold some three minutes of such sounds.
+    // many. A script may hold some three minutes of such sounds, and what it let go
+    // counts until the player has too, which is a moment later.
     from-samples: static func(rate: u32, stereo: bool, samples: list<f32>) -> sound;
     seconds: func() -> f32;                       // how long it is
     // From its start, in `delay` seconds. All that is played in one `update` counts from

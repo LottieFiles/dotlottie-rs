@@ -147,7 +147,9 @@ impl Script {
     pub(crate) fn update(&mut self, delta: f32) -> Result<bool, ScriptError> {
         self.vm.host(|host| {
             host.scene.go_on(delta);
-            host.sounds.go_on(delta);
+            if host.sounds.is_used() {
+                host.sounds.go_on(delta);
+            }
         });
         self.vm.update(delta, FRAME_FUEL)?;
 
@@ -159,7 +161,9 @@ impl Script {
     fn flush(&mut self) -> Result<bool, ScriptError> {
         self.vm
             .host(|host| {
-                host.sounds.flush();
+                if host.sounds.is_used() {
+                    host.sounds.flush();
+                }
                 host.scene.flush()
             })
             .map_err(ScriptError::Refused)

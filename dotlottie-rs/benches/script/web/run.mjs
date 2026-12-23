@@ -23,15 +23,15 @@ const isMeasured = !process.argv.includes("--check");
 const named = process.argv.slice(2).filter((name) => !name.startsWith("--"));
 const browsers = named.length ? named : ["chromium", "firefox", "webkit"];
 
-const guest = (name, flags) => {
+const guest = (name, flags, built = "script_guest", more = []) => {
   const target = join(crate, "target/script-guest", name);
   const manifest = join(crate, "benches/script/guest/Cargo.toml");
   execFileSync(
     "cargo",
-    ["build", "--release", "--target", "wasm32-unknown-unknown", "--manifest-path", manifest, "--target-dir", target],
+    ["build", "--release", "--target", "wasm32-unknown-unknown", "--manifest-path", manifest, "--target-dir", target, ...more],
     { env: { ...process.env, RUSTFLAGS: flags }, stdio: ["ignore", "ignore", "pipe"] },
   );
-  return readFile(join(target, "wasm32-unknown-unknown/release/script_guest.wasm"));
+  return readFile(join(target, "wasm32-unknown-unknown/release", `${built}.wasm`));
 };
 const effects = ["fire", "explosion", "light", "snow", "lava"];
 const wiring = resolve(crate, "../dotlottie-script/web/input.js");
@@ -62,6 +62,7 @@ const files = {
   "/chart.lottie": await chart(),
   "/scalar.wasm": await guest("scalar", ""),
   "/simd.wasm": await guest("simd", "-Ctarget-feature=+simd128"),
+  "/deep.wasm": await guest("scalar", "", "examples/deep", ["--example", "deep"]),
 };
 for (const name of effects) files[`/${name}.wasm`] = await readFile(join(examples, `${name}.wasm`));
 const types = { js: "text/javascript", wasm: "application/wasm", json: "application/json" };

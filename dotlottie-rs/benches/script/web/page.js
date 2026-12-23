@@ -248,6 +248,30 @@ async function checkJobs(core, wasm, isMeasured) {
   return { why, hash, took };
 }
 
+/** What is wrong with how a job is stopped that needs more stack than there is, on any thread. */
+async function checkStacks(core, wasm) {
+  const failed = [];
+  for (const [kib, times, expected] of [
+    [40, 3, undefined],
+    [80, 20, "the script failed: a job needs more than its 64 KiB of stack"],
+  ]) {
+    for (let time = 0; time < times; time++) {
+      const drawer = new core.DotLottiePlayerWasm();
+      drawer.setup_sw_target(SIDE, SIDE);
+      drawer.load_script_data(wasm, kib, 1);
+      // Before the workers have started, and after.
+      const early = time % 4 === 0;
+      drawer.tick(early ? FRAME : 0);
+      if (!early) await new Promise((done) => setTimeout(done, 50));
+      for (let frame = 0; frame < 3; frame++) drawer.tick(FRAME);
+      const why = drawer.script_error();
+      if (why !== expected) failed.push(`a job ${kib} KiB deep: ${why}`);
+      drawer.free();
+    }
+  }
+  return failed;
+}
+
 function measure(core, { scalar, simd }, effects, each) {
   // ThorVG is initialized while there is a player.
   const player = new core.DotLottiePlayerWasm();
@@ -361,6 +385,7 @@ globalThis.run = async ({ hashes, each, effects: names, isMeasured }) => {
   const failed = check(core, { scalar, simd }, effects, { lottie, lottieFile, chartFile }, hashes, each);
   const jobs = await checkJobs(core, effects.lava, isMeasured);
   if (jobs.why !== undefined) failed.push(`jobs run: ${jobs.why}`);
+  failed.push(...(await checkStacks(core, await bytes("/deep.wasm"))));
   const results = isMeasured && !globalThis.crossOriginIsolated ? measure(core, { scalar, simd }, effects, each) : {};
   if (isMeasured) results[globalThis.crossOriginIsolated ? "jobs/threads" : "jobs/one after another"] = jobs.took;
 

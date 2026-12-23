@@ -411,14 +411,38 @@ of it in 32 jobs: microseconds a frame, one after another and on 8 threads, back
 
 What it does not do:
 
-- **macOS gains nothing.** JavaScriptCore gives apps no shared memory, so there the jobs run one
-  after another. So they do on a web page that is not cross-origin isolated, where they
-  mostly cost 10 to 40 µs more than no jobs.
-- A thread has 64 KiB of stack, and nothing stops a job that needs more: it writes over the
-  script's memory next to it. It is only that script's.
+- On a web page that is not cross-origin isolated the jobs run one after another, where they
+  mostly cost 10 to 40 µs more than no jobs. So they do on JavaScriptCore, which gives apps no
+  shared memory, and which no build has unless it asks.
+- It does not see two jobs that write the same place. In Rust that does not compile, and a job
+  that allocates stops the script. In C a `malloc` that knows nothing of threads may give two
+  jobs the same memory, if it needs no more pages for it.
 - Every script that has jobs starts up to 7 threads of its own. A page with many players has as
   many sets of them. Rive has one for all files, and a file that finds it in use goes on alone.
 - Phones were not measured. How many of their cores are fast, and how they are woken, differs.
+
+### The stack of a job
+
+Each thread has 64 KiB for it, also the one that asks. Where the script sets its stack pointer
+the linker adds a check, and a job that goes lower stops the script before it writes there.
+
+- The same scripts in one binary, with the check and without, in turn for 4 seconds each:
+
+| µs a frame                                   | wasmtime    | WAMR          |
+| -------------------------------------------- | ----------- | ------------- |
+| `lava`                                       | 826 and 831 | 9,113 and 9,104 |
+| 32 jobs of 4,000 calls that do next to nothing | 73 and 73 | 369 and 292   |
+| 32,000 such calls, outside of jobs           | 85 and 85   | 628 and 491   |
+
+  So it is some 5 ns a call on WAMR, for a function that has variables in memory, and nothing
+  where calls do any work. Scripts without jobs have no check.
+- The stack pointer is found by how functions make room on it, so nothing is to be exported.
+  Tried: `clang` 21 with `-O0`, `-O1`, `-O2`, `-O3` and `-Oz`, each also after `wasm-opt -O3`,
+  and `rustc` 1.98.1 with 0 and 3, all stripped. A script where it is not clear is refused, and
+  says which flag it needs. No other compiler was tried.
+- Until this was made, WAMR ran the jobs of some scripts on one thread: it lets no memory grow
+  if the script never asks for its size, so there was no room for stacks. Those in Rust that
+  are measured here ask.
 
 ### Beside Rive
 
@@ -427,7 +451,7 @@ What it does not do:
 middle of 600 frames in µs, over five or six runs in turn on two occasions, the second with more
 running on the machine.
 
-Compiled: Rive by its own compiler ahead of time, ours by wasmtime. This is not what macOS has.
+Compiled: Rive by its own compiler ahead of time, ours by wasmtime.
 
 | Dots    | Rive, 1 thread | 6       | 8       | Ours, 1 thread | 6       | 8       |
 | ------- | -------------- | ------- | ------- | -------------- | ------- | ------- |

@@ -434,11 +434,12 @@ the linker adds a check, and a job that goes lower stops the script before it wr
 | 32 jobs of 4,000 calls that do next to nothing | 73 and 73 | 369 and 292   |
 | 32,000 such calls, outside of jobs           | 85 and 85   | 628 and 491   |
 
-  So it is some 5 ns a call on WAMR, for a function that has variables in memory, and nothing
-  where calls do any work. Scripts without jobs have no check.
+  So on WAMR it is some 5 ns for a call of a function that has variables in memory. On wasmtime,
+  and in `lava`, it is too little to measure. Scripts without jobs have no check.
 - The stack pointer is found by how functions make room on it, so nothing is to be exported.
   Tried: `clang` 21 with `-O0`, `-O1`, `-O2`, `-O3` and `-Oz`, each also after `wasm-opt -O3`,
-  and `rustc` 1.98.1 with 0 and 3, all stripped. A script where it is not clear is refused, and
+  and `rustc` 1.98.1 with 0 and 3, all stripped. Not optimized, `lava` is linked, but computes
+  for longer than a frame may take. A script where it is not clear is refused, and
   says which flag it needs. No other compiler was tried.
 - Until this was made, WAMR ran the jobs of some scripts on one thread: it lets no memory grow
   if the script never asks for its size, so there was no room for stacks. Those in Rust that

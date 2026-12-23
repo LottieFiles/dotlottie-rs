@@ -1435,6 +1435,7 @@ fn stack_pointer(
     mut exported: Reader<'_>,
     mut code: Reader<'_>,
     changing: &[Changing],
+    globals: u32,
     pages: u32,
 ) -> Linked<Option<u32>> {
     for _ in 0..exported.u32()? {
@@ -1448,7 +1449,8 @@ fn stack_pointer(
         }
     }
 
-    let (mut read, mut lowered) = (Vec::new(), Vec::new());
+    // Of each global, whether it is read, and whether it is made room with.
+    let mut used = vec![[false; 2]; globals as usize];
     for _ in 0..code.u32()? {
         let len = code.u32()? as usize;
         let mut function = Reader(code.bytes(len)?);
@@ -1466,9 +1468,10 @@ fn stack_pointer(
             top = match (instruction, top) {
                 (op::GLOBAL_GET, _) => {
                     let global = immediates.u32()?;
-                    if !read.contains(&global) {
-                        read.push(global);
-                    }
+                    let Some([is_read, _]) = used.get_mut(global as usize) else {
+                        return refused("a global it does not have");
+                    };
+                    *is_read = true;
                     Some((global, false))
                 }
                 (op::LOCAL_TEE, Some((global, false))) => Some((global, false)),
@@ -1477,9 +1480,7 @@ fn stack_pointer(
                     (size > 0 && size % 16 == 0).then_some((global, true))
                 }
                 (op::I32_SUB, Some((global, true))) => {
-                    if !lowered.contains(&global) {
-                        lowered.push(global);
-                    }
+                    used[global as usize][1] = true;
                     None
                 }
                 _ => None,
@@ -1488,7 +1489,7 @@ fn stack_pointer(
     }
     let may_be = |global: &&Changing| {
         let is_within = |start| start > 0 && start % 16 == 0 && start as u32 <= pages << 16;
-        lowered.contains(&global.index) && global.start.is_some_and(is_within)
+        used[global.index as usize][1] && global.start.is_some_and(is_within)
     };
     let mut found = changing
         .iter()
@@ -1501,7 +1502,7 @@ fn stack_pointer(
         (None, _)
             if !changing
                 .iter()
-                .any(|global| global.ty == I32 && read.contains(&global.index)) =>
+                .any(|global| global.ty == I32 && used[global.index as usize][0]) =>
         {
             Ok(None)
         }
@@ -1744,7 +1745,13 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
             _ => limits(&mut memory, MAX_PAGES)?[0],
         };
         let [exported, code] = [section::EXPORT, section::CODE].map(body);
-        stack_pointer(exported, code, &changing, pages)?
+        stack_pointer(
+            exported,
+            code,
+            &changing,
+            body(section::GLOBAL).u32()?,
+            pages,
+        )?
     } else {
         None
     };

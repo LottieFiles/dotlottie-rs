@@ -369,6 +369,29 @@ fn the_stack_pointer_is_found() {
     assert_eq!(linked(&told, &two), Ok(Some(1)));
 }
 
+/// It took 5 seconds when each global was looked for among all that were read.
+#[test]
+fn many_globals_do_not_hold_up_the_linker() {
+    const COUNT: u32 = 200_000;
+
+    let reads = (0..COUNT).map(|n| format!("global.get {n} i32.const 16 i32.sub drop "));
+    let text = format!(
+        r#"(module (import "dotlottie:script/jobs@0.1.0" "run" (func (param i32)))
+        (memory (export "memory") 2)
+        (func (export "dotlottie:script/work@0.1.0#job") (param i32))
+        (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32))
+        (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32) {})
+        {})"#,
+        reads.collect::<String>(),
+        "(global (mut i32) (i32.const 1024))".repeat(COUNT as usize)
+    );
+    let wasm = wat::parse_str(text).unwrap();
+    let start = std::time::Instant::now();
+    let ran = link_for(&wasm, Sharing::Lent).map(drop);
+    assert!(matches!(ran, Err(ScriptError::Unsupported(_))), "{ran:?}");
+    assert!(start.elapsed().as_secs_f32() < 1.0, "{:?}", start.elapsed());
+}
+
 /// One that has none is the same module, wherever its memory would be from.
 #[test]
 fn a_script_without_jobs_is_linked_as_ever() {

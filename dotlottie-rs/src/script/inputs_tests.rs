@@ -428,6 +428,43 @@ fn texts_and_numbers_have_a_limit_together() {
     inputs.set_by_script(7, InputValue::Text(&long)).unwrap();
 }
 
+/// What was let go of is not kept without counting.
+#[test]
+fn texts_and_numbers_keep_no_more_memory_than_they_need() {
+    let mut inputs = Inputs::default();
+    let ids: Vec<_> = (0..40)
+        .map(|nth| std::ffi::CString::new(format!("{nth}")).unwrap())
+        .collect();
+    for (nth, id) in ids.iter().enumerate() {
+        let [text, numbers] = [InputValue::Text(""), InputValue::Numbers(&[])];
+        assert!(inputs.add(id, if nth % 2 == 0 { text } else { numbers }, false));
+    }
+    let (text, numbers) = ("a".repeat(8 << 20), vec![1.0; 2 << 20]);
+    for nth in (0..40).step_by(2) {
+        for len in [text.len(), 1, 0] {
+            inputs
+                .set_by_script(nth, InputValue::Text(&text[..len]))
+                .unwrap();
+        }
+        for len in [numbers.len(), 1, 0] {
+            let numbers = InputValue::Numbers(&numbers[..len]);
+            inputs.set_by_script(nth + 1, numbers).unwrap();
+        }
+    }
+    assert!(inputs.room() <= 40 << 10, "{}", inputs.room());
+    // One that grows bit by bit has some to spare, and not more than that.
+    for len in (0..text.len()).step_by(100_003) {
+        inputs
+            .set_by_script(0, InputValue::Text(&text[..len]))
+            .unwrap();
+        assert!(
+            inputs.room() <= 2 * len + (40 << 10),
+            "{} for {len}",
+            inputs.room()
+        );
+    }
+}
+
 /// Where a script says there is room is where the player writes, if that is its own.
 #[test]
 fn a_script_has_to_make_room() {

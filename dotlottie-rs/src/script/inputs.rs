@@ -13,7 +13,16 @@ use crate::scene::{finite, Refused};
 
 /// The most bytes of texts and lists a script's inputs may come to.
 const MAX_HELD: usize = 1 << 24;
+/// What one may keep of memory that it does not need, so that one that is short takes none
+/// anew.
+const SPARE: usize = 1 << 10;
 const MOST: usize = MAX_INPUTS as usize;
+/// Whether what has so many bytes of memory is to let go of them for `needed`. Else a script
+/// could have each input keep as much as all of them may come to, which counts what is needed.
+fn is_loose(has: usize, needed: usize) -> bool {
+    has > (2 * needed).max(SPARE)
+}
+
 const OTHER_KIND: Refused = "an input there is not, or of another kind";
 
 /// What an input is of, in the order `wit/script.wit` has them.
@@ -227,6 +236,7 @@ impl Inputs {
             InputValue::Text(text) => {
                 match &mut input.held {
                     Held::Text(held) if held == text => return Ok(false),
+                    Held::Text(held) if is_loose(held.capacity(), has) => *held = text.to_owned(),
                     Held::Text(held) => {
                         held.clear();
                         held.push_str(text);
@@ -239,6 +249,9 @@ impl Inputs {
                 match &mut input.held {
                     Held::Numbers(held) if bytes_of(held) == bytes_of(numbers) => {
                         return Ok(false);
+                    }
+                    Held::Numbers(held) if is_loose(size_of::<f32>() * held.capacity(), has) => {
+                        *held = numbers.to_vec();
                     }
                     Held::Numbers(held) => {
                         held.clear();
@@ -255,6 +268,17 @@ impl Inputs {
         self.cells[nth][0] = bits;
 
         Ok(is_new)
+    }
+
+    /// All the memory that texts and lists have, needed or not.
+    #[cfg(test)]
+    pub(crate) fn room(&self) -> usize {
+        let room = self.all.iter().map(|input| match &input.held {
+            Held::Nothing => 0,
+            Held::Text(text) => text.capacity(),
+            Held::Numbers(numbers) => size_of::<f32>() * numbers.capacity(),
+        });
+        room.sum()
     }
 
     /// From the app: a value that is valid. The script is told before its next `update`.

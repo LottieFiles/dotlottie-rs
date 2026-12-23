@@ -132,6 +132,36 @@ fn a_script_draws_without_an_animation() {
     assert!(player.pixels().iter().all(|&pixel| pixel == 0));
 }
 
+/// Who shows a file draws it once it is loaded, before the first `tick`, and draws it anew
+/// on a canvas of another size, also while it stands still.
+#[test]
+fn a_script_is_drawn_in_its_place_without_an_update() {
+    // Places its nodes as it starts, and only asks where they are from then on.
+    const PICK: f32 = 46.0;
+    let mut player = Player::new();
+    let mut resized = |side: u32, is_loaded: bool| {
+        player
+            .set_sw_target(side, side, ColorSpace::ABGR8888)
+            .unwrap();
+        if !is_loaded {
+            player.load_script_data(guest(false), PICK, 100.0).unwrap();
+        }
+        player.render().unwrap();
+        let drawn = player.pixels().to_vec();
+        assert!(drawn.iter().any(|&pixel| pixel != 0));
+
+        // It changes nothing.
+        player.tick(0.0).unwrap();
+        assert!(
+            drawn == player.pixels(),
+            "{side}, loaded before: {is_loaded}"
+        );
+    };
+    resized(200, false);
+    resized(300, true);
+    resized(100, true);
+}
+
 /// Both what reads the events and what goes by the SDK, which only follows a pointer that
 /// is down.
 #[test]

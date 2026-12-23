@@ -110,6 +110,8 @@ impl Script {
             script.vm.run(name, &[], START_FUEL)?;
         }
         script.vm.run(link::INIT, &size, START_FUEL)?;
+        // It may be drawn before its first `update`.
+        script.flush()?;
 
         Ok(script)
     }
@@ -142,6 +144,11 @@ impl Script {
         self.vm.host(|host| host.scene.go_on(delta));
         self.vm.update(delta, FRAME_FUEL)?;
 
+        self.flush()
+    }
+
+    /// Hands ThorVG what is left to the end of a call. Whether there is any.
+    fn flush(&mut self) -> Result<bool, ScriptError> {
         self.vm
             .host(|host| host.scene.flush())
             .map_err(ScriptError::Refused)

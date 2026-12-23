@@ -892,6 +892,8 @@ impl Player {
     }
 
     pub fn render(&mut self) -> Result<()> {
+        #[cfg(feature = "script")]
+        self.fit_script();
         self.renderer.render()?;
 
         let frame_no = self.current_frame();
@@ -2116,6 +2118,22 @@ impl Player {
         };
 
         (matrix, canvas)
+    }
+
+    /// Has the script's scene where the canvas and the layout have it by now.
+    #[cfg(feature = "script")]
+    fn fit_script(&mut self) {
+        let Some(size) = self.script.as_ref().map(Script::size) else {
+            return;
+        };
+        let (matrix, _) = self.stage(size);
+        if self
+            .script
+            .as_mut()
+            .is_some_and(|script| script.fit(&matrix))
+        {
+            self.renderer.invalidate();
+        }
     }
 
     #[cfg(feature = "script")]

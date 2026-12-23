@@ -2097,6 +2097,18 @@ mod load_error_tests {
     }
 
     #[test]
+    fn manifest_with_a_number_as_background() {
+        let manifest = br#"{"version":"2","animations":[{"id":"a","background":4126537471}]}"#;
+        assert_eq!(
+            load_archive(&[
+                ("manifest.json", manifest, false),
+                ("a/a.json", ANIMATION, false)
+            ]),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn archive_opens_without_a_render_target() {
         let archive = build_zip(&[
             ("manifest.json", MANIFEST, false),

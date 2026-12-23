@@ -127,6 +127,8 @@ pub(crate) struct Inputs {
     held: usize,
     /// How many have news for the app.
     news: u32,
+    /// The first with a value that may have any, and the first trigger.
+    next: [usize; 2],
 }
 
 impl Default for Inputs {
@@ -139,6 +141,7 @@ impl Default for Inputs {
             told: Span::NONE,
             held: 0,
             news: 0,
+            next: [0; 2],
         }
     }
 }
@@ -335,6 +338,10 @@ impl Inputs {
     fn hear(&mut self, nth: usize, news: u32) {
         let had = std::mem::replace(&mut self.all[nth].news, news);
         self.news = self.news + u32::from(news > 0) - u32::from(had > 0);
+        if news > 0 {
+            let next = &mut self.next[usize::from(self.all[nth].kind == Kind::Trigger)];
+            *next = nth.min(*next);
+        }
     }
 
     /// The next input that the script has set or fired since this was last asked: first
@@ -343,10 +350,15 @@ impl Inputs {
         if self.news == 0 {
             return None;
         }
-        let find = |is_trigger: bool| {
-            let is_wanted = |input: &Input| (input.kind == Kind::Trigger) == is_trigger;
-            let news = |input: &Input| input.news > 0 && is_wanted(input);
-            self.all.iter().position(news)
+        // From where the last was found, so that to hear of all is to go through them once.
+        let mut find = |is_trigger: bool| {
+            let next = &mut self.next[usize::from(is_trigger)];
+            let has_news =
+                |input: &Input| input.news > 0 && (input.kind == Kind::Trigger) == is_trigger;
+            let found = self.all[*next..].iter().position(has_news);
+            *next = found.map_or(self.all.len(), |after| *next + after);
+
+            found.map(|_| *next)
         };
         let nth = find(false).or_else(|| find(true))?;
         let news = self.all[nth].news;
@@ -460,14 +472,14 @@ impl Kept {
 
     /// Sets those that there are, also the ones only a script sets: they may be what it
     /// had when it last ran.
-    pub(crate) fn give(self, inputs: &mut Inputs) {
-        for (id, value) in self.0 {
-            let value = match &value {
+    pub(crate) fn give(&self, inputs: &mut Inputs) {
+        for (id, value) in &self.0 {
+            let value = match value {
                 Owned::Plain(value) => *value,
                 Owned::Text(text) => InputValue::Text(text),
                 Owned::Numbers(numbers) => InputValue::Numbers(numbers),
             };
-            if let Some(number) = inputs.number(&id) {
+            if let Some(number) = inputs.number(id) {
                 // One of another kind is not meant for this script.
                 let _ = inputs.set(number, value);
             }

@@ -170,6 +170,10 @@ function check(core, scripts, effects, { lottie, lottieFile, chartFile }, hashes
   expect("loads a .lottie with inputs", file.load_dotlottie_data(chartFile));
   file.tick(FRAME);
   expect(`runs with inputs: ${file.script_error()}`, file.script_error() === undefined);
+  const listed = JSON.parse(file.manifest_string()).scripts[0].inputs;
+  const kinds = listed.map(({ id, type }) => `${id} ${type}`).join();
+  expect(`lists its inputs: ${kinds}`, /^values numbers,.*seconds number,.*clicked trigger$/.test(kinds));
+  expect("says what a control for one needs", listed[3].max === 2 && listed[5].readonly);
   expect("has what was kept", file.script_value("title") === "né");
   expect("has what the manifest says", file.script_value("color") === 0x5fa8d3ff);
   const heard = () => {

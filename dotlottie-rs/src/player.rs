@@ -2079,7 +2079,7 @@ impl Player {
             return Err(ScriptError::Unsupported("a stage of no size"));
         }
         #[cfg(feature = "dotlottie")]
-        mem::take(&mut self.kept_inputs).give(&mut inputs);
+        self.kept_inputs.give(&mut inputs);
         let size = [width, height];
         let (matrix, canvas) = self.stage(size);
         let (assets, output) = (self.assets(), self.sound_output());
@@ -2089,6 +2089,11 @@ impl Player {
         // the renderer before that is dropped.
         unsafe { self.renderer.set_overlay(Some(overlay)) }.map_err(|_| ScriptError::NoTarget)?;
         self.script = Some(script);
+        // Not before: one that does not start leaves them to the next.
+        #[cfg(feature = "dotlottie")]
+        {
+            self.kept_inputs = Kept::default();
+        }
 
         Ok(())
     }

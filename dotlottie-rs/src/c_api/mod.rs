@@ -4280,6 +4280,18 @@ mod script_tests {
             assert_eq!(poll(), Some((c"done", Of::Trigger(1))));
             assert_eq!(poll(), None);
 
+            // What there is to set, for who builds a UI, is in the manifest.
+            let mut size = 0;
+            let asked = dotlottie_get_manifest(player, std::ptr::null_mut(), 0, &mut size);
+            assert_eq!(asked, Success);
+            let mut json = vec![0_u8; size];
+            dotlottie_get_manifest(player, json.as_mut_ptr().cast(), size, &mut size);
+            let json = CStr::from_bytes_until_nul(&json).unwrap().to_str().unwrap();
+            assert!(
+                json.contains(r#""id":"done","name":null,"type":"trigger""#),
+                "{json}"
+            );
+
             assert_eq!(set(c"list", Of::Numbers(&[1.0, 2.0])), Success);
             assert_eq!(set(c"is", Of::Boolean(true)), Success);
             let mut of = |id: &CStr| {

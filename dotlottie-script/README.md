@@ -255,6 +255,7 @@ To pack one, from the folder it is in:
 | `player.script_input(&event)`                  | `dotlottie_script_input(player, events, count)`            | `player.script_input(kind, …)`            |
 | `player.set_script_value(c"speed", value)`     | `dotlottie_set_script_value(player, "speed", &value)`      | `player.set_script_number("speed", 200)`  |
 | `player.script_value(c"score")`                | `dotlottie_get_script_value(player, "score", &value)`      | `player.script_value("score")`            |
+| `player.manifest()`                            | `dotlottie_get_manifest(player, …)`                        | `player.manifest_string()`                |
 | `player.poll_script_value()`                   | `dotlottie_poll_script_value(player, &id, &value)`         | `player.poll_script_value()`              |
 
 The player has to be built with the feature `script`, and to be given its canvas before a
@@ -279,7 +280,9 @@ Pausing the animation pauses neither the script nor its sounds. On the web a pla
 given what plays them (`player.set_script_audio`), which `dotlottie-web` does, and a page
 makes no sound before somebody touches it.
 
-The inputs of the script that runs are set and read by their ids. The script has what is set
+The manifest has the inputs of each script, with all that a UI needs to offer them:
+`scripts[].inputs`, as JSON in C and on the web. Those of the script that runs are set and
+read by their ids. The script has what is set
 in the next `tick`, and after that the app asks what the script did, until there is no more:
 
 ```js
@@ -292,6 +295,7 @@ for (let one; (one = player.poll_script_value()); ) console.log(one.id, one.valu
 - An input is heard of once, as it is by then, however often it was set. Triggers come last,
   with how often they were fired.
 - What is set while no script runs is kept for the next that starts, which has it in `init`.
+  One that fails to start leaves it to the one after.
   So a saved game is set first, and the file loaded then. If another script still runs, unload
   it before: else it is that one's inputs that are set, and those it does not have are refused.
 - On a page there is a function for each kind (`set_script_number`, `_boolean`, `_color`,

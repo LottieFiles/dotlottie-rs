@@ -534,6 +534,53 @@ fn a_frame_costs_what_it_did() {
             wrong.push(format!("{name}: {counted:?}, not {expected:?}"));
         }
     }
+    // With what the app sets before a frame, and hears of after it. A text or a list that the
+    // script asks for is copied into memory that it makes room for itself.
+    let lists = Bridge::LISTS;
+    for (scene, name, count, set, expected) in [
+        (guest::IDLE, "app-sets", 1, [200, 1_000], (1, 0, 0)),
+        (guest::INPUT_GET, "input-get", 500, [200, 0], (1, 0, 0)),
+        (guest::INPUT_SET, "input-set", 500, [0, 0], (1, 500 * 12, 0)),
+        (
+            guest::DASHBOARD,
+            "dashboard",
+            200,
+            [200, 0],
+            (1, 200 * 16, 0),
+        ),
+        (
+            guest::CHARTS,
+            "charts",
+            1_000,
+            [0, 1_000],
+            // For each list one more to copy it: 100 points, of 9 bytes each.
+            (1 + lists, lists * (20 + 16 + 900), 0),
+        ),
+    ] {
+        let mut bridge = Bridge::load_with_inputs(guest(true), scene, count as f32).unwrap();
+        let mut frame = |bridge: &mut Bridge| {
+            bridge.set_numbers(set[0]);
+            if set[1] > 0 {
+                bridge.set_lists(set[1]);
+            }
+            bridge.update(0.01).unwrap();
+            bridge.poll();
+        };
+        for _ in 0..30 {
+            frame(&mut bridge);
+        }
+        bridge.take_counts();
+        #[cfg(script_wamr)]
+        dotlottie_rs::script_bench::engine_allocations();
+        let allocations = heap::count(|| frame(&mut bridge));
+        #[cfg(script_wamr)]
+        let allocations = allocations + u64::from(dotlottie_rs::script_bench::engine_allocations());
+        let counts = bridge.take_counts();
+        let counted = (counts.tapes, counts.bytes, allocations);
+        if counted != expected {
+            wrong.push(format!("{name}: {counted:?}, not {expected:?}"));
+        }
+    }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 

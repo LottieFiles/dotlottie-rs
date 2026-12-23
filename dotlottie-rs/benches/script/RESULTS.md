@@ -512,24 +512,24 @@ and no call. What the script sets is there at once, and goes on the tape for the
 
 Microseconds a frame, with what the app does before it and hears after it:
 
-| `inputs/`           | What                                                    | wasmtime | WAMR  | Chromium | Firefox | WebKit |
-| ------------------- | ------------------------------------------------------- | -------- | ----- | -------- | ------- | ------ |
-| `get`               | The script reads 2,000 numbers                          | 5.5      | 20.5  | 2.6      | 3.0     | 2.7    |
-| `own`               | The same from a list of its own                         | 5.5      | 15.7  | 2.6      | 2.6     | 2.6    |
-| `set`               | It sets 2,000, and the app hears of 200                 | 37.0     | 61.4  | 41.1     | 58.6    | 51.8   |
-| `app-sets/0`        | Nothing is set                                          | 0.063    | 0.20  |          |         |        |
-| `app-sets/200`      | The app sets 200 numbers                                | 1.8      | 2.0   | 2.8      | 3.3     | 2.4    |
-| `dashboard`         | The same, and the script moves a node by each           | 4.2      | 6.1   | 5.3      | 7.0     | 5.1    |
-| `charts/10000`      | The app sets ten lists, and the script makes lines of them | 72.7  | 314   | 78.9     | 102     | 80.1   |
-| `charts-own/10000`  | The same of lists of its own                            | 70.0     | 310   | 68.5     | 89.8    | 69.3   |
-| `charts/100000`     | Ten times as many points                                | 724      | 3,170 |          |         |        |
-| `charts-own/100000` |                                                         | 711      | 3,133 |          |         |        |
+| `inputs/`           | What                                                       | wasmtime | WAMR  | Chromium | Firefox | WebKit |
+| ------------------- | ---------------------------------------------------------- | -------- | ----- | -------- | ------- | ------ |
+| `get`               | The script reads 2,000 numbers                             | 5.5      | 20.2  | 2.6      | 3.0     | 2.7    |
+| `own`               | The same from a list of its own                            | 5.5      | 15.7  | 2.6      | 2.6     | 2.6    |
+| `set`               | It sets 2,000, and the app hears of 200                    | 27.2     | 51.5  | 31.1     | 42.0    | 35.2   |
+| `app-sets/0`        | Nothing is set                                             | 0.065    | 0.20  |          |         |        |
+| `app-sets/200`      | The app sets 200 numbers                                   | 1.8      | 1.9   | 2.8      | 3.4     | 2.8    |
+| `dashboard`         | The same, and the script moves a node by each              | 4.2      | 6.0   | 5.3      | 7.1     | 5.5    |
+| `charts/10000`      | The app sets ten lists, and the script makes lines of them | 72.6     | 314   | 79.7     | 102     | 80.1   |
+| `charts-own/10000`  | The same of lists of its own                               | 70.2     | 311   | 68.9     | 91.8    | 69.3   |
+| `charts/100000`     | Ten times as many points                                   | 724      | 3,170 |          |         |        |
+| `charts-own/100000` |                                                            | 711      | 3,133 |          |         |        |
 
-- To read one is as fast as what the script has itself, but on WAMR, where it is 2.4 ns more.
-  To set one takes 18 ns, with checking it and the app hearing of it.
+- To read one is as fast as what the script has itself, but on WAMR, where it is 2.3 ns more.
+  To set one takes 14 ns, with checking it and the app hearing of it.
 - The points of a chart are copied twice: when the app sets them, and when the script asks. For
   100,000, 400 KB, that is 13 µs on wasmtime, 2% of what the script takes to make the
-  lines. For 10,000 it is 4% there, 1% on WAMR and 13 to 15% in browsers.
+  lines. For 10,000 it is 3% there, 1% on WAMR and 11 to 16% in browsers.
 - A page sets 200 numbers a frame by their ids in 26 µs in Chromium, 25 in Firefox and 16 in
   WebKit: each id is copied to the player and looked up. By `set_script_number_at` it is 5.4,
   5.5 and 14.
@@ -538,6 +538,8 @@ Microseconds a frame, with what the app does before it and hears after it:
   and 201.
 - They add 48 KB to the web player: 41 of WebAssembly, 10 with brotli, and 7 of JavaScript.
   That is not in the table for dotlottie-web below, which does not have them yet.
+- Nothing is allocated in a frame, neither for what the app sets and hears nor for the lists of
+  the charts, once each has been as long.
 - Texts and lists come to 16 MiB at most, and one that gets shorter lets go of the memory.
 
 ## Sound

@@ -564,7 +564,8 @@ mod of_a_file {
         let manifest = format!(
             r#"{{"version":"2","animations":[],"initial":{{{starts}}},"scripts":[
                 {{"id":"game","width":8,"height":8,"inputs":{LISTED}}},
-                {{"id":"other","width":8,"height":8,"inputs":[{{"id":"number","type":"text"}}]}}]}}"#
+                {{"id":"other","width":8,"height":8,"inputs":[{{"id":"number","type":"text"}}]}},
+                {{"id":"broken","width":8,"height":8,"inputs":{LISTED}}}]}}"#
         );
         let adds = format!(
             "(call $set-number (i32.const {SCORE})
@@ -576,6 +577,7 @@ mod of_a_file {
         build_zip(&[
             ("manifest.json", manifest.as_bytes(), true),
             ("w/game.wasm", &game, true),
+            ("w/broken.wasm", b"none", true),
             ("w/other.wasm", &wasm(REALLOC, "", ""), true),
         ])
     }
@@ -676,6 +678,14 @@ mod of_a_file {
             player.poll_script_value();
             let fired = Some((c"trigger", InputValue::Trigger(1)));
             assert_eq!(player.poll_script_value(), fired);
+
+            // One that does not start leaves what is kept to the next, that does.
+            player.unload_script();
+            set(&mut player, c"score", InputValue::Number(50.0));
+            assert!(player.load_script_data(b"none", 8.0, 8.0).is_err());
+            assert!(player.load_script(c"broken").is_err());
+            player.load_script(c"game").unwrap();
+            assert_eq!(number(&player, c"score"), 55.0);
 
             // That was for the one script, and it has it no more.
             player.load_script(c"game").unwrap();

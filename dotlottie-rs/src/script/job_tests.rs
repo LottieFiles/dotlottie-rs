@@ -410,3 +410,83 @@ fn a_script_without_jobs_is_linked_as_ever() {
         assert_eq!(link(Sharing::Imported { is_shared }).code, lent.code);
     }
 }
+
+/// A script that has `count` jobs each frame, of which each adds one to a word of its own
+/// after having gone round `turns` times.
+fn counting(count: u32, turns: u32) -> Vec<u8> {
+    let job = format!(
+        "(loop $l (local.set $a (i32.add (local.get $a) (i32.const 1)))
+            (br_if $l (i32.lt_u (local.get $a) (i32.const {turns}))))
+         (local.set $a (i32.mul (local.get $n) (i32.const 4)))
+         (i32.store offset=65536 (local.get $a)
+            (i32.add (i32.load offset=65536 (local.get $a)) (i32.const 1)))"
+    );
+    let body = format!(
+        "(i32.store (i32.const {AT}) (i32.const 0)) (local.set $b (i32.const {count}))
+         (call $run (local.get $b)) {SUM}"
+    );
+    script("", &job, &body)
+}
+
+/// Players that an app has on threads of its own ask at the same time, and all have the
+/// same threads for their jobs.
+#[test]
+fn scripts_have_jobs_at_the_same_time() {
+    std::thread::scope(|scope| {
+        for app in 1..=4 {
+            scope.spawn(move || {
+                let _player = player();
+                let (count, wasm) = (16 * app, counting(16 * app, 200));
+                for _ in 0..8 {
+                    let mut script = load(&wasm).unwrap();
+                    for frame in 1..=100 {
+                        script.update(0.0).unwrap();
+                        assert_eq!(script.vm.read(AT), frame * count);
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Also while a thread is still making what it runs jobs with, and while the jobs of
+/// another script run.
+#[test]
+fn a_script_goes_while_others_run() {
+    let is_over = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _player = player();
+            let mut script = load(&counting(64, 2000)).unwrap();
+            let mut frames = 0;
+            while !is_over.load(std::sync::atomic::Ordering::Relaxed) {
+                script.update(0.0).unwrap();
+                frames += 1;
+                assert_eq!(script.vm.read(AT), frames * 64);
+            }
+        });
+        let _player = player();
+        let wasm = counting(8, 1);
+        for nth in 0..200 {
+            let mut script = load(&wasm).unwrap();
+            for frame in 1..=nth % 3 {
+                script.update(0.0).unwrap();
+                assert_eq!(script.vm.read(AT), frame * 8);
+            }
+        }
+        is_over.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+}
+
+/// One that fails leaves the threads to the others.
+#[test]
+fn a_job_that_fails_stops_no_other_script() {
+    let _player = player();
+    let mut well = load(&counting(32, 10)).unwrap();
+    for frame in 1..=50 {
+        let mut ill = load(&script("", "(unreachable)", "(call $run (i32.const 9))")).unwrap();
+        assert!(matches!(ill.update(0.0), Err(ScriptError::Trap(_))));
+        well.update(0.0).unwrap();
+        assert_eq!(well.vm.read(AT), frame * 32);
+    }
+}

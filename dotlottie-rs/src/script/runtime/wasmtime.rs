@@ -17,7 +17,7 @@ use crate::script::{
 };
 
 #[path = "lanes.rs"]
-pub(crate) mod lanes;
+mod lanes;
 
 use lanes::{Lanes, Round};
 
@@ -68,6 +68,16 @@ pub(crate) struct Seed {
 }
 
 pub(crate) type Globals = Vec<Val>;
+
+/// What the engine needs of a thread that runs jobs: nothing.
+pub(crate) struct ThreadEnv;
+
+impl ThreadEnv {
+    #[allow(clippy::unnecessary_wraps, reason = "of another engine it may fail")]
+    pub(crate) fn new() -> Option<Self> {
+        Some(Self)
+    }
+}
 
 /// An instance that runs jobs.
 pub(crate) struct Lane {

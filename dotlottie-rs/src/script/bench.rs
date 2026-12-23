@@ -421,5 +421,5 @@ mod web {
 /// How many threads run the jobs of scripts loaded from here on.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn set_lanes(count: u32) {
-    super::runtime::set_lanes(count);
+    super::runtime::THREADS.store(count, std::sync::atomic::Ordering::Relaxed);
 }

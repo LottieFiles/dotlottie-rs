@@ -13,6 +13,8 @@
 //! JavaScriptCore, which is a part of it, with `--cfg script_jsc`. That one is not tested
 //! for now.
 
+use std::sync::atomic::AtomicU32;
+
 #[cfg(target_arch = "wasm32")]
 #[path = "web.rs"]
 mod engine;
@@ -44,8 +46,6 @@ mod engine;
 pub(crate) use engine::counts;
 pub(crate) use engine::{sharing, Vm, CHECKS_ACCESS};
 
-#[cfg(all(feature = "script-bench", not(target_arch = "wasm32")))]
-pub(crate) fn set_lanes(_count: u32) {
-    #[cfg(not(script_jsc))]
-    engine::lanes::LANES.store(_count, std::sync::atomic::Ordering::Relaxed);
-}
+/// How many threads run jobs at most, with the one that asks.
+#[cfg_attr(script_jsc, allow(dead_code))]
+pub(crate) static THREADS: AtomicU32 = AtomicU32::new(super::link::MAX_LANES);

@@ -291,6 +291,12 @@ on ThorVG, with neither.
 Found while this was built, and left as they are. Each happens with ThorVG alone, on
 the CPU renderer, and with no script.
 
+- **Players on several threads can crash as one is made or goes.** `ScopedLock` in
+  `tvgLock.h` locks only if ThorVG has threads of its own, and the player starts it with
+  none. So what all players have in common is not guarded: the count of who uses
+  `LottieExpressions` for one, which is then freed while in use, or twice. To see it: run
+  the library's tests without `--test-threads=1` and without those of scripts, which ends
+  in a crash about one time in 25.
 - **A clip and a mask on one paint clip what is drawn after it.** `Paint::Impl::update`
   in `tvgPaint.cpp` keeps the viewport to put it back, and a rectangle for either
   narrows it. With both, the second keeps the narrow one, so it stays narrow for all
@@ -417,8 +423,11 @@ What it does not do:
 - It does not see two jobs that write the same place. In Rust that does not compile, and a job
   that allocates stops the script. In C a `malloc` that knows nothing of threads may give two
   jobs the same memory, if it needs no more pages for it.
-- Every script that has jobs starts up to 7 threads of its own. A page with many players has as
-  many sets of them. Rive has one for all files, and a file that finds it in use goes on alone.
+- All scripts of a process have the same up to 7 threads, and all of a page, or of one of
+  its workers, the same 7 workers. Each script had its own before: 8 players of `lava` on
+  one page started 56, and now 7. A frame of all 8 takes what it did: 15.4 ms in Chromium
+  153 (15.6 before), 15.0 in Firefox 155 (15.2), 13.9 in WebKit 26.6 (13.8). Making the 8
+  and their first frame went from 62 to 58 ms in Chromium, and from 64 to 56 in Firefox.
 - Phones were not measured. How many of their cores are fast, and how they are woken, differs.
 
 ### The stack of a job

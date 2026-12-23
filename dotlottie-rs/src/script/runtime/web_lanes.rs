@@ -2,8 +2,15 @@
 //! `lane.js`, where a page may share memory, and the thread that asked. That may be a
 //! page's, which may not sleep: it takes jobs as the workers do, so it never waits for one
 //! that has not started, and where there are none it does them all.
+//!
+//! All players of a thread share its workers. They run on that thread, so the jobs of only
+//! one script are on at a time.
 
-use std::sync::OnceLock;
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
+    sync::{atomic::Ordering, OnceLock},
+};
 
 use js_sys::{
     Array, Atomics, BigInt64Array, Float64Array, Function, Int32Array, Object, Reflect,
@@ -20,7 +27,9 @@ use crate::script::{
         kept, out_of_stack, stack_overflow, stack_top, FLUSH, FUEL, JOB, MAX_LANES, MEMORY, STACK,
         STACK_PAGES,
     },
-    mailbox, ScriptError,
+    mailbox,
+    runtime::THREADS,
+    ScriptError,
 };
 
 #[wasm_bindgen]
@@ -45,9 +54,12 @@ extern "C" {
     fn grow(this: &Growing, pages: u32) -> Result<u32, JsValue>;
 }
 
-/// The text of a worker: an instance of its own of the script's module, over the one
-/// memory of the script. What it does is in `lanes.rs`, for native. It is a part of the
-/// player, so what there is to say of it is here.
+/// The text of a worker: it has an instance of its own of each script's module, over the
+/// one memory of the script. What it does is in `lanes.rs`, for native. It is a part of
+/// the player, so what there is to say of it is here.
+///
+/// It waits by the ticket, asleep, and hears of no message meanwhile. So one to all of
+/// them is counted, and those that have not read as many go and do.
 ///
 /// Between rounds it looks for the next for 20 microseconds, by the clock, and then
 /// sleeps. One look takes WebKit a fifth of one, and workers that look are in the way of
@@ -69,8 +81,13 @@ const STACKS: u32 = 5;
 const SPENT: u32 = 6;
 /// How long what is said of the job that failed is.
 const SAID: u32 = 7;
-/// Bytes of what the threads share before the globals.
-const HEAD: u32 = 160;
+/// Which script the jobs are of.
+const SCRIPT: u32 = 8;
+/// How many messages each worker was sent.
+const MAIL: u32 = 9;
+const WORDS: u32 = 40;
+/// Bytes of what the threads share.
+const LEN: u32 = WORDS + 128;
 
 /// Whether memory may be shared with a worker: a page has to ask for it, by its headers.
 pub(super) fn can_share() -> bool {
@@ -93,30 +110,134 @@ fn lane_url() -> Result<&'static str, JsValue> {
     Ok(URL.get_or_init(|| url))
 }
 
-/// What the threads share.
-struct Control {
-    buffer: SharedArrayBuffer,
+fn message(of: &[(&str, &JsValue)]) -> Result<JsValue, JsValue> {
+    let message = Object::new();
+    for (name, value) in of {
+        Reflect::set(&message, &(*name).into(), value)?;
+    }
+
+    Ok(message.into())
+}
+
+/// The workers, for as long as a script has it.
+struct Pool {
+    control: SharedArrayBuffer,
     ints: Int32Array,
+    round: Cell<i32>,
+    scripts: Cell<u32>,
+    workers: Vec<Worker>,
+}
+
+impl Pool {
+    fn get() -> Rc<Self> {
+        thread_local! {
+            static POOL: RefCell<Weak<Pool>> = const { RefCell::new(Weak::new()) };
+        }
+
+        POOL.with_borrow_mut(|pool| {
+            pool.upgrade().unwrap_or_else(|| {
+                let made = Rc::new(Self::new());
+                *pool = Rc::downgrade(&made);
+                made
+            })
+        })
+    }
+
+    /// Starts the workers. Where one cannot be, there are fewer. They begin once the page
+    /// is let go, so for some frames all is done here.
+    fn new() -> Self {
+        let control = SharedArrayBuffer::new(LEN);
+        let mut pool = Self {
+            ints: Int32Array::new_with_byte_offset_and_length(&control, 0, WORDS / 4),
+            control,
+            round: Cell::new(0),
+            scripts: Cell::new(0),
+            workers: Vec::new(),
+        };
+        let get = |of: &JsValue, name: &str| Reflect::get(of, &name.into()).unwrap_or_default();
+        let navigator = get(&js_sys::global(), "navigator");
+        let cores = get(&navigator, "hardwareConcurrency").as_f64();
+        let cores = cores.map_or(1, |cores| cores as u32);
+        for index in 1..cores.min(THREADS.load(Ordering::Relaxed)).min(MAX_LANES) {
+            let start = || {
+                let worker = Worker::new(lane_url()?)?;
+                worker.post(&message(&[
+                    ("control", pool.control.as_ref()),
+                    ("index", &index.into()),
+                ])?)?;
+                Ok::<_, JsValue>(worker)
+            };
+            let Ok(worker) = start() else {
+                break;
+            };
+            pool.workers.push(worker);
+        }
+        pool.ints.set_index(MAIL, 1);
+
+        pool
+    }
+
+    /// Sends all workers a message, and has them read it.
+    fn post(&self, message: &JsValue) -> Result<(), JsValue> {
+        if self.workers.is_empty() {
+            return Ok(());
+        }
+        for worker in &self.workers {
+            worker.post(message)?;
+        }
+        Atomics::add(&self.ints, MAIL, 1)?;
+
+        // One that saw no message sleeps only while the ticket is what it was.
+        self.begin(0)
+    }
+
+    /// Has a round of `count` jobs on.
+    fn begin(&self, count: u32) -> Result<(), JsValue> {
+        self.round.set(self.round.get() % 0x7FFF + 1);
+        let ticket = self.round.get() << 16 | count as i32;
+        Atomics::store(&self.ints, TICKET, ticket)?;
+        Atomics::notify(&self.ints, TICKET)?;
+
+        Ok(())
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        for worker in &self.workers {
+            worker.terminate();
+        }
+    }
+}
+
+/// What the workers know a script by.
+struct Shared {
+    pool: Rc<Pool>,
+    script: u32,
+    /// Its globals: each is in one of the two.
     numbers: Float64Array,
     wide: BigInt64Array,
 }
 
+impl Drop for Shared {
+    fn drop(&mut self) {
+        // They are to let go of its memory. If not, they do so when they end.
+        let _ = message(&[("script", &self.script.into())]).and_then(|gone| self.pool.post(&gone));
+    }
+}
+
 pub(super) struct Lanes {
-    /// `None` where there are to be no other threads.
-    control: Option<Control>,
     fuel: Global,
     /// The script's, and those of the instance here that runs jobs.
     globals: Vec<(Global, Global)>,
-    has_started: bool,
     job: Function,
     memory: Memory,
-    module: Module,
-    round: i32,
+    /// `None` where there are to be no other threads.
+    shared: Option<Shared>,
     /// The stack pointer of the instance here.
     stack: Option<Global>,
     /// Where the stacks of the threads are, for `stack_top`, once there are any.
     stacks: Option<u32>,
-    workers: Vec<Worker>,
     _flush: Closure<dyn Fn() -> i32>,
 }
 
@@ -144,30 +265,38 @@ impl Lanes {
         let globals: Vec<_> = (0..)
             .map_while(|nth| Some((global(exports, nth)?, global(&own, nth)?)))
             .collect();
-        let control = is_shared.then(|| {
-            let buffer = SharedArrayBuffer::new(HEAD + 8 * globals.len() as u32);
-            Control {
-                ints: Int32Array::new_with_byte_offset_and_length(&buffer, 0, HEAD / 4),
-                numbers: Float64Array::new_with_byte_offset(&buffer, HEAD),
-                wide: BigInt64Array::new_with_byte_offset(&buffer, HEAD),
-                buffer,
-            }
-        });
+        let share = || {
+            let kept = SharedArrayBuffer::new(8 * globals.len().max(1) as u32);
+            let pool = Pool::get();
+            pool.scripts.set(pool.scripts.get().wrapping_add(1));
+            let script = pool.scripts.get();
+            pool.post(&message(&[
+                ("script", &script.into()),
+                ("module", module.as_ref()),
+                ("memory", memory.as_ref()),
+                ("kept", kept.as_ref()),
+            ])?)?;
+
+            Ok::<_, JsValue>(Shared {
+                pool,
+                script,
+                numbers: Float64Array::new(&kept),
+                wide: BigInt64Array::new(&kept),
+            })
+        };
+        // Without them, all is done here.
+        let shared = is_shared.then(share).and_then(Result::ok);
 
         Ok(Self {
-            control,
             fuel: export(&own, FUEL)?,
             globals,
-            has_started: false,
             job: export(&own, JOB)?,
             memory,
-            module,
-            round: 0,
+            shared,
             stack: Reflect::get(&own, &STACK.into())
                 .ok()
                 .and_then(|stack| stack.dyn_into().ok()),
             stacks: None,
-            workers: Vec::new(),
             _flush: refuse,
         })
     }
@@ -177,40 +306,10 @@ impl Lanes {
         if self.stacks.is_some() {
             return Ok(());
         }
-        let lanes = if self.control.is_some() { MAX_LANES } else { 1 };
+        let lanes = if self.shared.is_some() { MAX_LANES } else { 1 };
         let growing: &Growing = self.memory.unchecked_ref();
         let pages = growing.grow(lanes * STACK_PAGES).map_err(|_| NO_STACKS)?;
         self.stacks = Some((pages << 16) - mailbox::SIZE);
-
-        Ok(())
-    }
-
-    /// Starts the workers. Where one cannot be, there are fewer. They begin once the page
-    /// is let go, so for some frames all is done here.
-    fn start(&mut self) -> Result<(), JsValue> {
-        let Some(control) = &self.control else {
-            return Ok(());
-        };
-        let stacks = self.stacks.unwrap_or_default();
-        control.ints.set_index(STACKS, stacks as i32);
-        let url = lane_url()?;
-        let navigator = Reflect::get(&js_sys::global(), &"navigator".into())?;
-        let cores = Reflect::get(&navigator, &"hardwareConcurrency".into())?;
-        let cores = cores.as_f64().map_or(1, |cores| cores as u32);
-        for index in 1..cores.min(MAX_LANES) {
-            let message = Object::new();
-            for (name, value) in [
-                ("module", self.module.as_ref()),
-                ("memory", self.memory.as_ref()),
-                ("control", control.buffer.as_ref()),
-                ("index", &index.into()),
-            ] {
-                Reflect::set(&message, &name.into(), value)?;
-            }
-            let worker = Worker::new(url)?;
-            worker.post(&message)?;
-            self.workers.push(worker);
-        }
 
         Ok(())
     }
@@ -240,17 +339,16 @@ impl Lanes {
     }
 
     /// Runs `count` jobs, with at most `fuel`, and answers how much of it is left.
-    pub(super) fn run(&mut self, count: u32, fuel: i32) -> Result<i32, ScriptError> {
-        if count > 1 && !self.has_started {
-            self.has_started = true;
-            // Without them, all is done here.
-            let _ = self.start();
-        }
-        if self.workers.is_empty() {
+    pub(super) fn run(&self, count: u32, fuel: i32) -> Result<i32, ScriptError> {
+        let shared = self.shared.as_ref().filter(|shared| {
+            let is_split = count > 1 && THREADS.load(Ordering::Relaxed) > 1;
+            is_split && !shared.pool.workers.is_empty()
+        });
+        let Some(shared) = shared else {
             return (0..count).try_fold(fuel, |left, nth| self.job(nth, left));
-        }
+        };
         let mut failure = None;
-        let ran = self.share(count, fuel, &mut failure);
+        let ran = self.share(shared, count, fuel, &mut failure);
         if let Some(why) = failure {
             return Err(why);
         }
@@ -259,20 +357,19 @@ impl Lanes {
     }
 
     fn share(
-        &mut self,
+        &self,
+        shared: &Shared,
         count: u32,
         fuel: i32,
         failure: &mut Option<ScriptError>,
     ) -> Result<Result<i32, ScriptError>, JsValue> {
-        let Some(control) = &self.control else {
-            return Ok(Ok(fuel));
-        };
-        let ints = &control.ints;
+        let Shared { pool, .. } = shared;
+        let ints = &pool.ints;
         for (nth, (global, _)) in (0..).zip(&self.globals) {
             let value = global.value();
             match value.as_f64() {
-                Some(number) => control.numbers.set_index(nth, number),
-                None => control
+                Some(number) => shared.numbers.set_index(nth, number),
+                None => shared
                     .wide
                     .set_index(nth, value.try_into().unwrap_or_default()),
             }
@@ -283,14 +380,14 @@ impl Lanes {
             (FAILED, 0),
             (LEFT, fuel),
             (SPENT, 0),
+            (SCRIPT, shared.script as i32),
+            (STACKS, self.stacks.unwrap_or_default() as i32),
         ] {
             ints.set_index(at, number);
         }
         // Every job of the round before is done, so nothing reads the above until this
         // says there are jobs.
-        self.round = self.round % 0x7FFF + 1;
-        Atomics::store(ints, TICKET, self.round << 16 | count as i32)?;
-        Atomics::notify(ints, TICKET)?;
+        pool.begin(count)?;
         loop {
             let ticket = Atomics::load(ints, TICKET)?;
             let left = ticket & 0xFFFF;
@@ -333,18 +430,10 @@ impl Lanes {
             4 => Err(out_of_stack()),
             _ => {
                 let len = ints.get_index(SAID) as u32;
-                let words = Uint8Array::new_with_byte_offset_and_length(&control.buffer, 32, len);
+                let words = Uint8Array::new_with_byte_offset_and_length(&pool.control, WORDS, len);
                 let words = String::from_utf8_lossy(&words.to_vec()).into_owned();
                 Err(ScriptError::Trap(words))
             }
         })
-    }
-}
-
-impl Drop for Lanes {
-    fn drop(&mut self) {
-        for worker in &self.workers {
-            worker.terminate();
-        }
     }
 }

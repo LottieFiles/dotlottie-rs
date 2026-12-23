@@ -1,8 +1,9 @@
-//! The threads a script's jobs run on. Each has an instance of its own of the
-//! script's module, over the one memory there is, and takes the next job until
-//! there is none. The thread that asked does too, so it never waits for one that
-//! has not started, and goes on once every job is done: while any runs, nothing
-//! else touches the memory.
+//! The threads that jobs run on: one set for the process, that all scripts share. On each
+//! a script has an instance of its own of its module, over the one memory it has, which is
+//! made the first time that thread runs a job of it. A thread takes the next job until
+//! there is none. The one that asked does too, so it never waits for one that has not
+//! started, and goes on once every job is done: while any runs, nothing else touches the
+//! memory.
 //!
 //! A job starts from the globals the script had as it asked, whichever thread it
 //! is on and whatever ran there before: the same jobs do the same on any machine.
@@ -10,24 +11,21 @@
 use std::{
     cell::UnsafeCell,
     hint,
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::{
         atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering},
-        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
-use super::{Globals, Lane, Seed};
-use crate::script::{link::MAX_LANES, ScriptError};
+use super::{Globals, Lane, Seed, ThreadEnv};
+use crate::script::{link::MAX_LANES, runtime::THREADS, ScriptError};
 
 /// How long a thread looks for more jobs before it sleeps, in which a script that asks
 /// again finds it awake. Not a count: what one look takes differs by machine.
 const LOOK: Duration = Duration::from_micros(20);
-
-/// How many threads run jobs, for a bench to compare.
-#[cfg(feature = "script-bench")]
-pub(crate) static LANES: AtomicU32 = AtomicU32::new(MAX_LANES);
 
 /// What one call has run.
 pub(super) struct Round {
@@ -39,7 +37,7 @@ pub(super) struct Round {
     pub(super) stacks: u32,
 }
 
-/// What the threads share. None of it is allocated anew for a round.
+/// What the threads share of a script. None of it is allocated anew for a round.
 struct Shared {
     /// Which round it is, and below that how many of its jobs are not started: in one
     /// number, so that a job is only ever taken from the round that is on.
@@ -51,8 +49,13 @@ struct Shared {
     round: UnsafeCell<Round>,
     /// What stopped the first job that failed.
     failure: Mutex<Option<ScriptError>>,
-    is_over: Mutex<bool>,
-    wake: Condvar,
+    /// How many threads of the pool may use what the script has.
+    inside: AtomicU32,
+    /// Of each thread by its number, what it runs jobs with. Only it uses that, until the
+    /// script goes.
+    lanes: [Mutex<Option<Lane>>; MAX_LANES as usize],
+    /// A bit for each thread that could not have one.
+    without: AtomicU32,
 }
 
 // SAFETY: `round` is read by who took a job of it, and written when there is none that
@@ -140,34 +143,176 @@ impl Shared {
         }
     }
 
-    /// What a thread does until the script is unloaded.
-    fn attend(&self, lane: &mut Lane) {
+    /// Whether it has a job that the thread `index` could take.
+    fn has_job(&self, index: u32) -> bool {
+        self.ticket.load(Ordering::Relaxed) as u32 != 0
+            && self.without.load(Ordering::Relaxed) & 1 << index == 0
+    }
+}
+
+/// A thread of the pool that may use what a script has, which waits for it to go.
+struct Inside(Arc<Shared>);
+
+impl Inside {
+    /// Only for a script that the pool has, with the pool locked.
+    fn new(shared: &Arc<Shared>) -> Self {
+        shared.inside.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::clone(shared))
+    }
+
+    /// Runs jobs of the script for as long as it has any every now and then.
+    fn attend(&self, pool: &Common, index: u32, seed: &Seed) {
+        let shared = &*self.0;
+        let mut lane = locked(&shared.lanes[index as usize]);
+        // It has one before it takes a job, which is lost if there is nothing to run it.
+        if lane.is_none() {
+            *lane = Lane::new(seed, index).ok();
+        }
+        let Some(lane) = lane.as_mut() else {
+            shared.without.fetch_or(1 << index, Ordering::Relaxed);
+            return;
+        };
         loop {
-            let seen = self.work(lane);
-            if look(|| self.ticket.load(Ordering::Relaxed) != seen) {
-                continue;
-            }
-            let mut is_over = locked(&self.is_over);
-            while !*is_over && self.ticket.load(Ordering::Relaxed) == seen {
-                is_over = self
-                    .wake
-                    .wait(is_over)
-                    .unwrap_or_else(PoisonError::into_inner);
-            }
-            if *is_over {
+            let seen = pool.epoch.load(Ordering::Acquire);
+            shared.work(lane);
+            let is_other = look(|| pool.epoch.load(Ordering::Relaxed) != seen);
+            if !is_other || !shared.has_job(index) {
                 return;
             }
         }
     }
 }
 
+impl Drop for Inside {
+    fn drop(&mut self) {
+        self.0.inside.fetch_sub(1, Ordering::Release);
+    }
+}
+
+/// What the threads of the pool share.
+struct Common {
+    /// Goes on whenever there may be something else to do.
+    epoch: AtomicU32,
+    scripts: Mutex<Scripts>,
+    wake: Condvar,
+}
+
+#[derive(Default)]
+struct Scripts {
+    all: Vec<(Arc<Shared>, Seed)>,
+    is_over: bool,
+}
+
+impl Common {
+    fn tell(&self) {
+        self.epoch.fetch_add(1, Ordering::Release);
+        // One that saw nothing to do is asleep by the time this is let go.
+        drop(locked(&self.scripts));
+        self.wake.notify_all();
+    }
+
+    /// What a thread does until there is no script that has jobs.
+    fn attend(&self, index: u32) {
+        loop {
+            // Before it looks for one, or it could sleep through what came since.
+            let seen = self.epoch.load(Ordering::Acquire);
+            let mut scripts = locked(&self.scripts);
+            if scripts.is_over {
+                return;
+            }
+            let found = scripts.all.iter().find(|(shared, _)| shared.has_job(index));
+            let found = found.filter(|_| index < THREADS.load(Ordering::Relaxed));
+            if let Some((shared, seed)) = found {
+                let (inside, seed) = (Inside::new(shared), seed.clone());
+                drop(scripts);
+                let ran = catch_unwind(AssertUnwindSafe(|| inside.attend(self, index, &seed)));
+                if ran.is_err() {
+                    // The engine failed there. The other scripts still have this thread.
+                    inside.0.without.fetch_or(1 << index, Ordering::Relaxed);
+                }
+                continue;
+            }
+            while !scripts.is_over && self.epoch.load(Ordering::Relaxed) == seen {
+                scripts = self
+                    .wake
+                    .wait(scripts)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        }
+    }
+}
+
+/// The threads, for as long as a script has it.
+struct Pool {
+    common: Arc<Common>,
+    cores: u32,
+    threads: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl Pool {
+    fn get() -> Arc<Self> {
+        static POOL: Mutex<Weak<Pool>> = Mutex::new(Weak::new());
+
+        let mut pool = locked(&POOL);
+        if let Some(pool) = pool.upgrade() {
+            return pool;
+        }
+        let made = Arc::new(Self {
+            common: Arc::new(Common {
+                epoch: AtomicU32::new(0),
+                scripts: Mutex::default(),
+                wake: Condvar::new(),
+            }),
+            cores: thread::available_parallelism().map_or(1, |cores| cores.get() as u32),
+            threads: Mutex::default(),
+        });
+        *pool = Arc::downgrade(&made);
+
+        made
+    }
+
+    /// Has as many threads as there may be. Where one cannot be, there are fewer.
+    fn start(&self) {
+        let mut threads = locked(&self.threads);
+        let most = self
+            .cores
+            .min(THREADS.load(Ordering::Relaxed))
+            .min(MAX_LANES);
+        for index in threads.len() as u32 + 1..most {
+            let common = Arc::clone(&self.common);
+            let thread = thread::Builder::new()
+                .name("dotlottie-job".into())
+                .spawn(move || {
+                    if let Some(_env) = ThreadEnv::new() {
+                        common.attend(index);
+                    }
+                });
+            let Ok(thread) = thread else {
+                return;
+            };
+            threads.push(thread);
+        }
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        locked(&self.common.scripts).is_over = true;
+        self.common.tell();
+        for thread in locked(&self.threads).drain(..) {
+            // One that panicked has nothing more to say.
+            let _ = thread.join();
+        }
+    }
+}
+
 pub(super) struct Lanes {
-    has_started: bool,
     own: Lane,
+    /// Once there was work for more than one thread.
+    pool: Option<Arc<Pool>>,
     round: u32,
     seed: Seed,
     shared: Arc<Shared>,
-    threads: Vec<JoinHandle<()>>,
 }
 
 impl Lanes {
@@ -180,8 +325,8 @@ impl Lanes {
         };
 
         Ok(Self {
-            has_started: false,
             own: Lane::new(&seed, 0)?,
+            pool: None,
             round: 0,
             seed,
             shared: Arc::new(Shared {
@@ -191,10 +336,10 @@ impl Lanes {
                 spent: AtomicI64::new(0),
                 round: UnsafeCell::new(round),
                 failure: Mutex::new(None),
-                is_over: Mutex::new(false),
-                wake: Condvar::new(),
+                inside: AtomicU32::new(0),
+                lanes: Default::default(),
+                without: AtomicU32::new(0),
             }),
-            threads: Vec::new(),
         })
     }
 
@@ -210,23 +355,12 @@ impl Lanes {
         unsafe { (*self.shared.round.get()).stacks = stacks };
     }
 
-    /// Starts the other threads. Where one cannot be, there are fewer.
-    fn start(&mut self) {
-        self.has_started = true;
-        let cores = thread::available_parallelism().map_or(1, |cores| cores.get() as u32);
-        #[cfg(feature = "script-bench")]
-        let cores = cores.min(LANES.load(Ordering::Relaxed));
-        for index in 1..cores.min(MAX_LANES) {
-            let (shared, seed) = (Arc::clone(&self.shared), self.seed.clone());
-            let thread = thread::Builder::new()
-                .name("dotlottie-job".into())
-                .spawn(move || {
-                    if let Ok(mut lane) = Lane::new(&seed, index) {
-                        shared.attend(&mut lane);
-                    }
-                });
-            self.threads.extend(thread);
-        }
+    /// Has the threads of the pool take jobs of this script.
+    fn enlist(&mut self) {
+        let pool = Pool::get();
+        let script = (Arc::clone(&self.shared), self.seed.clone());
+        locked(&pool.common.scripts).all.push(script);
+        self.pool = Some(pool);
     }
 
     /// Runs `count` jobs, with at most `fuel`, and answers how much of it is left. `keep`
@@ -243,8 +377,9 @@ impl Lanes {
         if count == 0 {
             return Ok(fuel);
         }
-        if count > 1 && !self.has_started {
-            self.start();
+        let is_split = count > 1 && THREADS.load(Ordering::Relaxed) > 1;
+        if is_split && self.pool.is_none() {
+            self.enlist();
         }
         let shared = &*self.shared;
         // SAFETY: every job of the round before is done.
@@ -258,10 +393,9 @@ impl Lanes {
         self.round = self.round.wrapping_add(1);
         let ticket = u64::from(self.round) << 32 | u64::from(count);
         shared.ticket.store(ticket, Ordering::Release);
-        if !self.threads.is_empty() {
-            // One that saw no job is asleep by the time this is let go.
-            drop(locked(&shared.is_over));
-            shared.wake.notify_all();
+        if let Some(pool) = self.pool.as_ref().filter(|_| is_split) {
+            pool.start();
+            pool.common.tell();
         }
         shared.work(&mut self.own);
         let is_done = || shared.done.load(Ordering::Acquire) == count;
@@ -285,11 +419,19 @@ impl Lanes {
 
 impl Drop for Lanes {
     fn drop(&mut self) {
-        *locked(&self.shared.is_over) = true;
-        self.shared.wake.notify_all();
-        for thread in self.threads.drain(..) {
-            // One that panicked has nothing more to say.
-            let _ = thread.join();
+        let Some(pool) = &self.pool else {
+            return;
+        };
+        let is_other = |(shared, _): &(Arc<Shared>, Seed)| !Arc::ptr_eq(shared, &self.shared);
+        locked(&pool.common.scripts).all.retain(is_other);
+        // One that looks for more of its jobs goes to look elsewhere.
+        pool.common.epoch.fetch_add(1, Ordering::Release);
+        while self.shared.inside.load(Ordering::Acquire) != 0 {
+            thread::yield_now();
+        }
+        // The instances go before what they are made of, whatever thread has a hold of this.
+        for lane in &self.shared.lanes {
+            locked(lane).take();
         }
     }
 }

@@ -272,6 +272,53 @@ async function checkStacks(core, wasm) {
   return failed;
 }
 
+/**
+ * What is wrong with how players that come and go share the workers: each is to draw what it
+ * does alone, and all have as many workers as one.
+ */
+async function checkSharing(core, wasm) {
+  const failed = [];
+  const Own = globalThis.Worker;
+  let [now, most, made] = [0, 0, 0];
+  globalThis.Worker = class extends Own {
+    constructor(...args) {
+      super(...args);
+      made++;
+      most = Math.max(most, ++now);
+    }
+    terminate() {
+      super.terminate();
+      now--;
+    }
+  };
+  const start = () => {
+    const drawer = new core.DotLottiePlayerWasm();
+    drawer.setup_sw_target(SIDE, SIDE);
+    drawer.load_script_data(wasm, SIDE, SIDE);
+    return { drawer, frames: 0 };
+  };
+  const hashes = new Map();
+  const all = [start()];
+  for (let round = 0; round < 40; round++) {
+    if (round % 3 === 0 && all.length < 5) all.push(start());
+    if (round % 7 === 6) all.splice(round % all.length, 1)[0].drawer.free();
+    for (const player of all) {
+      player.drawer.tick(FRAME);
+      const why = player.drawer.script_error();
+      if (why !== undefined) failed.push(`players share workers: ${why}`);
+      const hash = player.drawer.get_pixel_buffer().reduce((hash, byte) => Math.imul(hash ^ byte, 0x01000193), 0x811c9dc5);
+      if ((hashes.get(++player.frames) ?? hash) !== hash) failed.push(`players that share workers draw the same: frame ${player.frames}`);
+      hashes.set(player.frames, hash);
+    }
+    await new Promise((done) => setTimeout(done, 4));
+  }
+  for (const { drawer } of all) drawer.free();
+  globalThis.Worker = Own;
+  const wanted = globalThis.crossOriginIsolated ? Math.min(navigator.hardwareConcurrency, 8) - 1 : 0;
+  if (most !== wanted || made !== wanted || now !== 0) failed.push(`players share ${wanted} workers: ${made} were made, ${most} at a time, and ${now} are left`);
+  return failed;
+}
+
 function measure(core, { scalar, simd }, effects, each) {
   // ThorVG is initialized while there is a player.
   const player = new core.DotLottiePlayerWasm();
@@ -385,6 +432,7 @@ globalThis.run = async ({ hashes, each, effects: names, isMeasured }) => {
   const failed = check(core, { scalar, simd }, effects, { lottie, lottieFile, chartFile }, hashes, each);
   const jobs = await checkJobs(core, effects.lava, isMeasured);
   if (jobs.why !== undefined) failed.push(`jobs run: ${jobs.why}`);
+  failed.push(...await checkSharing(core, effects.lava));
   failed.push(...(await checkStacks(core, await bytes("/deep.wasm"))));
   const results = isMeasured && !globalThis.crossOriginIsolated ? measure(core, { scalar, simd }, effects, each) : {};
   if (isMeasured) results[globalThis.crossOriginIsolated ? "jobs/threads" : "jobs/one after another"] = jobs.took;

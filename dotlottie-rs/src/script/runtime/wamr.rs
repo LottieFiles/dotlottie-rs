@@ -21,7 +21,7 @@ use crate::script::{
 };
 
 #[path = "lanes.rs"]
-pub(crate) mod lanes;
+mod lanes;
 
 use lanes::{Lanes, Round};
 
@@ -80,6 +80,23 @@ unsafe impl Send for Seed {}
 /// All of them, as the engine has them.
 pub(crate) type Globals = Vec<u8>;
 
+/// What the engine needs of a thread that runs jobs, for as long as it does.
+pub(crate) struct ThreadEnv(());
+
+impl ThreadEnv {
+    pub(crate) fn new() -> Option<Self> {
+        // SAFETY: the engine was started, and this thread has none.
+        unsafe { ffi::wasm_runtime_init_thread_env() }.then_some(Self(()))
+    }
+}
+
+impl Drop for ThreadEnv {
+    fn drop(&mut self) {
+        // SAFETY: it was made on this thread, which keeps it.
+        unsafe { ffi::wasm_runtime_destroy_thread_env() };
+    }
+}
+
 /// An instance that runs jobs. What is null was not made yet.
 pub(crate) struct Lane {
     env: ffi::wasm_exec_env_t,
@@ -89,6 +106,9 @@ pub(crate) struct Lane {
     job: ffi::wasm_function_inst_t,
     stack: *mut u32,
 }
+
+// SAFETY: one thread at a time uses it.
+unsafe impl Send for Lane {}
 
 /// Where a global of an instance is that is exported, or null.
 ///
@@ -133,9 +153,6 @@ impl Lane {
         // SAFETY: the module and the other instance are alive, and what is found in this
         // one lives as long as it.
         unsafe {
-            if index > 0 && !ffi::wasm_runtime_init_thread_env() {
-                return Err(ScriptError::Compile("no thread for it".into()));
-            }
             lane.instance = made(|why, room| {
                 ffi::wasm_runtime_instantiate(seed.module, JOB_STACK, 0, why, room)
             })?;
@@ -197,9 +214,6 @@ impl Drop for Lane {
             if !self.instance.is_null() {
                 dotlottie_lend_memory(self.instance, ptr::null_mut());
                 ffi::wasm_runtime_deinstantiate(self.instance);
-            }
-            if self.index > 0 {
-                ffi::wasm_runtime_destroy_thread_env();
             }
         }
     }

@@ -6,7 +6,7 @@ use super::draw_tests::script;
 use super::ScriptError;
 use crate::dotlottie::build_zip;
 use crate::player::Error;
-use crate::{ColorSpace, Player, PlayerEvent, Rgba};
+use crate::{ColorSlot, ColorSpace, Fit, Layout, Player, PlayerEvent, Rgba};
 
 const SIDE: u32 = 100;
 const NONE: u32 = 0;
@@ -56,7 +56,8 @@ fn square() -> Vec<u8> {
 }
 
 /// A .lottie with the rest of that manifest, the animations `green` of 100 and `blue` of
-/// 50, and `square`, `broken`, which is no script, and `fails`, which stops as it starts.
+/// 50, and `square`, `turns`, a square that is blue from its second frame on, `broken`,
+/// which is no script, and `fails`, which stops as it starts.
 fn file(manifest: &str) -> Vec<u8> {
     let manifest = format!(r#"{{"version":"2",{manifest}}}"#);
     let [green, blue] = [(100, "#00ff00"), (50, "#0000ff")].map(|(side, of)| animation(side, of));
@@ -66,6 +67,11 @@ fn file(manifest: &str) -> Vec<u8> {
             (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32)))"#,
     )
     .unwrap();
+    let turns = script(&[
+        "rect n 0 0 20 20 0
+            fill n 0xFF0000FF",
+        "fill n 0x0000FFFF",
+    ]);
     build_zip(&[
         ("manifest.json", manifest.as_bytes(), true),
         ("a/green.json", green.as_bytes(), true),
@@ -73,8 +79,14 @@ fn file(manifest: &str) -> Vec<u8> {
         ("a/none.json", b"no Lottie", false),
         ("w/square.wasm", &square(), true),
         ("w/stored.wasm", &square(), false),
+        ("w/turns.wasm", &turns, true),
         ("w/broken.wasm", b"no script", true),
         ("w/fails.wasm", &fails, true),
+        (
+            "t/tint.json",
+            br#"{"rules":[{"id":"tint","type":"Color","value":[1,0,0]}]}"#,
+            false,
+        ),
     ])
 }
 
@@ -386,4 +398,49 @@ fn the_background_is_behind_it() {
     assert_eq!(next(&mut player), [RED, WHITE, WHITE]);
     player.load_animation(c"green").unwrap();
     assert_eq!(next(&mut player), [RED, GREEN, GREEN]);
+}
+
+/// Those are for an animation, and there is none.
+#[test]
+fn a_slot_or_a_theme_does_not_keep_it_from_being_drawn() {
+    let alone = r#""animations":[{"id":"green"}],"themes":[{"id":"tint"}],
+        "scripts":[{"id":"turns","width":100,"height":100}],"initial":{"script":"turns"}"#;
+    type Set<'a> = &'a dyn Fn(&mut Player) -> Result<(), Error>;
+    let sets: [(&str, Set); 3] = [
+        ("a slot", &|player| {
+            player.set_color_slot("tint", ColorSlot::new([1.0, 0.0, 0.0]))
+        }),
+        ("a theme", &|player| player.set_theme(c"tint")),
+        ("no slot", &|player| player.clear_slot("tint")),
+    ];
+    for (what, set) in sets {
+        let mut player = started(alone);
+        set(&mut player).unwrap();
+        assert_eq!(next(&mut player), SMALL_SQUARE, "{what}");
+        set(&mut player).unwrap();
+        assert_eq!(next(&mut player), [BLUE, NONE, NONE], "{what}");
+
+        player.load_animation(c"green").unwrap();
+        assert_eq!(next(&mut player), [BLUE, GREEN, GREEN], "{what}");
+    }
+}
+
+/// Also if it does not change, nor where it is on the canvas.
+#[test]
+fn it_is_drawn_anew_on_a_canvas_of_another_size() {
+    let alone = format!(r#"{BOTH},{LISTED},"initial":{{"script":"square"}}"#);
+    let mut player = player();
+    player
+        .set_layout(Layout::new(Fit::None, [0.0, 0.0]))
+        .unwrap();
+    player.load_dotlottie_data(&file(&alone)).unwrap();
+    assert_eq!(next(&mut player), SMALL_SQUARE);
+    for side in [SIDE + 50, SIDE] {
+        player
+            .set_sw_target(side, side, ColorSpace::ABGR8888)
+            .unwrap();
+        player.tick(16.0).unwrap();
+        let at = |at: u32| player.pixels()[(at * side + at) as usize];
+        assert_eq!([10, 30, 80].map(at), SMALL_SQUARE, "{side}");
+    }
 }

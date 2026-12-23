@@ -321,7 +321,10 @@ impl<R: Renderer> LottieRendererImpl<R> {
                 .map_err(into_lottie::<R>)?;
         }
 
-        if self.animation.is_some() || self.background_shape.is_some() {
+        let is_drawn = self.animation.is_some() || self.background_shape.is_some();
+        #[cfg(feature = "script")]
+        let is_drawn = is_drawn || self.overlay.is_some();
+        if is_drawn {
             self.updated = true;
         }
 
@@ -469,8 +472,10 @@ impl<R: Renderer> LottieRendererImpl<R> {
         if !self.slots_dirty {
             return Ok(());
         }
-
-        let animation = self.animation.as_mut().ok_or(Error::AnimationNotLoaded)?;
+        // They are of an animation, and the next to be loaded starts without them.
+        let Some(animation) = self.animation.as_mut() else {
+            return Ok(());
+        };
 
         // 1. Delete previous batch code if it exists (1 FFI call)
         if let Some(old_code) = self.batch_slot_code.take() {

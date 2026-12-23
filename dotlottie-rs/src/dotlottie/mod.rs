@@ -2,8 +2,8 @@ mod archive;
 mod errors;
 mod manifest;
 
-#[cfg(test)]
-pub(crate) use archive::test_util::build_zip;
+#[cfg(any(test, feature = "script-bench"))]
+pub use archive::test_util::build_zip;
 pub use errors::*;
 pub use manifest::*;
 
@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 pub struct DotLottieManager {
-    active_animation_id: Box<str>,
+    active_animation_id: Option<Box<str>>,
     manifest: Manifest,
     version: u8,
     archive: Arc<Archive>,
@@ -29,14 +29,7 @@ impl DotLottieManager {
         let manifest_str = std::str::from_utf8(&manifest).map_err(|_| Error::ReadContentError)?;
         let manifest = Manifest::from_json(manifest_str).ok_or(Error::ReadContentError)?;
 
-        let id = manifest
-            .initial
-            .as_ref()
-            .and_then(|initial| initial.animation.as_ref())
-            .or_else(|| manifest.animations.first().map(|a| &a.id))
-            .ok_or(Error::AnimationsNotFound)?
-            .clone()
-            .into_boxed_str();
+        let id = Self::initial_animation(&manifest)?.map(Box::from);
 
         let version = manifest
             .version
@@ -52,9 +45,32 @@ impl DotLottieManager {
         })
     }
 
+    /// The animation that starts with the file: the one it names, or else its first. None
+    /// if what starts is a script alone, or if there are only scripts. A player without
+    /// scripts plays the first animation of such a file.
+    fn initial_animation(manifest: &Manifest) -> Result<Option<&str>, Error> {
+        let initial = manifest.initial.as_ref();
+        if let Some(id) = initial.and_then(|initial| initial.animation.as_deref()) {
+            return Ok(Some(id));
+        }
+        let has_scripts = cfg!(feature = "script");
+        let starts_script = has_scripts && initial.is_some_and(|initial| initial.script.is_some());
+        let first = manifest.animations.first().map(|first| first.id.as_str());
+        if starts_script {
+            Ok(None)
+        } else if first.is_some() {
+            Ok(first)
+        } else if has_scripts && manifest.scripts.as_ref().is_some_and(|all| !all.is_empty()) {
+            Ok(None)
+        } else {
+            Err(Error::AnimationsNotFound)
+        }
+    }
+
     #[inline]
     pub fn get_active_animation(&self) -> Result<String, Error> {
-        self.get_animation(&self.active_animation_id)
+        let id = self.active_animation_id();
+        self.get_animation(id.ok_or(Error::AnimationsNotFound)?)
     }
 
     pub fn get_animation(&self, animation_id: &str) -> Result<String, Error> {
@@ -87,9 +103,10 @@ impl DotLottieManager {
         &self.manifest
     }
 
+    /// The animation that starts with the file, or none if only a script does.
     #[inline]
-    pub fn active_animation_id(&self) -> String {
-        self.active_animation_id.to_string()
+    pub fn active_animation_id(&self) -> Option<&str> {
+        self.active_animation_id.as_deref()
     }
 
     #[inline]
@@ -134,6 +151,12 @@ impl AssetStore {
         DotLottieManager::read_animation(&self.archive, self.version, id)
             .ok()
             .map(Cow::into_owned)
+    }
+
+    /// A script of the container, by its id.
+    #[cfg(feature = "script")]
+    pub(crate) fn script(&self, id: &str) -> Option<Cow<'_, [u8]>> {
+        DotLottieManager::read_file(&self.archive, &format!("w/{id}.wasm")).ok()
     }
 
     /// Resolve a ThorVG resolver `src` to container bytes.
@@ -234,7 +257,7 @@ mod tests {
             .expect("fixture must be readable");
 
         let manager = DotLottieManager::new(&buffer).expect("manager creation");
-        assert!(!manager.active_animation_id().is_empty());
+        assert!(manager.active_animation_id().is_some());
         assert!(!manager.manifest().animations.is_empty());
     }
 

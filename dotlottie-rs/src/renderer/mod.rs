@@ -116,6 +116,10 @@ pub trait LottieRenderer {
         target_type: WgpuTargetType,
     ) -> Result<(), Error>;
 
+    /// Lets the animation go. What is drawn from now on is only the overlay.
+    #[cfg(feature = "script")]
+    fn unload(&mut self) -> Result<(), Error>;
+
     fn load_data(&mut self, data: &str, asset_resolver: Option<AssetResolver>)
         -> Result<(), Error>;
 
@@ -388,6 +392,24 @@ impl<R: Renderer> LottieRendererImpl<R> {
         Ok(background_shape)
     }
 
+    /// Draws the background, if it is to be seen, behind the lowest thing that is drawn.
+    fn insert_background(&mut self) -> Result<(), Error> {
+        let lowest = self.animation.as_ref().map(Drawable::Animation);
+        #[cfg(feature = "script")]
+        let lowest = lowest.or(self.overlay.map(Drawable::Overlay));
+        let Some(lowest) = lowest.filter(|_| !self.background.is_transparent()) else {
+            return Ok(());
+        };
+        let background_shape = self.create_background_shape()?;
+        self.renderer
+            .insert(Drawable::Shape(&background_shape), lowest)
+            .map_err(into_lottie::<R>)?;
+        self.background_shape = Some(background_shape);
+        self.updated = true;
+
+        Ok(())
+    }
+
     fn setup_drawables(
         &mut self,
         background_shape: Option<&R::Shape>,
@@ -580,6 +602,17 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
         Ok(())
     }
 
+    #[cfg(feature = "script")]
+    fn unload(&mut self) -> Result<(), Error> {
+        self.clear()?;
+        self.picture_width = 0.0;
+        self.picture_height = 0.0;
+        self.insert_background()?;
+        self.updated = true;
+
+        Ok(())
+    }
+
     fn load_data(
         &mut self,
         data: &str,
@@ -700,19 +733,9 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
         if let Some(bg) = self.background_shape.as_mut() {
             bg.fill(color).map_err(into_lottie::<R>)?;
             self.updated = true;
-        } else if !color.is_transparent() && self.animation.is_some() {
+        } else {
             // Background shape was skipped at load (was transparent). Now need it.
-            // Insert before the animation to maintain correct z-order.
-            let background_shape = self.create_background_shape()?;
-            let animation = self.animation.as_ref().ok_or(Error::AnimationNotLoaded)?;
-            self.renderer
-                .insert(
-                    Drawable::Shape(&background_shape),
-                    Drawable::Animation(animation),
-                )
-                .map_err(into_lottie::<R>)?;
-            self.background_shape = Some(background_shape);
-            self.updated = true;
+            self.insert_background()?;
         }
 
         Ok(())
@@ -882,8 +905,15 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
             self.renderer.remove(before).map_err(into_lottie::<R>)?;
         }
         self.overlay = overlay;
-        if let Err(error) = self.push_overlay() {
-            self.overlay = None;
+        let mut drawn = self.push_overlay();
+        if drawn.is_ok() && self.background_shape.is_none() {
+            drawn = self.insert_background();
+        }
+        if let Err(error) = drawn {
+            // It may be gone once this returns.
+            if let Some(overlay) = self.overlay.take() {
+                let _ = self.renderer.remove(overlay);
+            }
             return Err(error);
         }
         self.updated = true;

@@ -110,18 +110,68 @@ With jobs (`DL_JOB` and `dl_jobs_run`), add `-Wl,--export=__stack_pointer`.
 
 The clang that comes with Xcode makes no WebAssembly. That of Homebrew's `llvm` does.
 
+## In a .lottie
+
+A `.lottie` is a ZIP. Its scripts are in `w/`, beside the animations (`a/`), pictures (`i/`)
+and fonts (`f/`) that they load by name:
+
+    game.lottie
+    ├── manifest.json
+    ├── a/coin.json
+    └── w/game.wasm
+
+```json
+{
+  "version": "2",
+  "animations": [{ "id": "coin" }],
+  "scripts": [{ "id": "game", "name": "Coins", "width": 800, "height": 600 }],
+  "initial": { "script": "game" }
+}
+```
+
+`initial` is what starts when the file is loaded:
+
+| `initial`                                   | What runs                                                         |
+| ------------------------------------------- | ----------------------------------------------------------------- |
+| `{ "script": "game" }`                      | The script alone. The animations are there for it to load         |
+| `{ "animation": "main", "script": "game" }` | The script, over the animation                                    |
+| `{ "animation": "main" }`                   | The animation. The app can start a script later                   |
+
+`width` and `height` are the script's stage. Without them it is as large as the animation
+that it starts over, so a script that starts alone needs them. `animations` may be empty,
+but has to be there. Keep `version` at `"2"`: players take anything else for the first
+version of the format. One without scripts plays the first animation there is, and does not
+load a file that has none.
+
+To pack one, from the folder it is in:
+
+    zip -X -D -r ../game.lottie manifest.json a w
+
+`dotlottie-js` does not know of scripts yet: it leaves them out of a file that it saves.
+
 ## In an app
 
 | Rust                                  | C                                                    | Web                                    |
 | ------------------------------------- | ---------------------------------------------------- | -------------------------------------- |
-| `player.load_script(&wasm, 800.0, 600.0)` | `dotlottie_load_script(player, wasm, size, 800, 600)` | `player.load_script(wasm, 800, 600)` |
+| `player.load_dotlottie_data(&file)`   | `dotlottie_load_dotlottie_data(player, file, size)`  | `player.load_dotlottie_data(file)`     |
+| `player.set_autoplay_scripts(false)`  | `dotlottie_set_autoplay_scripts(player, false)`      | `player.set_autoplay_scripts(false)`   |
+| `player.load_script(c"game")`         | `dotlottie_load_script(player, "game")`              | `player.load_script("game")`           |
+| `player.load_script_data(&wasm, 800.0, 600.0)` | `dotlottie_load_script_data(player, wasm, size, 800, 600)` | `player.load_script_data(wasm, 800, 600)` |
 | `player.unload_script()`              | `dotlottie_unload_script(player)`                    | `player.unload_script()`               |
 | `player.script_error()`               | `dotlottie_get_script_error(player, …)`              | `player.script_error()`                |
 | `player.script_input(&event)`         | `dotlottie_script_input(player, events, count)`      | `player.script_input(kind, …)`         |
 
+The player has to be built with the feature `script`, and to be given its canvas before a
+file is loaded. A `.lottie` then starts the script that its `initial` names. An app that
+loads files it does not trust to run code turns that off with `set_autoplay_scripts` before
+it loads them, and can still start one by its id.
+
 The two numbers are the stage: what the script is told it has, and is fitted to the canvas
-as an animation of that size would be. The player has to be built with the feature
-`script`. A script that fails or does not return is stopped, and the animation plays on.
+as an animation of that size would be. One script runs at a time. That of a file runs until
+the app loads something else, and goes on if it loads another animation of the same file;
+one from `load_script_data` runs until it is unloaded or replaced. A script that fails or
+does not return is stopped, and the animation plays on. Loading a file whose script fails
+is no error: ask for `script_error`.
 
 A script hears only what the app hands it with `script_input`, before the `tick` that is to
 see it. Places are pixels of the canvas, from its top left, and the player finds where on

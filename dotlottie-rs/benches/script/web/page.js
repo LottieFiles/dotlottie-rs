@@ -26,7 +26,7 @@ function time(run) {
   return (median(Array.from({ length: 7 }, () => once(times))) / times) * 1000;
 }
 
-function check(core, scripts, effects, lottie, hashes, each) {
+function check(core, scripts, effects, { lottie, lottieFile }, hashes, each) {
   const failed = [];
   const expect = (name, is) => is || failed.push(name);
   const player = (side = SIDE) => {
@@ -49,14 +49,14 @@ function check(core, scripts, effects, lottie, hashes, each) {
     }
   }
 
-  alone.load_script(scalar, MOVE, 100);
+  alone.load_script_data(scalar, MOVE, 100);
   expect("draws without an animation", alone.tick(FRAME) && drawn(alone).some((pixel) => pixel));
   alone.unload_script();
   alone.tick(FRAME);
   expect("clears what it drew", drawn(alone).every((pixel) => !pixel));
 
   const pictures = [scalar, simd].map((wasm) => {
-    alone.load_script(wasm, PARTICLES, 200);
+    alone.load_script_data(wasm, PARTICLES, 200);
     for (let frame = 0; frame < 30; frame++) alone.tick(FRAME);
     return drawn(alone);
   });
@@ -64,7 +64,7 @@ function check(core, scripts, effects, lottie, hashes, each) {
 
   for (const [name, scene] of [...each, ["every", EVERY]]) {
     const pictures = [scalar, simd].map((wasm) => {
-      alone.load_script(wasm, scene, 100);
+      alone.load_script_data(wasm, scene, 100);
       for (let frame = 0; frame < 3; frame++) alone.tick(FRAME);
       expect(`${name} runs: ${alone.script_error()}`, alone.script_error() === undefined);
       return drawn(alone);
@@ -73,7 +73,7 @@ function check(core, scripts, effects, lottie, hashes, each) {
   }
 
   for (const [name, wasm] of Object.entries(effects)) {
-    alone.load_script(wasm, SIDE, SIDE);
+    alone.load_script_data(wasm, SIDE, SIDE);
     let before = [];
     for (let frame = 0; frame < 90; frame++) alone.tick(32);
     before = drawn(alone);
@@ -84,7 +84,7 @@ function check(core, scripts, effects, lottie, hashes, each) {
 
   const [MOVED, DOWN, UP] = [1, 2, 3];
   for (const [scene, isHeld] of [[EVENTS, false], [HELD, true]]) {
-    alone.load_script(simd, scene, 1);
+    alone.load_script_data(simd, scene, 1);
     for (const [kind, x, y, place = [x, y]] of [
       [MOVED, 30, 40, isHeld ? [0, 0] : undefined],
       [DOWN, 50, 60],
@@ -100,7 +100,7 @@ function check(core, scripts, effects, lottie, hashes, each) {
   }
   expect("refuses what is no event", !alone.script_input(99, 0, 0, 0, 0, 0, 0, 0, 0, 0));
 
-  alone.load_script(scalar, GROW, 1);
+  alone.load_script_data(scalar, GROW, 1);
   for (let frame = 1; frame <= 8; frame++) {
     alone.tick(FRAME);
     const count = drawn(alone).filter((pixel) => pixel).length;
@@ -120,25 +120,45 @@ function check(core, scripts, effects, lottie, hashes, each) {
   ]) {
     // More than once: what one leaves behind must not add up.
     for (let time = 0; time < 5; time++) {
-      over.load_script(scalar, scene, 1);
+      over.load_script_data(scalar, scene, 1);
       const before = over.current_frame();
       over.tick(FRAME);
       over.tick(FRAME);
       expect(`${why} is why: ${over.script_error()}`, why.test(over.script_error() ?? ""));
       expect(`plays on after ${why}`, over.current_frame() !== before);
     }
-    over.load_script(scalar, MOVE, 100);
+    over.load_script_data(scalar, MOVE, 100);
     expect(`runs another after ${why}`, over.tick(FRAME) && over.script_error() === undefined);
   }
 
   let thrown;
   try {
-    over.load_script(new Uint8Array([1, 2, 3]), 1, 1);
+    over.load_script_data(new Uint8Array([1, 2, 3]), 1, 1);
   } catch (error) {
     thrown = error.message;
   }
   expect(`says why it does not load: ${thrown}`, /not a WebAssembly module/.test(thrown));
 
+  const file = player();
+  expect("loads a .lottie of a script alone", file.load_dotlottie_data(lottieFile));
+  file.tick(FRAME);
+  expect(`starts its script: ${file.script_error()}`, drawn(file).some((pixel) => pixel));
+  file.set_autoplay_scripts(false);
+  expect("loads it without starting it", file.load_dotlottie_data(lottieFile));
+  file.tick(FRAME);
+  expect("clears what the one before it drew", !drawn(file).some((pixel) => pixel));
+  try {
+    thrown = undefined;
+    file.load_script("none");
+  } catch (error) {
+    thrown = error.message;
+  }
+  expect(`says that there is none: ${thrown}`, /no script `none`/.test(thrown));
+  file.load_script("light");
+  file.tick(FRAME);
+  expect("starts it by its id", drawn(file).some((pixel) => pixel));
+
+  file.free();
   over.free();
   alone.free();
   return failed;
@@ -153,7 +173,7 @@ async function checkJobs(core, wasm, isMeasured) {
   const started = () => new Promise((done) => setTimeout(done, 200));
   const drawer = new core.DotLottiePlayerWasm();
   drawer.setup_sw_target(SIDE, SIDE);
-  drawer.load_script(wasm, SIDE, SIDE);
+  drawer.load_script_data(wasm, SIDE, SIDE);
   for (let frame = 0; frame < 5; frame++) drawer.tick(FRAME);
   await started();
   for (let frame = 0; frame < 55; frame++) drawer.tick(FRAME);
@@ -213,7 +233,7 @@ function measure(core, { scalar, simd }, effects, each) {
     const drawer = new core.DotLottiePlayerWasm();
     drawer.setup_sw_target(800, 800);
     drawer.set_layout("none", 0, 0);
-    drawer.load_script(simd, MOVE, count);
+    drawer.load_script_data(simd, MOVE, count);
     results[`frame/script/${count}`] = time((times) => {
       for (let nth = 0; nth < times; nth++) drawer.tick(10);
     });
@@ -225,7 +245,7 @@ function measure(core, { scalar, simd }, effects, each) {
   for (const [name, wasm] of Object.entries(effects)) {
     const drawer = new core.DotLottiePlayerWasm();
     drawer.setup_sw_target(800, 800);
-    drawer.load_script(wasm, 800, 800);
+    drawer.load_script_data(wasm, 800, 800);
     // All that it does before it starts over.
     const frames = 256;
     results[`effect/${name}`] = time((times) => {
@@ -241,7 +261,7 @@ function measure(core, { scalar, simd }, effects, each) {
     Array.from({ length: 5 }, () => {
       const stuck = new core.DotLottiePlayerWasm();
       stuck.setup_sw_target(8, 8);
-      stuck.load_script(simd, scene, 1);
+      stuck.load_script_data(simd, scene, 1);
       const start = performance.now();
       stuck.tick(10);
       const took = (performance.now() - start) * 1000;
@@ -260,9 +280,10 @@ globalThis.run = async ({ hashes, each, effects: names, isMeasured }) => {
   await core.default({ module_or_path: "/core/dotlottie_rs_bg.wasm" });
   const [scalar, simd] = await Promise.all([bytes("/scalar.wasm"), bytes("/simd.wasm")]);
   const lottie = await (await fetch("/lottie.json")).text();
+  const lottieFile = await bytes("/script.lottie");
   const effects = {};
   for (const name of names) effects[name] = await bytes(`/${name}.wasm`);
-  const failed = check(core, { scalar, simd }, effects, lottie, hashes, each);
+  const failed = check(core, { scalar, simd }, effects, { lottie, lottieFile }, hashes, each);
   const jobs = await checkJobs(core, effects.lava, isMeasured);
   if (jobs.why !== undefined) failed.push(`jobs run: ${jobs.why}`);
   const results = isMeasured && !globalThis.crossOriginIsolated ? measure(core, { scalar, simd }, effects, each) : {};

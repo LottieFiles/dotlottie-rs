@@ -373,7 +373,9 @@ fn a_text_can_be_in_a_font_of_the_app() {
     // SAFETY: a player is alive, and the bytes are copied.
     unsafe { load_public() };
     let wasm = script(&[TEXT, "text.set-font t 'public' 24"]);
-    player.load_script(&wasm, SIDE as f32, SIDE as f32).unwrap();
+    player
+        .load_script_data(&wasm, SIDE as f32, SIDE as f32)
+        .unwrap();
     player.tick(10.0).unwrap();
     assert!(player.pixels() != expected);
     player.tick(10.0).unwrap();
@@ -896,7 +898,9 @@ fn an_animation_goes_on_with_the_player() {
         let mut player = player();
         let first = format!("{ANIMATION}\n {set}");
         let wasm = script(&waiting(&first, frames));
-        player.load_script(&wasm, SIDE as f32, SIDE as f32).unwrap();
+        player
+            .load_script_data(&wasm, SIDE as f32, SIDE as f32)
+            .unwrap();
         // The frame it starts in counts for what was playing before it.
         player.tick(0.0).unwrap();
         for _ in 0..frames {
@@ -1133,7 +1137,9 @@ fn what_is_asked_of_another_kind_is_answered() {
                 (f32.const 0.001)))))"#;
     let mut player = player();
     let wasm = wat::parse_str(text).unwrap();
-    player.load_script(&wasm, SIDE as f32, SIDE as f32).unwrap();
+    player
+        .load_script_data(&wasm, SIDE as f32, SIDE as f32)
+        .unwrap();
     for frame in 0..10 {
         player.tick(100.0).unwrap();
         assert_eq!(player.script_error(), None, "{frame}");
@@ -1160,7 +1166,9 @@ fn what_is_long_is_drawn_too() {
             (call $add (i32.const 1) (local.get $n))))"#;
     let mut player = player();
     let wasm = wat::parse_str(text).unwrap();
-    player.load_script(&wasm, SIDE as f32, SIDE as f32).unwrap();
+    player
+        .load_script_data(&wasm, SIDE as f32, SIDE as f32)
+        .unwrap();
     player.tick(10.0).unwrap();
     assert_eq!(player.script_error(), None);
     assert!(player.pixels().iter().all(|&pixel| pixel == u32::MAX));
@@ -1182,7 +1190,9 @@ fn what_is_long_is_drawn_too() {
         let made = "(local.set $n (call $new (i32.const 2)))";
         let text = format!("{}{made}{call}{}", &text[..from], &text[to..]);
         let wasm = wat::parse_str(&text).unwrap();
-        player.load_script(&wasm, SIDE as f32, SIDE as f32).unwrap();
+        player
+            .load_script_data(&wasm, SIDE as f32, SIDE as f32)
+            .unwrap();
         player.tick(10.0).unwrap();
         let error = player.script_error();
         assert_eq!(error, Some(&ScriptError::Refused(why)), "{call}");
@@ -1250,7 +1260,9 @@ fn a_script_loads_what_is_in_the_container() {
             player.clear_asset_resolver();
             player.load_dotlottie_data(container).unwrap();
             let wasm = script(&[&format!("r = root\n {call}\n node.add r t")]);
-            player.load_script(&wasm, SIDE as f32, SIDE as f32).unwrap();
+            player
+                .load_script_data(&wasm, SIDE as f32, SIDE as f32)
+                .unwrap();
             player.tick(10.0).unwrap();
             assert_eq!(player.script_error(), None, "{what}");
             player.pixels().to_vec()
@@ -1388,7 +1400,9 @@ fn a_text_is_where_it_is_drawn() {
     for (what, calls, set) in sets {
         let calls = format!("{TEXT}\n node.set-position t 9 9\n {calls}");
         let wasm = script(&[&calls]);
-        player.load_script(&wasm, SIDE as f32, SIDE as f32).unwrap();
+        player
+            .load_script_data(&wasm, SIDE as f32, SIDE as f32)
+            .unwrap();
         player.tick(10.0).unwrap();
         assert_eq!(player.script_error(), None, "{what}");
         let drawn = drawn_in(player.pixels());
@@ -1446,7 +1460,7 @@ fn a_script_draws_an_animation_as_the_player_does() {
             node.add r b\n t = node.new 4\n animation.load t 'random_timer' 512
             animation.set-frame t {frame}\n node.add r t"
         )]);
-        player.load_script(&wasm, 512.0, 512.0).unwrap();
+        player.load_script_data(&wasm, 512.0, 512.0).unwrap();
         player.tick(0.0).unwrap();
         assert_eq!(player.script_error(), None);
         let most = own.iter().zip(player.pixels()).map(|(a, b)| {

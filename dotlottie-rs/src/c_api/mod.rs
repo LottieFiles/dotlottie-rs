@@ -271,7 +271,10 @@ pub unsafe extern "C" fn dotlottie_load_animation(
     }
 }
 
-/// Load a .lottie archive and its initial animation.
+/// Load a .lottie archive and what its manifest says starts with it: an animation, a
+/// script over it, or a script alone. That a script failed is not an error here:
+/// `dotlottie_get_script_error` has the reason. `dotlottie_set_autoplay_scripts` has none
+/// start.
 ///
 /// # Returns
 /// - `DotLottieResult::Success` on success
@@ -304,10 +307,110 @@ pub unsafe extern "C" fn dotlottie_load_dotlottie_data(
     }
 }
 
+/// Start a script of the .lottie that is loaded, by its id. Its stage is as large as the
+/// manifest says, or else as the animation that is loaded. It takes the place of the
+/// script before it, and runs in each `dotlottie_tick` until other content is loaded. It
+/// goes on when `dotlottie_load_animation` loads another animation of the file.
+///
+/// A render target must be set. If this fails, or a script is stopped later,
+/// `dotlottie_get_script_error` has the reason.
+///
+/// # Returns
+/// - `DotLottieResult::Success` on success
+/// - `DotLottieResult::ScriptNotFound` if the .lottie has no script with that id, or if
+///   none is loaded
+/// - `DotLottieResult::InvalidScript` if it is no script this player can run, if its
+///   stage has no size, or if its `init` failed
+/// - `DotLottieResult::SimdUnsupported` if it was built with SIMD and this player's
+///   engine has none
+/// - `DotLottieResult::InsufficientCondition` if no render target is set
+/// - `DotLottieResult::InvalidParameter` if a pointer is NULL
+/// - `DotLottieResult::FeatureNotEnabled` if built without the `script` or the
+///   `dotlottie` feature
+#[cfg_attr(
+    not(all(feature = "script", feature = "dotlottie")),
+    allow(unused_variables)
+)]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_load_script(
+    ptr: *mut Player,
+    script_id: *const c_char,
+) -> DotLottieResult {
+    #[cfg(not(all(feature = "script", feature = "dotlottie")))]
+    {
+        DotLottieResult::FeatureNotEnabled
+    }
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    {
+        exec_dotlottie_player_op!(ptr, |dotlottie_player| {
+            if script_id.is_null() {
+                return DotLottieResult::InvalidParameter;
+            }
+            match dotlottie_player.load_script(CStr::from_ptr(script_id)) {
+                Ok(()) => DotLottieResult::Success,
+                Err(error) => error.into(),
+            }
+        })
+    }
+}
+
+/// Set whether a .lottie that is loaded from now on starts the script that its manifest
+/// says starts with it. It does unless told not to. `dotlottie_load_script` and
+/// `dotlottie_load_script_data` start one either way.
+///
+/// # Returns
+/// - `DotLottieResult::Success` on success
+/// - `DotLottieResult::InvalidParameter` if the player pointer is NULL
+/// - `DotLottieResult::FeatureNotEnabled` if built without the `script` or the
+///   `dotlottie` feature
+#[cfg_attr(
+    not(all(feature = "script", feature = "dotlottie")),
+    allow(unused_variables)
+)]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_set_autoplay_scripts(
+    ptr: *mut Player,
+    autoplay: bool,
+) -> DotLottieResult {
+    #[cfg(not(all(feature = "script", feature = "dotlottie")))]
+    {
+        DotLottieResult::FeatureNotEnabled
+    }
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    {
+        exec_dotlottie_player_op!(ptr, |dotlottie_player| {
+            dotlottie_player.set_autoplay_scripts(autoplay);
+            DotLottieResult::Success
+        })
+    }
+}
+
+/// Returns whether a .lottie starts its script when it is loaded.
+///
+/// # Returns
+/// true if it does, false otherwise, if the pointer is invalid, or if built without the
+/// `script` or the `dotlottie` feature
+#[cfg_attr(
+    not(all(feature = "script", feature = "dotlottie")),
+    allow(unused_variables)
+)]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_get_autoplay_scripts(ptr: *mut Player) -> bool {
+    #[cfg(not(all(feature = "script", feature = "dotlottie")))]
+    {
+        false
+    }
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    {
+        ptr.as_ref().is_some_and(Player::autoplay_scripts)
+    }
+}
+
 /// Load a script, a WebAssembly module built against `wit/script.wit`, and run its
 /// `init`. What it composes is drawn over the animation, if one is loaded, on a stage
 /// of `width` by `height` that is laid out as an animation of that size is. It takes
-/// the place of the script before it, and runs in each `dotlottie_tick`.
+/// the place of the script before it, and runs in each `dotlottie_tick` until it is
+/// unloaded.
 ///
 /// A render target must be set. The data is not used after this returns. If this fails,
 /// or a script is stopped later, `dotlottie_get_script_error` has the reason.
@@ -323,7 +426,7 @@ pub unsafe extern "C" fn dotlottie_load_dotlottie_data(
 /// - `DotLottieResult::FeatureNotEnabled` if built without the `script` feature
 #[cfg_attr(not(feature = "script"), allow(unused_variables))]
 #[no_mangle]
-pub unsafe extern "C" fn dotlottie_load_script(
+pub unsafe extern "C" fn dotlottie_load_script_data(
     ptr: *mut Player,
     data: *const u8,
     size: usize,
@@ -341,7 +444,7 @@ pub unsafe extern "C" fn dotlottie_load_script(
                 return DotLottieResult::InvalidParameter;
             }
             let wasm = slice::from_raw_parts(data, size);
-            match dotlottie_player.load_script(wasm, width, height) {
+            match dotlottie_player.load_script_data(wasm, width, height) {
                 Ok(()) => DotLottieResult::Success,
                 Err(error) => error.into(),
             }
@@ -3740,7 +3843,7 @@ mod script_tests {
     fn c_a_script_is_loaded_stopped_and_unloaded() {
         let wasm = wat::parse_str(SCRIPT).unwrap();
         let load = |player, wasm: &[u8], side| unsafe {
-            dotlottie_load_script(player, wasm.as_ptr(), wasm.len(), side, side)
+            dotlottie_load_script_data(player, wasm.as_ptr(), wasm.len(), side, side)
         };
         unsafe {
             let player = dotlottie_new_player();
@@ -3776,6 +3879,53 @@ mod script_tests {
                 dotlottie_unload_script(std::ptr::null_mut()),
                 DotLottieResult::InvalidParameter
             );
+            assert_eq!(dotlottie_destroy(player), DotLottieResult::Success);
+        }
+    }
+
+    #[cfg(feature = "dotlottie")]
+    #[test]
+    fn c_a_script_of_a_file_is_loaded() {
+        let wasm = wat::parse_str(SCRIPT).unwrap();
+        let manifest = br#"{"version":"2","animations":[],"initial":{"script":"s"},
+            "scripts":[{"id":"s","width":8,"height":8}]}"#;
+        let file = crate::dotlottie::build_zip(&[
+            ("manifest.json", manifest, true),
+            ("w/s.wasm", &wasm, true),
+        ]);
+        unsafe {
+            let player = dotlottie_new_player();
+            let mut pixels = [0_u32; 64];
+            dotlottie_set_sw_target(player, pixels.as_mut_ptr(), 8, 8, 8, ColorSpace::ABGR8888);
+            let load = || dotlottie_load_dotlottie_data(player, file.as_ptr().cast(), file.len());
+
+            assert!(dotlottie_get_autoplay_scripts(player));
+            assert_eq!(load(), DotLottieResult::Success);
+            dotlottie_tick(player, 16.0, std::ptr::null_mut());
+            assert_eq!(pixels, [0xFF00_00FF; 64]);
+
+            let set = dotlottie_set_autoplay_scripts(player, false);
+            assert_eq!(set, DotLottieResult::Success);
+            assert!(!dotlottie_get_autoplay_scripts(player));
+            assert_eq!(load(), DotLottieResult::Success);
+            dotlottie_tick(player, 16.0, std::ptr::null_mut());
+            assert_eq!(pixels, [0; 64]);
+
+            let start = |id: &CStr| dotlottie_load_script(player, id.as_ptr());
+            assert_eq!(start(c"none"), DotLottieResult::ScriptNotFound);
+            assert_eq!(error_of(player).unwrap(), "the file has no script `none`");
+            assert_eq!(start(c"s"), DotLottieResult::Success);
+            dotlottie_tick(player, 16.0, std::ptr::null_mut());
+            assert_eq!(pixels, [0xFF00_00FF; 64]);
+
+            let null = std::ptr::null_mut();
+            let refused = [
+                dotlottie_load_script(player, std::ptr::null()),
+                dotlottie_load_script(null, c"s".as_ptr()),
+                dotlottie_set_autoplay_scripts(null, true),
+            ];
+            assert_eq!(refused, [DotLottieResult::InvalidParameter; 3]);
+            assert!(!dotlottie_get_autoplay_scripts(null));
             assert_eq!(dotlottie_destroy(player), DotLottieResult::Success);
         }
     }
@@ -3816,7 +3966,7 @@ mod script_tests {
             dotlottie_set_sw_target(player, pixels.as_mut_ptr(), 8, 8, 8, ColorSpace::ABGR8888);
             let send = |count| dotlottie_script_input(player, events.as_ptr(), count);
             assert_eq!(send(1), DotLottieResult::Success);
-            let loaded = dotlottie_load_script(player, wasm.as_ptr(), wasm.len(), 8.0, 8.0);
+            let loaded = dotlottie_load_script_data(player, wasm.as_ptr(), wasm.len(), 8.0, 8.0);
             assert_eq!(loaded, DotLottieResult::Success);
             assert_eq!(send(0), DotLottieResult::Success);
             dotlottie_tick(player, 16.0, std::ptr::null_mut());

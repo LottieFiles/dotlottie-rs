@@ -44,8 +44,8 @@ pub use wasm::wasm_bindgen_api;
 
 #[cfg(feature = "dotlottie")]
 pub use dotlottie::{
-    DotLottieManager, Manifest, ManifestAnimation, ManifestInitial, ManifestStateMachine,
-    ManifestTheme,
+    DotLottieManager, Manifest, ManifestAnimation, ManifestInitial, ManifestScript,
+    ManifestStateMachine, ManifestTheme,
 };
 pub use layout::{Fit, Layout};
 #[cfg(feature = "tvg")]

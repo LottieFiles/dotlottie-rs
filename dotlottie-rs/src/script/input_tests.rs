@@ -271,7 +271,7 @@ fn a_player_hands_input_to_its_script() {
     player
         .set_layout(Layout::new(Fit::Contain, [0.5, 0.5]))
         .unwrap();
-    player.load_script(&wasm, 32.0, 32.0).unwrap();
+    player.load_script_data(&wasm, 32.0, 32.0).unwrap();
     let mut reds = |x: f32, y: f32| {
         player
             .script_input(&InputEvent {

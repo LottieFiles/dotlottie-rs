@@ -11,6 +11,7 @@ use criterion::{
     Criterion, Throughput,
 };
 use dotlottie_rs::{
+    dotlottie::build_zip,
     script_bench::{linked, Bridge, Native},
     ColorSpace, Fit, Layout, Player,
 };
@@ -25,6 +26,7 @@ mod native;
 pub use native::*;
 
 const SIDE: u32 = 800;
+const LOTTIE: &[u8] = include_bytes!("../assets/animations/lottie/test.json");
 
 /// Both guests are built before anything is measured.
 fn guest(has_simd: bool) -> &'static [u8] {
@@ -172,7 +174,9 @@ fn frame(c: &mut Criterion) {
         group.bench_function(BenchmarkId::new("script", count), |b| {
             let player = loaded.get_or_insert_with(|| {
                 let mut player = player();
-                player.load_script(wasm, guest::MOVE, count as f32).unwrap();
+                player
+                    .load_script_data(wasm, guest::MOVE, count as f32)
+                    .unwrap();
                 player
             });
             b.iter(|| player.tick(10.0).unwrap());
@@ -222,7 +226,7 @@ fn effect(c: &mut Criterion) {
             let player = player.get_or_insert_with(|| {
                 let mut player = self::player();
                 let side = SIDE as f32;
-                player.load_script(wasm(), side, side).unwrap();
+                player.load_script_data(wasm(), side, side).unwrap();
                 player
             });
             b.iter_custom(|times| {
@@ -284,12 +288,46 @@ fn load(c: &mut Criterion) {
     group.finish();
 }
 
+/// A .lottie: its animation alone, the script after it from bytes of its own, and both.
+fn file(c: &mut Criterion) {
+    const SCRIPT: &str = r#"{"version":"2","animations":[{"id":"a"}],"scripts":[{"id":"s","width":8,"height":1}],"initial":{"animation":"a","script":"s"}}"#;
+    const PLAIN: &str = r#"{"version":"2","animations":[{"id":"a"}]}"#;
+
+    let wasm = guest(true);
+    let packed = |manifest: &str, is_deflated| {
+        build_zip(&[
+            ("manifest.json", manifest.as_bytes(), is_deflated),
+            ("a/a.json", LOTTIE, is_deflated),
+            ("w/s.wasm", wasm, is_deflated),
+        ])
+    };
+    let mut group = c.benchmark_group("file");
+    for (name, is_deflated) in [("stored", false), ("deflated", true)] {
+        let [plain, whole] = [PLAIN, SCRIPT].map(|manifest| packed(manifest, is_deflated));
+        let mut player = player();
+        group.bench_function(BenchmarkId::new("animation", name), |b| {
+            b.iter(|| player.load_dotlottie_data(&plain).unwrap());
+        });
+        group.bench_function(BenchmarkId::new("parts", name), |b| {
+            b.iter(|| {
+                player.load_dotlottie_data(&plain).unwrap();
+                player.load_script_data(wasm, guest::IDLE, 1.0).unwrap();
+            });
+        });
+        player.unload_script();
+        group.bench_function(BenchmarkId::new("whole", name), |b| {
+            b.iter(|| player.load_dotlottie_data(&whole).unwrap());
+        });
+    }
+    group.finish();
+}
+
 criterion_group! {
     name = benches;
     config = Criterion::default()
         .warm_up_time(Duration::from_millis(300))
         .measurement_time(Duration::from_millis(1000))
         .sample_size(30);
-    targets = bridge, call, input, math, frame, effect, load, runaway
+    targets = bridge, call, input, math, frame, effect, load, file, runaway
 }
 criterion_main!(benches);

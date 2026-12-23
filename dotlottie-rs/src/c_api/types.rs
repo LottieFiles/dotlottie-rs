@@ -34,6 +34,8 @@ pub enum DotLottieResult {
     /// The script was built with SIMD, which the engine here does not have. Load its
     /// build without.
     SimdUnsupported = 12,
+    /// The .lottie has no script with that id, or none is loaded.
+    ScriptNotFound = 13,
 }
 
 /// What a [`DotLottieInputEvent`] is of.
@@ -107,6 +109,7 @@ impl From<crate::ScriptError> for DotLottieResult {
         match err {
             ScriptError::SimdUnsupported => DotLottieResult::SimdUnsupported,
             ScriptError::NoTarget => DotLottieResult::InsufficientCondition,
+            ScriptError::NotFound(_) => DotLottieResult::ScriptNotFound,
             _ => DotLottieResult::InvalidScript,
         }
     }

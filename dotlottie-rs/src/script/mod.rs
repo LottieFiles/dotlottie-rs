@@ -7,6 +7,8 @@ mod check;
 mod contract;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod draw_tests;
+#[cfg(all(test, feature = "dotlottie", not(target_arch = "wasm32")))]
+mod file_tests;
 mod host;
 mod input;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -50,6 +52,8 @@ pub enum ScriptError {
     MissingExport(&'static str),
     #[error("the script did not compile: {0}")]
     Compile(String),
+    #[error("the file has no script `{0}`")]
+    NotFound(String),
     #[error("no render target is set")]
     NoTarget,
     #[error("the script ran for too long")]

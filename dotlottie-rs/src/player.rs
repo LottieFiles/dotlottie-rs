@@ -224,6 +224,11 @@ pub struct Player {
     script: Option<Script>,
     #[cfg(feature = "script")]
     script_error: Option<ScriptError>,
+    /// Whether that script, or the one that failed, goes when the file does.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    is_script_of_file: bool,
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    autoplay_scripts: bool,
     pub(crate) renderer: Box<dyn LottieRenderer>,
     pixels: Option<Pixels>,
     retired_pixels: Vec<Pixels>,
@@ -315,6 +320,10 @@ impl Player {
             script: None,
             #[cfg(feature = "script")]
             script_error: None,
+            #[cfg(all(feature = "script", feature = "dotlottie"))]
+            is_script_of_file: false,
+            #[cfg(all(feature = "script", feature = "dotlottie"))]
+            autoplay_scripts: true,
             pixels: None,
             retired_pixels: Vec::new(),
             renderer: <dyn LottieRenderer>::new(renderer),
@@ -1306,6 +1315,8 @@ impl Player {
         {
             self.dotlottie_manager = None;
             self.animation_id = None;
+            #[cfg(feature = "script")]
+            self.unload_file_script();
         }
         #[cfg(feature = "theming")]
         {
@@ -1336,6 +1347,8 @@ impl Player {
         {
             self.dotlottie_manager = None;
             self.animation_id = None;
+            #[cfg(feature = "script")]
+            self.unload_file_script();
         }
         #[cfg(feature = "theming")]
         {
@@ -1353,6 +1366,10 @@ impl Player {
         })
     }
 
+    /// Loads a .lottie, and what its manifest says starts with it: an animation, a script
+    /// over it, or a script alone. A script that fails does not keep the file from being
+    /// loaded, see [`Self::script_error`], and [`Self::set_autoplay_scripts`] has none
+    /// start.
     #[cfg(feature = "dotlottie")]
     pub fn load_dotlottie_data(&mut self, file_data: &[u8]) -> Result<()> {
         #[cfg(feature = "dotlottie")]
@@ -1364,27 +1381,33 @@ impl Player {
             self.theme_id = None;
         }
         let manager = DotLottieManager::new(file_data).map_err(archive_error)?;
+        let animation_id = manager.active_animation_id().map(CString::new);
+        let animation = animation_id
+            .is_some()
+            .then(|| manager.get_active_animation().map_err(animation_error))
+            .transpose()?;
 
-        let (active_animation, active_animation_id) =
-            if let Some(anim_id) = self.animation_id.as_deref().and_then(|c| c.to_str().ok()) {
-                (manager.get_animation(anim_id), self.animation_id.clone())
-            } else {
-                (
-                    manager.get_active_animation(),
-                    CString::new(manager.active_animation_id()).ok(),
-                )
-            };
-
-        let animation_data = active_animation.map_err(animation_error)?;
-
+        #[cfg(feature = "script")]
+        self.unload_file_script();
         self.dotlottie_manager = Some(manager);
 
-        let resolver = self.build_asset_resolver();
-        let result = self
-            .load_animation_common(move |renderer| renderer.load_data(&animation_data, resolver));
+        let result = match animation {
+            Some(animation) => {
+                let resolver = self.build_asset_resolver();
+                self.load_animation_common(move |renderer| renderer.load_data(&animation, resolver))
+            }
+            #[cfg(feature = "script")]
+            None => {
+                let emptied = self.load_animation_common(|renderer| renderer.unload());
+                self.state = State::Idle;
+                emptied
+            }
+            #[cfg(not(feature = "script"))]
+            None => return Err(Error::AnimationNotFound),
+        };
 
         if result.is_ok() {
-            self.animation_id = active_animation_id;
+            self.animation_id = animation_id.and_then(std::result::Result::ok);
 
             #[cfg(feature = "audio")]
             self.setup_audio();
@@ -1398,10 +1421,13 @@ impl Player {
             self.event_queue.push(PlayerEvent::LoadError);
         }
 
-        match result {
-            Err(Error::InvalidAnimation) => result,
-            _ => Ok(()),
+        if result == Err(Error::InvalidAnimation) {
+            return result;
         }
+        #[cfg(feature = "script")]
+        self.start_initial_script();
+
+        Ok(())
     }
 
     #[cfg(feature = "dotlottie")]
@@ -1413,11 +1439,11 @@ impl Player {
             let saved_theme_id = self.theme_id.clone();
 
             let lookup_id = if anim_id_str.is_empty() {
-                manager.active_animation_id()
+                manager.active_animation_id().unwrap_or_default()
             } else {
-                anim_id_str.to_string()
+                anim_id_str
             };
-            let animation_data = manager.get_animation(&lookup_id);
+            let animation_data = manager.get_animation(lookup_id);
 
             let result = match animation_data {
                 Ok(animation_data) => {
@@ -1907,15 +1933,86 @@ impl Player {
         Ok(())
     }
 
+    /// Starts a script of the .lottie that is loaded, by its id. Its stage is as large as
+    /// the manifest says, or else as the animation that is loaded. It runs until other
+    /// content is loaded, but goes on when [`Self::load_animation`] loads another
+    /// animation of the file.
+    ///
+    /// Otherwise it is as [`Self::load_script_data`].
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn load_script(&mut self, id: &CStr) -> std::result::Result<(), ScriptError> {
+        self.load_file_script(&id.to_string_lossy())
+    }
+
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    fn load_file_script(&mut self, id: &str) -> std::result::Result<(), ScriptError> {
+        self.unload_script();
+        let started = self.start_file_script(id);
+        self.script_error = started.as_ref().err().cloned();
+        self.is_script_of_file = true;
+
+        started
+    }
+
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    fn start_file_script(&mut self, id: &str) -> std::result::Result<(), ScriptError> {
+        let not_found = || ScriptError::NotFound(id.to_owned());
+        let manager = self.dotlottie_manager.as_ref().ok_or_else(not_found)?;
+        let mut listed = manager.manifest().scripts.iter().flatten();
+        let size = listed
+            .find(|script| script.id == id)
+            .and_then(|script| script.size);
+        let (width, height) = size.map_or_else(|| self.animation_size(), Into::into);
+        let store = manager.assets();
+        let wasm = store.script(id).ok_or_else(not_found)?;
+
+        self.start_script(&wasm, width, height)
+    }
+
+    /// The script that the manifest says starts with the file. If it fails the file is
+    /// still loaded, and [`Self::script_error`] has the reason.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    fn start_initial_script(&mut self) {
+        let initial = self
+            .manifest()
+            .and_then(|manifest| manifest.initial.as_ref());
+        let id = initial.and_then(|initial| initial.script.clone());
+        if let Some(id) = id.filter(|_| self.autoplay_scripts) {
+            let _ = self.load_file_script(&id);
+        }
+    }
+
+    /// Stops the script if it is of the file that was loaded.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    fn unload_file_script(&mut self) {
+        if self.is_script_of_file {
+            self.unload_script();
+        }
+    }
+
+    /// Whether a .lottie that is loaded from now on starts the script that its manifest
+    /// says starts with it, which it does unless told not to. [`Self::load_script`] and
+    /// [`Self::load_script_data`] start one either way.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_autoplay_scripts(&mut self, autoplay: bool) {
+        self.autoplay_scripts = autoplay;
+    }
+
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn autoplay_scripts(&self) -> bool {
+        self.autoplay_scripts
+    }
+
     /// Loads a script, a WebAssembly module built against `wit/script.wit`, and
     /// runs its `init`. What it composes is drawn over the animation, if one is
     /// loaded, on a stage of `width` by `height` that is laid out as an
-    /// animation of that size is. It takes the place of the script before it.
+    /// animation of that size is. It takes the place of the script before it, and
+    /// runs until it is unloaded.
     ///
     /// A render target must be set. Why one was not loaded is also what
     /// [`Self::script_error`] then answers.
     #[cfg(feature = "script")]
-    pub fn load_script(
+    pub fn load_script_data(
         &mut self,
         wasm: &[u8],
         width: f32,
@@ -1935,6 +2032,9 @@ impl Player {
         width: f32,
         height: f32,
     ) -> std::result::Result<(), ScriptError> {
+        if self.renderer.width() == 0 || self.renderer.height() == 0 {
+            return Err(ScriptError::NoTarget);
+        }
         if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
             return Err(ScriptError::Unsupported("a stage of no size"));
         }
@@ -1954,6 +2054,10 @@ impl Player {
     #[cfg(feature = "script")]
     pub fn unload_script(&mut self) {
         self.script_error = None;
+        #[cfg(feature = "dotlottie")]
+        {
+            self.is_script_of_file = false;
+        }
         self.drop_script();
     }
 

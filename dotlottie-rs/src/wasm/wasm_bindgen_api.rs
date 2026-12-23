@@ -380,7 +380,9 @@ impl DotLottiePlayerWasm {
         self.player.load_animation_data(data).is_ok()
     }
 
-    /// Load a .lottie archive from raw bytes.
+    /// Load a .lottie archive from raw bytes, and what its manifest says starts with it:
+    /// an animation, a script over it, or a script alone. That a script failed is not an
+    /// error here, see `script_error`.
     ///
     /// `setup_target` must have been called first.
     #[cfg_attr(not(feature = "dotlottie"), allow(unused_variables))]
@@ -419,16 +421,44 @@ impl DotLottiePlayerWasm {
 
     // ── Script ────────────────────────────────────────────────────────────────
 
+    /// Starts a script of the .lottie that is loaded, by its id, which runs until other
+    /// content is loaded. Throws when there is none, or when it cannot be run.
+    ///
+    /// `setup_target` must have been called first.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn load_script(&mut self, id: &str) -> Result<(), JsError> {
+        #[cfg(feature = "webgl")]
+        self.activate_gl();
+        Ok(self.player.load_script(&CString::new(id)?)?)
+    }
+
     /// Loads a script, a WebAssembly module built against `script.wit`, and runs
     /// its `init`. What it composes is drawn over the animation, if there is one,
     /// on a stage of `width` by `height`. Throws when it cannot be run.
     ///
     /// `setup_target` must have been called first.
     #[cfg(feature = "script")]
-    pub fn load_script(&mut self, data: &[u8], width: f32, height: f32) -> Result<(), JsError> {
+    pub fn load_script_data(
+        &mut self,
+        data: &[u8],
+        width: f32,
+        height: f32,
+    ) -> Result<(), JsError> {
         #[cfg(feature = "webgl")]
         self.activate_gl();
-        Ok(self.player.load_script(data, width, height)?)
+        Ok(self.player.load_script_data(data, width, height)?)
+    }
+
+    /// Whether a .lottie that is loaded from now on starts the script that its manifest
+    /// says starts with it, which it does unless told not to.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_autoplay_scripts(&mut self, v: bool) {
+        self.player.set_autoplay_scripts(v);
+    }
+
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn autoplay_scripts(&self) -> bool {
+        self.player.autoplay_scripts()
     }
 
     /// Hands the script something that happened, for its next `update`, which is in the

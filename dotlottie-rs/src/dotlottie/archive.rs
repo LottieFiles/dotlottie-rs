@@ -196,9 +196,9 @@ impl Archive {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "script-bench"))]
 pub(crate) mod test_util {
-    //! Tiny ZIP writer for tests; CRC fields are zeroed (the reader skips them).
+    //! Tiny ZIP writer for tests and benches; CRC fields are zeroed (the reader skips them).
 
     /// Entries are `(name, content, deflate?)`.
     pub fn build_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {

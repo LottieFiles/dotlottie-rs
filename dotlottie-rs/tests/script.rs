@@ -5,7 +5,8 @@ use std::{
 };
 
 use dotlottie_rs::{
-    script_bench::Bridge, ColorSpace, Fit, InputEvent, Layout, Player, ScriptError,
+    dotlottie::build_zip, script_bench::Bridge, ColorSpace, Fit, InputEvent, Layout, Player,
+    ScriptError,
 };
 
 extern crate self as dotlottie_script;
@@ -121,7 +122,7 @@ fn player() -> Player {
 fn a_script_draws_without_an_animation() {
     let mut player = player();
     player
-        .load_script(guest(false), guest::MOVE, 100.0)
+        .load_script_data(guest(false), guest::MOVE, 100.0)
         .unwrap();
     assert!(player.tick(FRAME).unwrap());
     assert!(player.pixels().iter().any(|&pixel| pixel != 0));
@@ -137,7 +138,7 @@ fn a_script_draws_without_an_animation() {
 fn a_script_follows_the_pointer() {
     for (scene, is_held) in [(guest::EVENTS, false), (guest::HELD, true)] {
         let mut player = player();
-        player.load_script(guest(true), scene, 1.0).unwrap();
+        player.load_script_data(guest(true), scene, 1.0).unwrap();
         let mut at = |kind: u8, x: f32, y: f32| {
             let event = InputEvent {
                 kind,
@@ -168,7 +169,7 @@ fn a_script_runs_over_an_animation_that_is_still() {
     let before = player.pixels().to_vec();
 
     player
-        .load_script(guest(false), guest::MOVE, 100.0)
+        .load_script_data(guest(false), guest::MOVE, 100.0)
         .unwrap();
     assert!(player.tick(FRAME).unwrap());
     let first = player.pixels().to_vec();
@@ -179,17 +180,60 @@ fn a_script_runs_over_an_animation_that_is_still() {
 
     // One that moves nothing has nothing drawn.
     player
-        .load_script(guest(false), guest::STILL, 100.0)
+        .load_script_data(guest(false), guest::STILL, 100.0)
         .unwrap();
     assert!(player.tick(FRAME).unwrap());
     assert!(!player.tick(FRAME).unwrap());
+}
+
+/// That it is of a file allocates its id twice and its path once, and to inflate it, if it
+/// is compressed, takes three more. Without that there is no copy of it.
+#[test]
+fn a_script_of_a_file_is_not_copied() {
+    let packed = |manifest: &str, is_deflated| {
+        build_zip(&[
+            ("manifest.json", manifest.as_bytes(), false),
+            ("a/a.json", LOTTIE.as_bytes(), false),
+            ("w/s.wasm", guest(false), is_deflated),
+        ])
+    };
+    // They differ in one letter, so that reading them takes the same.
+    let manifest = |starts: &str| {
+        format!(
+            r#"{{"version":"2","animations":[{{"id":"a"}}],"scripts":[{{"id":"s","width":{},
+                "height":1}}],"initial":{{"animation":"a","{starts}":"s"}}}}"#,
+            guest::IDLE,
+        )
+    };
+    let count = |run: &mut dyn FnMut()| {
+        run();
+        let before = ALLOCATIONS.get();
+        run();
+        ALLOCATIONS.get() - before
+    };
+    let mut player = player();
+    let plain = packed(&manifest("scripd"), false);
+    let parts = count(&mut || {
+        player.load_dotlottie_data(&plain).unwrap();
+        player
+            .load_script_data(guest(false), guest::IDLE, 1.0)
+            .unwrap();
+    });
+    player.unload_script();
+    let [stored, deflated] = [false, true].map(|is_deflated| {
+        let whole = packed(&manifest("script"), is_deflated);
+        let count = count(&mut || player.load_dotlottie_data(&whole).unwrap());
+        assert_eq!(player.script_error(), None);
+        count
+    });
+    assert_eq!((stored - parts, deflated - stored), (3, 3));
 }
 
 #[test]
 fn a_script_stays_when_another_animation_is_loaded() {
     let mut player = player();
     player
-        .load_script(guest(false), guest::STILL, 100.0)
+        .load_script_data(guest(false), guest::STILL, 100.0)
         .unwrap();
     for _ in 0..3 {
         player.load_animation_data(LOTTIE).unwrap();
@@ -210,7 +254,7 @@ fn a_script_that_does_not_return_leaves_the_animation_playing() {
     player.load_animation_data(LOTTIE).unwrap();
     // On its own, and by what it has the player do.
     for scene in [guest::ENDLESS, guest::FLOOD] {
-        player.load_script(guest(false), scene, 1.0).unwrap();
+        player.load_script_data(guest(false), scene, 1.0).unwrap();
         player.tick(FRAME).unwrap();
         assert_eq!(player.script_error(), Some(&ScriptError::OutOfFuel));
 
@@ -226,7 +270,7 @@ fn a_script_that_fails_leaves_the_player_whole() {
     let mut player = player();
     player.load_animation_data(LOTTIE).unwrap();
     for scene in [guest::RECURSE, guest::WILD, guest::REFUSED, guest::HOARD] {
-        player.load_script(guest(false), scene, 1.0).unwrap();
+        player.load_script_data(guest(false), scene, 1.0).unwrap();
         player.tick(FRAME).unwrap();
         let error = player.script_error();
         let is_right = match error {
@@ -237,7 +281,7 @@ fn a_script_that_fails_leaves_the_player_whole() {
         assert!(is_right, "{scene}: {error:?}");
 
         player
-            .load_script(guest(false), guest::MOVE, 100.0)
+            .load_script_data(guest(false), guest::MOVE, 100.0)
             .unwrap();
         assert!(player.tick(FRAME).unwrap());
         assert_eq!(player.script_error(), None);
@@ -247,7 +291,9 @@ fn a_script_that_fails_leaves_the_player_whole() {
 #[test]
 fn a_script_may_grow_its_memory() {
     let mut player = player();
-    player.load_script(guest(false), guest::GROW, 1.0).unwrap();
+    player
+        .load_script_data(guest(false), guest::GROW, 1.0)
+        .unwrap();
     for frame in 1..=8 {
         player.tick(FRAME).unwrap();
         let drawn = player.pixels().iter().filter(|&&pixel| pixel != 0).count();
@@ -260,7 +306,7 @@ fn scalar_and_simd_draw_the_same() {
     let drawn = [false, true].map(|has_simd| {
         let mut player = player();
         player
-            .load_script(guest(has_simd), guest::PARTICLES, 200.0)
+            .load_script_data(guest(has_simd), guest::PARTICLES, 200.0)
             .unwrap();
         for _ in 0..30 {
             player.tick(FRAME).unwrap();
@@ -460,7 +506,7 @@ fn jobs_cost_no_allocation_and_draw_the_same() {
     let drawn = [1, 2, 8].map(|lanes| {
         dotlottie_rs::script_bench::set_lanes(lanes);
         let mut player = player();
-        player.load_script(&wasm, 200.0, 200.0).unwrap();
+        player.load_script_data(&wasm, 200.0, 200.0).unwrap();
         for _ in 0..30 {
             player.tick(FRAME).unwrap();
         }
@@ -501,7 +547,7 @@ fn an_effect_is_as_it_is_without_a_script() {
             .set_sw_target(WIDE, HIGH, ColorSpace::ABGR8888)
             .unwrap();
         player
-            .load_script(&guest::effect(name), WIDE as f32, HIGH as f32)
+            .load_script_data(&guest::effect(name), WIDE as f32, HIGH as f32)
             .unwrap();
         let mut native = native(WIDE, HIGH);
         for frame in 0..90 {
@@ -557,7 +603,7 @@ fn a_script_in_c_draws() {
     std::fs::remove_file(&wasm).unwrap();
 
     let mut player = player();
-    player.load_script(&script, 200.0, 200.0).unwrap();
+    player.load_script_data(&script, 200.0, 200.0).unwrap();
     let mut before = Vec::new();
     for _ in 0..5 {
         assert!(player.tick(FRAME).unwrap());

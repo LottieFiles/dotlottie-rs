@@ -169,7 +169,7 @@ pub(super) fn script(frames: &[&str]) -> Vec<u8> {
 pub(super) fn scripted(frames: &[&str]) -> (Vec<u32>, bool) {
     let mut player = player();
     player
-        .load_script(&script(frames), SIDE as f32, SIDE as f32)
+        .load_script_data(&script(frames), SIDE as f32, SIDE as f32)
         .unwrap();
     let mut is_drawn = false;
     for frame in frames {
@@ -1492,7 +1492,9 @@ fn a_wrong_call_to_a_node_is_refused() {
     ] {
         let mut player = player();
         let wasm = script(&[&first, calls]);
-        player.load_script(&wasm, SIDE as f32, SIDE as f32).unwrap();
+        player
+            .load_script_data(&wasm, SIDE as f32, SIDE as f32)
+            .unwrap();
         player.tick(10.0).unwrap();
         assert_eq!(player.script_error(), None);
         player.tick(10.0).unwrap();
@@ -1567,7 +1569,9 @@ fn nodes_are_under_each_other_only_so_deep() {
             // On a stack like that of a thread of an app.
             let run = move || {
                 let mut player = player();
-                player.load_script(&wasm, SIDE as f32, SIDE as f32).unwrap();
+                player
+                    .load_script_data(&wasm, SIDE as f32, SIDE as f32)
+                    .unwrap();
                 player.tick(10.0).unwrap();
                 player.script_error().cloned()
             };
@@ -1623,7 +1627,9 @@ fn a_script_has_the_player_do_only_so_much() {
     ] {
         let mut player = player();
         let wasm = looping(&body);
-        player.load_script(&wasm, SIDE as f32, SIDE as f32).unwrap();
+        player
+            .load_script_data(&wasm, SIDE as f32, SIDE as f32)
+            .unwrap();
         player.tick(10.0).unwrap();
         let error = player
             .script_error()
@@ -1717,7 +1723,9 @@ fn an_answer_is_written_where_it_goes() {
         );
         let mut player = player();
         let wasm = wat::parse_str(&text).unwrap();
-        player.load_script(&wasm, SIDE as f32, SIDE as f32).unwrap();
+        player
+            .load_script_data(&wasm, SIDE as f32, SIDE as f32)
+            .unwrap();
         player.tick(10.0).unwrap();
         if is_there {
             assert_eq!(player.script_error(), None, "{at}");

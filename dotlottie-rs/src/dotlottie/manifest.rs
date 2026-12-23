@@ -1,9 +1,14 @@
-use crate::json::{array_of, opt, write_seq, write_str, ObjWriter, Value};
+use crate::json::{
+    array_of, array_of_supported, opt, write_f32, write_seq, write_str, ObjWriter, Value,
+};
 
 #[derive(Debug, Clone)]
 pub struct ManifestInitial {
     pub animation: Option<String>,
     pub state_machine: Option<String>,
+    /// The script that starts with the file. Without an [`Self::animation`] it is all
+    /// that does.
+    pub script: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -16,6 +21,14 @@ pub struct ManifestTheme {
 pub struct ManifestStateMachine {
     pub id: String,
     pub name: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ManifestScript {
+    pub id: String,
+    pub name: Option<String>,
+    /// The width and height of its stage. Without them it is as large as the animation.
+    pub size: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +50,7 @@ pub struct Manifest {
     pub animations: Vec<ManifestAnimation>,
     pub themes: Option<Vec<ManifestTheme>>,
     pub state_machines: Option<Vec<ManifestStateMachine>>,
+    pub scripts: Option<Vec<ManifestScript>>,
 }
 
 fn id_name<T>(v: &Value, make: impl Fn(String, Option<String>) -> T) -> Option<T> {
@@ -44,6 +58,19 @@ fn id_name<T>(v: &Value, make: impl Fn(String, Option<String>) -> T) -> Option<T
         v.str_field("id")?.to_owned(),
         v.opt_str_field("name")?,
     ))
+}
+
+fn script(v: &Value) -> Option<ManifestScript> {
+    let side = |key| {
+        v.f32_field(key)
+            .filter(|side| *side > 0.0 && side.is_finite())
+    };
+
+    Some(ManifestScript {
+        id: v.str_field("id")?.to_owned(),
+        name: v.str_field("name").map(str::to_owned),
+        size: side("width").zip(side("height")).map(<[f32; 2]>::from),
+    })
 }
 
 fn write_opt_str(out: &mut String, s: &Option<String>) {
@@ -67,6 +94,8 @@ impl Manifest {
             Some(ManifestInitial {
                 animation: v.opt_str_field("animation")?,
                 state_machine: v.opt_str_field("stateMachine")?,
+                // What is wrong with a script does not keep the rest from loading.
+                script: v.str_field("script").map(str::to_owned),
             })
         })?;
 
@@ -95,6 +124,9 @@ impl Manifest {
                     id_name(v, |id, name| ManifestStateMachine { id, name })
                 })
             })?,
+            scripts: root
+                .get("scripts")
+                .and_then(|scripts| array_of_supported(scripts, script)),
         })
     }
 
@@ -111,6 +143,9 @@ impl Manifest {
                     let mut io = ObjWriter::new(out);
                     write_opt_str(io.field("animation"), &i.animation);
                     write_opt_str(io.field("stateMachine"), &i.state_machine);
+                    if let Some(script) = &i.script {
+                        write_str(script, io.field("script"));
+                    }
                     io.finish();
                 }
             }
@@ -138,6 +173,18 @@ impl Manifest {
             self.state_machines.as_deref(),
             |s| (&s.id, &s.name),
         );
+        if let Some(scripts) = &self.scripts {
+            write_seq(o.field("scripts"), scripts, |script, out| {
+                let mut so = ObjWriter::new(out);
+                write_str(&script.id, so.field("id"));
+                write_opt_str(so.field("name"), &script.name);
+                if let Some([width, height]) = script.size {
+                    write_f32(width, so.field("width"));
+                    write_f32(height, so.field("height"));
+                }
+                so.finish();
+            });
+        }
         o.finish();
         out
     }
@@ -204,6 +251,47 @@ mod tests {
     #[test]
     fn animation_without_id_is_rejected() {
         assert!(Manifest::from_json(r##"{"animations":[{"name":"x"}]}"##).is_none());
+    }
+
+    #[test]
+    fn scripts_round_trip_byte_equal() {
+        const SCRIPTS: &str = r##"{"version":"2","generator":null,"initial":{"animation":null,"stateMachine":null,"script":"game"},"animations":[],"themes":null,"stateMachines":null,"scripts":[{"id":"game","name":"Coins","width":800,"height":600.5},{"id":"other","name":null}]}"##;
+
+        let m = Manifest::from_json(SCRIPTS).unwrap();
+        assert_eq!(m.to_json(), SCRIPTS);
+        assert_eq!(m.initial.unwrap().script.as_deref(), Some("game"));
+        let sizes: Vec<_> = m.scripts.unwrap().iter().map(|s| s.size).collect();
+        assert_eq!(sizes, [Some([800.0, 600.5]), None]);
+    }
+
+    #[test]
+    fn a_script_that_is_wrong_is_left_out() {
+        let m = Manifest::from_json(
+            r##"{"initial":{"animation":"a","script":7},"animations":[{"id":"a"}],"scripts":[
+                {"name":"no id"}, 7, {"id":"b","name":7,"width":800}, {"id":"c","width":-1,"height":600},
+                {"id":"d","width":"800","height":600}, {"id":"e","width":1e39,"height":600}]}"##,
+        )
+        .unwrap();
+        let initial = m.initial.unwrap();
+        assert_eq!(
+            (initial.animation.as_deref(), initial.script),
+            (Some("a"), None)
+        );
+        let scripts: Vec<_> = m
+            .scripts
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.id, s.name, s.size))
+            .collect();
+        assert_eq!(
+            scripts,
+            ["b", "c", "d", "e"].map(|id| (id.to_owned(), None, None))
+        );
+
+        for scripts in ["7", "null", "{}"] {
+            let text = format!(r##"{{"animations":[{{"id":"a"}}],"scripts":{scripts}}}"##);
+            assert!(Manifest::from_json(&text).unwrap().scripts.is_none());
+        }
     }
 
     #[test]

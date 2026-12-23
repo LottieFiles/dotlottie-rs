@@ -42,6 +42,7 @@ const files = {
   "/core/dotlottie_rs.js": await readFile(join(core, "dotlottie_rs.js")),
   "/core/dotlottie_rs_bg.wasm": await readFile(join(core, "dotlottie_rs_bg.wasm")),
   "/lottie.json": await readFile(join(crate, "assets/animations/lottie/test.json")),
+  "/script.lottie": await readFile(join(crate, "assets/animations/dotlottie/v2/script.lottie")),
   "/scalar.wasm": await guest("scalar", ""),
   "/simd.wasm": await guest("simd", "-Ctarget-feature=+simd128"),
 };

@@ -25,7 +25,7 @@ here on the Mac.
 | Endless loop, stopped after                  | 73 ms     | 463 ms        | 13 ms    | 41 ms    | 36 ms    | stopped        |
 | Endless long paths, stopped after            | 53 ms     |               | 56 ms    | 63 ms    | 56 ms    | stopped        |
 | The three effects against native Rust        | ≤ 1.06x   |               |          |          |          | ≤ 1.2x         |
-| Added to the player                          | no engine | no engine     | 177 KB   | 177 KB   | 177 KB   | web ≤ 220 KB   |
+| Added to the player                          | no engine | no engine     | 182 KB   | 182 KB   | 182 KB   | web ≤ 220 KB   |
 
 Those in bold miss. 25 ns on web is for now.
 
@@ -43,8 +43,9 @@ Those in bold miss. 25 ns on web is for now.
   is about 8,000 KB on Android and misses. WAMR is 200 KB. All that scripts add to an arm64
   iOS library, stripped, is 346 KB, or 117 KB with xz.
 - No slower than Rive on web: not measured, see below.
-- Added to the web player: 177 KB of WebAssembly (56 KB with brotli) and 18 KB of
-  JavaScript (3 KB), with all eight interfaces, jobs and input. Without input it was 172 KB
+- Added to the web player: 182 KB of WebAssembly (57 KB with brotli) and 19 KB of
+  JavaScript (3 KB), with all eight interfaces, jobs, input and scripts of a file. Without
+  those of a file it was 177 KB (56) and 18 KB (3), without input 172 KB
   (55) and 17 KB (2.5), and without jobs either 151 KB (47) and 9 KB (1.4). The player here is the build without
   SIMD, the scripts are with it. It was 184 KB until the small functions that write a
   linked module were kept as one of each, and not copied to wherever they are called.
@@ -504,6 +505,26 @@ pointer in it, from handing them to the player to the end of `update`:
 - The rest is as fast as before: with the same script, `idle` is up to 3.5% slower (1.8 ns on
   wasmtime), and `move`, `still`, `bounds` and `set-text` differ by less than the runs do. The
   guest of the benchmarks has grown, which alone makes its `set-text` 7% slower on macOS.
+
+## Scripts of a .lottie
+
+Microseconds to load a small animation and to start a script of 52 KB that does nothing. The
+best of three runs on macOS and of two on WAMR, which differ by up to a tenth:
+
+| `file/`     | What                                               | macOS | WAMR  |
+| ----------- | -------------------------------------------------- | ----- | ----- |
+| `animation` | The `.lottie`, with no script to start             | 347   | 349   |
+| `parts`     | The same, and then the script from bytes           | 3,357 | 3,761 |
+| `whole`     | Both from the `.lottie`, not compressed            | 3,409 | 3,728 |
+| `whole`     | Both from the `.lottie`, compressed                | 3,916 | 3,967 |
+
+- A script that is not compressed is read where it is in the file, and not copied: that it is
+  of a file makes three small allocations, for its id twice and its path. To inflate one
+  makes three more, and takes 0.2 to 0.4 ms for 52 KB.
+- There is nothing more to do in a frame. `idle` and `move` of 2,000 nodes, `load/all` and
+  a file without a script take within 2% of what they did.
+- Not measured: wasmtime, where compiling the script takes 119 ms of any of these, and
+  browsers.
 
 ## Engines
 

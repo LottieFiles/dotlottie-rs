@@ -417,6 +417,34 @@ impl DotLottiePlayerWasm {
         }
     }
 
+    // ── Script ────────────────────────────────────────────────────────────────
+
+    /// Loads a script, a WebAssembly module built against `script.wit`, and runs
+    /// its `init`. What it composes is drawn over the animation, if there is one,
+    /// on a stage of `width` by `height`. Throws when it cannot be run.
+    ///
+    /// `setup_target` must have been called first.
+    #[cfg(feature = "script")]
+    pub fn load_script(&mut self, data: &[u8], width: f32, height: f32) -> Result<(), JsError> {
+        #[cfg(feature = "webgl")]
+        self.activate_gl();
+        Ok(self.player.load_script(data, width, height)?)
+    }
+
+    /// Stops the script, if there is one, and clears what it drew.
+    #[cfg(feature = "script")]
+    pub fn unload_script(&mut self) {
+        #[cfg(feature = "webgl")]
+        self.activate_gl();
+        self.player.unload_script();
+    }
+
+    /// Why the last script was not loaded, or was stopped. The animation plays on.
+    #[cfg(feature = "script")]
+    pub fn script_error(&self) -> Option<String> {
+        self.player.script_error().map(ToString::to_string)
+    }
+
     // ── Render loop ───────────────────────────────────────────────────────────
 
     /// Advance the animation by `dt` milliseconds and render if the frame changed.

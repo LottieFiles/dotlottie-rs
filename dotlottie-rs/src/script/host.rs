@@ -1,0 +1,662 @@
+//! What a script's calls do: reads its tape and has the scene do it.
+
+use super::contract::{Call, FAR};
+#[cfg(not(target_arch = "wasm32"))]
+use super::mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE_END, TAPE_LEN};
+use super::mailbox::{MAX_ANSWER, MAX_IDS};
+use crate::scene::{Along, Effect, Kind, Refused, Scene, TOO_MANY};
+
+pub(crate) const OUTSIDE: Refused = "an address outside the script's memory";
+const CUT: Refused = "a tape that ends early";
+/// The most bytes of a name, of a call that costs the script the same for any.
+const MAX_NAME: u32 = 1024;
+const MAX_JOBS: u32 = u16::MAX as u32;
+
+/// The memory that is the script's own, by the addresses it knows.
+pub(crate) trait Memory {
+    /// `len` bytes at `at`, which may be copied to `scratch`.
+    fn read<'a>(&'a self, at: u32, len: u32, scratch: &'a mut Vec<u32>) -> Option<&'a [u8]>;
+}
+
+/// What the host answers a call.
+#[derive(Default)]
+pub(crate) struct Answer {
+    /// What the script is answered, or 0.
+    pub(crate) number: u32,
+    /// What is posted in the mailbox instead, if anything.
+    pub(crate) words: Option<[u32; MAX_ANSWER]>,
+    /// How many jobs the script is to have run before it goes on.
+    pub(crate) jobs: u32,
+}
+
+/// A call that is to be done at once, as it was read from the tape: one whose lists
+/// did not fit there, or that asks for something.
+pub(crate) struct Far {
+    call: Call,
+    args: [u32; 8],
+}
+
+pub(crate) struct Host {
+    pub(crate) scene: Scene,
+    /// The ids in the mailbox, in its order, and after how many of them are
+    /// left: the tape says which were taken.
+    ids: Vec<u32>,
+    scratch: [Vec<u32>; 2],
+    #[cfg(feature = "script-bench")]
+    pub(crate) counts: super::bench::Counts,
+}
+
+/// Reads one call's numbers off the tape: as many as are named.
+#[inline(always)]
+fn take<const N: usize>(tape: &mut &[u8]) -> Result<[u32; N], Refused> {
+    let (words, rest) = tape.split_at_checked(4 * N).ok_or(CUT)?;
+    *tape = rest;
+
+    Ok(std::array::from_fn(|nth| {
+        let at = 4 * nth;
+        u32::from_le_bytes([words[at], words[at + 1], words[at + 2], words[at + 3]])
+    }))
+}
+
+/// Reads a list of bytes off the tape.
+#[inline(always)]
+fn take_bytes<'t>(tape: &mut &'t [u8], len: u32) -> Result<&'t [u8], Refused> {
+    let len = len as usize;
+    let (bytes, rest) = tape.split_at_checked(len.next_multiple_of(4)).ok_or(CUT)?;
+    *tape = rest;
+
+    Ok(&bytes[..len])
+}
+
+/// Reads a list of numbers of four bytes off the tape, as bytes.
+#[inline(always)]
+fn take_words<'t>(tape: &mut &'t [u8], len: u32) -> Result<&'t [u8], Refused> {
+    take_bytes(tape, len.checked_mul(4).ok_or(CUT)?)
+}
+
+/// The numbers `bytes` are.
+#[inline(always)]
+fn floats(bytes: &[u8]) -> Result<&[f32], Refused> {
+    // SAFETY: any bits are an `f32`.
+    let (before, floats, _) = unsafe { bytes.align_to::<f32>() };
+    if before.is_empty() {
+        Ok(floats)
+    } else {
+        Err("numbers at an address that is not a multiple of 4")
+    }
+}
+
+/// The numbers `bytes` are, which are colours.
+#[inline(always)]
+fn colors(bytes: &[u8]) -> impl ExactSizeIterator<Item = u32> + '_ {
+    let words = bytes.as_chunks().0.iter();
+    words.map(|word| u32::from_le_bytes(*word))
+}
+
+/// The length of a name, if a name may be as long.
+fn named(len: u32) -> Result<u32, Refused> {
+    if len > MAX_NAME {
+        return Err("a name longer than 1,024 bytes");
+    }
+    Ok(len)
+}
+
+/// The words of an answer that is two numbers.
+fn sized([w, h]: [f32; 2]) -> [u32; MAX_ANSWER] {
+    [w.to_bits(), h.to_bits(), 0, 0, 0]
+}
+
+impl Host {
+    pub(crate) fn new(scene: Scene) -> Self {
+        Self {
+            scene,
+            ids: Vec::new(),
+            scratch: Default::default(),
+            #[cfg(feature = "script-bench")]
+            counts: Default::default(),
+        }
+    }
+
+    /// Does what is on `tape`, which starts at a multiple of 4. A call that is for
+    /// [`Host::far`] is the last, and is handed back.
+    pub(crate) fn replay(&mut self, tape: &[u8]) -> Result<Option<Far>, Refused> {
+        #[cfg(feature = "script-bench")]
+        self.counts.add(tape);
+        let mut tape = tape;
+        while !tape.is_empty() {
+            let [index] = take(&mut tape)?;
+            let Some(call) = Call::of(index) else {
+                return far(index, tape).map(Some);
+            };
+            match call {
+                Call::NodeSetPosition => {
+                    let [id, at @ ..] = take::<3>(&mut tape)?;
+                    self.scene.set_position(id, at.map(f32::from_bits))?;
+                }
+                Call::NodeSetTransform => {
+                    let [id, matrix @ ..] = take::<7>(&mut tape)?;
+                    self.scene.set_transform(id, matrix.map(f32::from_bits))?;
+                }
+                Call::NodeNew => {
+                    let [kind, id] = take(&mut tape)?;
+                    self.given(id)?;
+                    match kind {
+                        0 => self.scene.create(id, Kind::Group)?,
+                        1 => self.scene.create(id, Kind::Shape)?,
+                        2 => self.scene.create_text(id)?,
+                        3 => self.scene.create_picture(id)?,
+                        4 => self.scene.create_animation(id)?,
+                        _ => return Err("a kind of node there is not"),
+                    }
+                }
+                Call::NodeDrop => {
+                    let [id] = take(&mut tape)?;
+                    self.scene.release(id)?;
+                }
+                Call::NodeAdd => {
+                    let [parent, child] = take(&mut tape)?;
+                    self.scene.add(parent, child)?;
+                }
+                Call::NodeDetach => {
+                    let [id] = take(&mut tape)?;
+                    self.scene.detach(id)?;
+                }
+                Call::ShapeClear => {
+                    let [id] = take(&mut tape)?;
+                    self.scene.clear_path(id)?;
+                }
+                Call::ShapeRect => {
+                    let [id, rect @ ..] = take::<6>(&mut tape)?;
+                    self.scene.rect(id, rect.map(f32::from_bits))?;
+                }
+                Call::ShapeFill => {
+                    let [id, color] = take(&mut tape)?;
+                    self.scene.fill(id, color)?;
+                }
+                Call::ShapeSetPath => {
+                    let [id, verbs, points] = take(&mut tape)?;
+                    let verbs = take_bytes(&mut tape, verbs)?;
+                    let points = take_words(&mut tape, points)?;
+                    self.scene.set_path(id, verbs, floats(points)?)?;
+                }
+                Call::ShapeMoveTo => {
+                    let [id, to @ ..] = take::<3>(&mut tape)?;
+                    self.scene.move_to(id, to.map(f32::from_bits))?;
+                }
+                Call::ShapeLineTo => {
+                    let [id, to @ ..] = take::<3>(&mut tape)?;
+                    self.scene.line_to(id, to.map(f32::from_bits))?;
+                }
+                Call::ShapeCubicTo => {
+                    let [id, points @ ..] = take::<7>(&mut tape)?;
+                    self.scene.cubic_to(id, points.map(f32::from_bits))?;
+                }
+                Call::ShapeClose => {
+                    let [id] = take(&mut tape)?;
+                    self.scene.close(id)?;
+                }
+                Call::ShapeEllipse => {
+                    let [id, ellipse @ ..] = take::<5>(&mut tape)?;
+                    self.scene.ellipse(id, ellipse.map(f32::from_bits))?;
+                }
+                Call::ShapeFillGradient => {
+                    let [id, gradient] = take(&mut tape)?;
+                    self.scene.fill_gradient(id, gradient)?;
+                }
+                Call::ShapeSetFillRule => {
+                    let [id, rule] = take(&mut tape)?;
+                    self.scene.set_fill_rule(id, rule)?;
+                }
+                Call::ShapeStroke => {
+                    let [id, width, color] = take(&mut tape)?;
+                    self.scene.stroke(id, f32::from_bits(width), color)?;
+                }
+                Call::ShapeStrokeGradient => {
+                    let [id, width, gradient] = take(&mut tape)?;
+                    let width = f32::from_bits(width);
+                    self.scene.stroke_gradient(id, width, gradient)?;
+                }
+                Call::ShapeSetStrokeStyle => {
+                    let [id, cap, join, limit] = take(&mut tape)?;
+                    let limit = f32::from_bits(limit);
+                    self.scene.set_stroke_style(id, [cap, join], limit)?;
+                }
+                Call::ShapeSetStrokeFirst => {
+                    let [id, is_first] = take(&mut tape)?;
+                    self.scene.set_stroke_first(id, is_first != 0)?;
+                }
+                Call::ShapeSetDash => {
+                    let [id, pattern, offset] = take(&mut tape)?;
+                    let pattern = take_words(&mut tape, pattern)?;
+                    let offset = f32::from_bits(offset);
+                    self.scene.set_dash(id, floats(pattern)?, offset)?;
+                }
+                Call::ShapeSetTrim => {
+                    let [id, begin, end, is_together] = take(&mut tape)?;
+                    let ends = [begin, end].map(f32::from_bits);
+                    self.scene.set_trim(id, ends, is_together != 0)?;
+                }
+                Call::GradientLinear => {
+                    let [line @ .., id] = take::<5>(&mut tape)?;
+                    self.given(id)?;
+                    let line = Along::Line(line.map(f32::from_bits));
+                    self.scene.create_gradient(id, line)?;
+                }
+                Call::GradientRadial => {
+                    let [radius @ .., id] = take::<7>(&mut tape)?;
+                    self.given(id)?;
+                    let radius = Along::Radius(radius.map(f32::from_bits));
+                    self.scene.create_gradient(id, radius)?;
+                }
+                Call::GradientConic => {
+                    let [turn @ .., id] = take::<4>(&mut tape)?;
+                    self.given(id)?;
+                    let turn = Along::Turn(turn.map(f32::from_bits));
+                    self.scene.create_gradient(id, turn)?;
+                }
+                Call::GradientDrop => {
+                    let [id] = take(&mut tape)?;
+                    self.scene.release_gradient(id)?;
+                }
+                Call::GradientSetStops => {
+                    let [id, offsets, ends] = take(&mut tape)?;
+                    let offsets = take_words(&mut tape, offsets)?;
+                    let ends = take_words(&mut tape, ends)?;
+                    self.scene.set_stops(id, floats(offsets)?, colors(ends))?;
+                }
+                Call::GradientSetSpread => {
+                    let [id, spread] = take(&mut tape)?;
+                    self.scene.set_spread(id, spread)?;
+                }
+                Call::GradientSetTransform => {
+                    let [id, matrix @ ..] = take::<7>(&mut tape)?;
+                    let matrix = matrix.map(f32::from_bits);
+                    self.scene.set_gradient_transform(id, matrix)?;
+                }
+                Call::NodeSetRotation => {
+                    let [id, radians] = take(&mut tape)?;
+                    self.scene.set_rotation(id, f32::from_bits(radians))?;
+                }
+                Call::NodeSetScale => {
+                    let [id, by @ ..] = take::<3>(&mut tape)?;
+                    self.scene.set_scale(id, by.map(f32::from_bits))?;
+                }
+                Call::NodeSetPivot => {
+                    let [id, at @ ..] = take::<3>(&mut tape)?;
+                    self.scene.set_pivot(id, at.map(f32::from_bits))?;
+                }
+                Call::NodeSetOpacity => {
+                    let [id, opacity] = take(&mut tape)?;
+                    self.scene.set_opacity(id, f32::from_bits(opacity))?;
+                }
+                Call::NodeSetVisible => {
+                    let [id, is_visible] = take(&mut tape)?;
+                    self.scene.set_visible(id, is_visible != 0)?;
+                }
+                Call::NodeSetBlend => {
+                    let [id, blend] = take(&mut tape)?;
+                    self.scene.set_blend(id, blend)?;
+                }
+                Call::NodeInsertBefore => {
+                    let [parent, child, sibling] = take(&mut tape)?;
+                    self.scene.insert_before(parent, child, sibling)?;
+                }
+                Call::NodeSetClip => {
+                    let [id, is_some, clip] = take(&mut tape)?;
+                    self.scene.set_clip(id, (is_some != 0).then_some(clip))?;
+                }
+                Call::NodeSetMask => {
+                    let [id, is_some, source, mask] = take(&mut tape)?;
+                    let source = (is_some != 0).then_some(source);
+                    self.scene.set_mask(id, source, mask)?;
+                }
+                Call::NodeDuplicate => {
+                    let [id, copy] = take(&mut tape)?;
+                    self.given(copy)?;
+                    self.scene.duplicate(id, copy)?;
+                }
+                Call::EffectsClear => {
+                    let [id] = take(&mut tape)?;
+                    self.scene.clear_effects(id)?;
+                }
+                Call::EffectsBlur => {
+                    let [id, sigma] = take(&mut tape)?;
+                    let sigma = f32::from_bits(sigma);
+                    self.scene.add_effect(id, Effect::Blur { sigma })?;
+                }
+                Call::EffectsMotionBlur => {
+                    let [id, by @ ..] = take::<3>(&mut tape)?;
+                    let [distance, radians] = by.map(f32::from_bits);
+                    let effect = Effect::MotionBlur { distance, radians };
+                    self.scene.add_effect(id, effect)?;
+                }
+                Call::EffectsDropShadow => {
+                    let [id, color, by @ ..] = take::<5>(&mut tape)?;
+                    let [radians, distance, sigma] = by.map(f32::from_bits);
+                    let effect = Effect::DropShadow {
+                        color,
+                        radians,
+                        distance,
+                        sigma,
+                    };
+                    self.scene.add_effect(id, effect)?;
+                }
+                Call::EffectsFill => {
+                    let [id, color] = take(&mut tape)?;
+                    self.scene.add_effect(id, Effect::Fill { color })?;
+                }
+                Call::EffectsTint => {
+                    let [id, black, white, intensity] = take(&mut tape)?;
+                    let effect = Effect::Tint {
+                        black,
+                        white,
+                        intensity: f32::from_bits(intensity),
+                    };
+                    self.scene.add_effect(id, effect)?;
+                }
+                Call::EffectsTritone => {
+                    let [id, shadow, midtone, highlight, intensity] = take(&mut tape)?;
+                    let effect = Effect::Tritone {
+                        shadow,
+                        midtone,
+                        highlight,
+                        intensity: f32::from_bits(intensity),
+                    };
+                    self.scene.add_effect(id, effect)?;
+                }
+                Call::TextSetText => {
+                    let [id, len] = take(&mut tape)?;
+                    let text = take_bytes(&mut tape, len)?;
+                    self.scene.set_text(id, text)?;
+                }
+                Call::TextSetFont => {
+                    let [id, len, size] = take(&mut tape)?;
+                    let name = take_bytes(&mut tape, len)?;
+                    self.scene.set_font(id, name, f32::from_bits(size))?;
+                }
+                Call::TextFill => {
+                    let [id, color] = take(&mut tape)?;
+                    self.scene.fill_text(id, color)?;
+                }
+                Call::TextFillGradient => {
+                    let [id, gradient] = take(&mut tape)?;
+                    self.scene.fill_text_gradient(id, gradient)?;
+                }
+                Call::TextSetOutline => {
+                    let [id, width, color] = take(&mut tape)?;
+                    self.scene.set_outline(id, f32::from_bits(width), color)?;
+                }
+                Call::TextSetItalic => {
+                    let [id, shear] = take(&mut tape)?;
+                    self.scene.set_italic(id, f32::from_bits(shear))?;
+                }
+                Call::TextSetSpacing => {
+                    let [id, by @ ..] = take::<3>(&mut tape)?;
+                    self.scene.set_spacing(id, by.map(f32::from_bits))?;
+                }
+                Call::TextSetAlign => {
+                    let [id, to @ ..] = take::<3>(&mut tape)?;
+                    self.scene.set_align(id, to.map(f32::from_bits))?;
+                }
+                Call::TextSetBox => {
+                    let [id, w, h, wrap] = take(&mut tape)?;
+                    self.scene.set_box(id, [w, h].map(f32::from_bits), wrap)?;
+                }
+                Call::PictureSetPixels => {
+                    let [id, w, h, len] = take(&mut tape)?;
+                    let pixels = take_bytes(&mut tape, len)?;
+                    self.scene.set_pixels(id, [w, h], pixels)?;
+                }
+                Call::PictureSetSize => {
+                    let [id, size @ ..] = take::<3>(&mut tape)?;
+                    self.scene.set_size(id, size.map(f32::from_bits))?;
+                }
+                Call::PictureSetFilter => {
+                    let [id, filter] = take(&mut tape)?;
+                    self.scene.set_filter(id, filter)?;
+                }
+                Call::AnimationPlay => {
+                    let [id] = take(&mut tape)?;
+                    self.scene.play(id)?;
+                }
+                Call::AnimationPause => {
+                    let [id] = take(&mut tape)?;
+                    self.scene.pause(id)?;
+                }
+                Call::AnimationSetFrame => {
+                    let [id, frame] = take(&mut tape)?;
+                    self.scene.set_frame(id, f32::from_bits(frame))?;
+                }
+                Call::AnimationSetSpeed => {
+                    let [id, speed] = take(&mut tape)?;
+                    self.scene.set_speed(id, f32::from_bits(speed))?;
+                }
+                Call::AnimationSetLooping => {
+                    let [id, is_looping] = take(&mut tape)?;
+                    self.scene.set_looping(id, is_looping != 0)?;
+                }
+                Call::AnimationSetSegment => {
+                    let [id, ends @ ..] = take::<3>(&mut tape)?;
+                    self.scene.set_segment(id, ends.map(f32::from_bits))?;
+                }
+                Call::NodeId
+                | Call::Root
+                | Call::NodeBounds
+                | Call::NodeContains
+                | Call::Pick
+                | Call::TextLineCount
+                | Call::TextMeasure
+                | Call::PictureLoad
+                | Call::PictureNaturalSize
+                | Call::AnimationLoad
+                | Call::AnimationFrame
+                | Call::AnimationIsComplete
+                | Call::JobsRun => return Err("a call that is not for the tape"),
+            }
+        }
+
+        Ok(None)
+    }
+
+    /// Refuses an id other than the one the script was to take.
+    fn given(&mut self, id: u32) -> Result<(), Refused> {
+        if self.ids.pop() == Some(id) {
+            Ok(())
+        } else {
+            Err("an id that was not given")
+        }
+    }
+
+    /// Does a call whose lists are in the script's memory, or that asks for
+    /// something.
+    pub(crate) fn far(&mut self, far: &Far, memory: &impl Memory) -> Result<Answer, Refused> {
+        let [a, b, c, d, e, ..] = far.args;
+        let [first, second] = &mut self.scratch;
+        let bytes = |words: u32| words.checked_mul(4).ok_or(OUTSIDE);
+        let mut answer = Answer::default();
+        match far.call {
+            Call::NodeBounds => {
+                let bounds = self.scene.bounds(a)?;
+                // An `option` is whether there is any, and then what.
+                let [x, y, w, h] = bounds.unwrap_or_default().map(f32::to_bits);
+                answer.words = Some([bounds.is_some().into(), x, y, w, h]);
+            }
+            Call::NodeContains => {
+                let at = [b, c].map(f32::from_bits);
+                answer.number = self.scene.contains(a, at)?.into();
+            }
+            Call::Pick => answer.number = self.scene.pick([a, b].map(f32::from_bits))?,
+            Call::ShapeSetPath => {
+                let verbs = memory.read(b, c, first).ok_or(OUTSIDE)?;
+                let points = memory.read(d, bytes(e)?, second).ok_or(OUTSIDE)?;
+                self.scene.set_path(a, verbs, floats(points)?)?;
+            }
+            Call::ShapeSetDash => {
+                let pattern = memory.read(b, bytes(c)?, first).ok_or(OUTSIDE)?;
+                self.scene
+                    .set_dash(a, floats(pattern)?, f32::from_bits(d))?;
+            }
+            Call::GradientSetStops => {
+                let offsets = memory.read(b, bytes(c)?, first).ok_or(OUTSIDE)?;
+                let ends = memory.read(d, bytes(e)?, second).ok_or(OUTSIDE)?;
+                self.scene.set_stops(a, floats(offsets)?, colors(ends))?;
+            }
+            Call::TextSetText => {
+                let text = memory.read(b, c, first).ok_or(OUTSIDE)?;
+                self.scene.set_text(a, text)?;
+            }
+            Call::TextSetFont => {
+                let name = memory.read(b, named(c)?, first).ok_or(OUTSIDE)?;
+                self.scene.set_font(a, name, f32::from_bits(d))?;
+            }
+            Call::TextLineCount => answer.number = self.scene.line_count(a)?,
+            Call::TextMeasure => answer.words = Some(sized(self.scene.measure(a)?)),
+            Call::PictureLoad => {
+                let name = memory.read(b, named(c)?, first).ok_or(OUTSIDE)?;
+                answer.number = self.scene.load_picture(a, name)?.into();
+            }
+            Call::PictureSetPixels => {
+                let pixels = memory.read(d, e, first).ok_or(OUTSIDE)?;
+                self.scene.set_pixels(a, [b, c], pixels)?;
+            }
+            Call::PictureNaturalSize => answer.words = Some(sized(self.scene.natural_size(a)?)),
+            Call::AnimationLoad => {
+                let name = memory.read(b, named(c)?, first).ok_or(OUTSIDE)?;
+                let info = self.scene.load_animation(a, name)?;
+                let is_some = info.is_some().into();
+                let info = info.unwrap_or_default();
+                let [frames, seconds] = [info.frames, info.seconds].map(f32::to_bits);
+                let [w, h] = info.size.map(f32::to_bits);
+                answer.words = Some([is_some, frames, seconds, w, h]);
+            }
+            Call::JobsRun if a > MAX_JOBS => return Err("more than 65,535 jobs"),
+            Call::JobsRun => answer.jobs = a,
+            Call::AnimationFrame => answer.number = self.scene.frame(a)?.to_bits(),
+            Call::AnimationIsComplete => answer.number = self.scene.is_complete(a)?.into(),
+            _ => return Err("a call that is for the tape"),
+        }
+
+        Ok(answer)
+    }
+
+    /// The ids to post in the mailbox, when it is short of them. There is at
+    /// least one: the script takes one without asking whether there is any.
+    pub(crate) fn ids(&mut self) -> Result<Option<&[u32]>, Refused> {
+        const FULL: usize = MAX_IDS as usize;
+
+        if self.ids.len() > FULL / 2 {
+            return Ok(None);
+        }
+        while self.ids.len() < FULL {
+            let Some(id) = self.scene.reserve() else {
+                break;
+            };
+            self.ids.push(id);
+        }
+
+        if self.ids.is_empty() {
+            return Err(TOO_MANY);
+        }
+
+        Ok(Some(&self.ids))
+    }
+}
+
+/// Reads a call that is not to be done from the tape: the rest of it. Marked so as to
+/// be kept out of the loop that does the others.
+#[cold]
+fn far(index: u32, rest: &[u8]) -> Result<Far, Refused> {
+    let call = index.checked_sub(FAR).and_then(Call::of);
+    let call = call.ok_or("a call there is not")?;
+    let mut args = [0; 8];
+    if rest.len() > size_of_val(&args) {
+        return Err("a call after one that was to be done at once");
+    }
+    for (arg, word) in args.iter_mut().zip(rest.as_chunks().0) {
+        *arg = u32::from_le_bytes(*word);
+    }
+
+    Ok(Far { call, args })
+}
+
+/// Has every call end in a flush, which a job may not do: the tape is full and there
+/// are no ids. Answers what [`open`] is to put back.
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn close(memory: &mut [u8]) -> [u8; 4] {
+    let (end, ids) = (TAPE_END as usize, IDS_LEN as usize);
+    memory[end..end + 4].fill(0xFF);
+    let left = memory[ids..ids + 4].try_into().unwrap_or_default();
+    memory[ids..ids + 4].fill(0);
+
+    left
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn open(memory: &mut [u8], left: [u8; 4]) {
+    let (end, ids) = (TAPE_END as usize, IDS_LEN as usize);
+    memory[end..end + 4].fill(0);
+    memory[ids..ids + 4].copy_from_slice(&left);
+}
+
+/// The number of an [`Answer`] and its jobs: small enough that the loop of
+/// [`Host::replay`] does not hold on to where it goes.
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) struct Drained {
+    pub(crate) number: u32,
+    pub(crate) jobs: u32,
+}
+
+/// Does what is in a script's mailbox: `memory` is all of its memory. Answers the last
+/// call.
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "JavaScriptCore does not give out the memory")
+)]
+pub(crate) fn drain(host: &mut Host, memory: &mut [u8]) -> Result<Drained, Refused> {
+    struct Own<'m>(&'m [u8]);
+
+    impl Memory for Own<'_> {
+        fn read<'a>(&'a self, at: u32, len: u32, _: &'a mut Vec<u32>) -> Option<&'a [u8]> {
+            self.0.get(at as usize..)?.get(..len as usize)
+        }
+    }
+
+    let (mailbox, own) = memory
+        .split_at_mut_checked(mailbox::SIZE as usize)
+        .ok_or(OUTSIDE)?;
+    let (tape, ids) = {
+        let (head, tape) = mailbox.split_at_mut(mailbox::TAPE as usize);
+        (tape, head)
+    };
+    let word = |at: u32| at as usize..at as usize + 4;
+    let end = &mut ids[word(mailbox::TAPE_END)];
+    let len = u32::from_le_bytes([end[0], end[1], end[2], end[3]]).min(TAPE_LEN);
+    end.fill(0);
+
+    let answer = match host.replay(&tape[..len as usize])? {
+        Some(far) => host.far(&far, &Own(own))?,
+        None => Answer::default(),
+    };
+    if let Some(words) = answer.words {
+        let slots = ids[ANSWER as usize..].as_chunks_mut::<4>().0.iter_mut();
+        for (slot, number) in slots.zip(words) {
+            *slot = number.to_le_bytes();
+        }
+    }
+    if let Some(fresh) = host.ids()? {
+        ids[word(IDS_LEN)].copy_from_slice(&(fresh.len() as u32).to_le_bytes());
+        let slots = ids[IDS as usize..].as_chunks_mut::<4>().0.iter_mut();
+        for (slot, id) in slots.zip(fresh) {
+            *slot = id.to_le_bytes();
+        }
+    }
+
+    Ok(Drained {
+        number: answer.number,
+        jobs: answer.jobs,
+    })
+}

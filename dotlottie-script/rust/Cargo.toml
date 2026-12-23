@@ -1,0 +1,35 @@
+# Write a dotLottie script in Rust. See ../README.md.
+[package]
+name = "dotlottie-script"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+description = "Scripts for dotLottie, in Rust"
+publish = false
+
+[dependencies]
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros"] }
+
+[[example]]
+name = "fire"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "explosion"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "light"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "lava"
+crate-type = ["cdylib"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]

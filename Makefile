@@ -1,6 +1,6 @@
 BINDINGS_DIR ?= dotlottie-rs/build
 
-.PHONY: all help list-platforms setup clean test clippy fmt native native-opengl native-webgpu native-clean
+.PHONY: all help list-platforms setup clean test test-script bench-script script-examples clippy fmt native native-opengl native-webgpu native-clean
 
 # Must come before the includes so that it is the default target.
 all: help
@@ -38,6 +38,7 @@ help:
 	@echo "  make android-x86_64             x86_64"
 	@echo "  make android-x86                x86"
 	@echo "  make android-armv7              ARMv7"
+	@echo "    ANDROID_SCRIPT_ENGINE=wamr|wasmtime, with FEATURES=script,... (default: wamr)"
 	@echo ""
 	@echo "Apple targets:"
 	@echo "  make apple-macos                All macOS architectures"
@@ -122,6 +123,27 @@ clean: native-clean
 
 test:
 	cargo test --manifest-path dotlottie-rs/Cargo.toml -- --test-threads=1
+
+# Scripts, on the engine of this host and on the interpreter iOS has. The runner
+# is for macOS, and only there.
+SCRIPT_RUNNER = CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER=$(CURDIR)/dotlottie-rs/benches/script/macos/run.sh
+
+test-script:
+	$(SCRIPT_RUNNER) cargo test --manifest-path dotlottie-rs/Cargo.toml --features script-bench --lib --test script -- --test-threads=1
+	RUSTFLAGS="--cfg script_wamr" cargo test --manifest-path dotlottie-rs/Cargo.toml --target-dir dotlottie-rs/target/wamr --features script-bench --lib --test script -- --test-threads=1
+
+bench-script:
+	$(SCRIPT_RUNNER) cargo bench --manifest-path dotlottie-rs/Cargo.toml --features script-bench --bench script
+
+# The scripts of dotlottie-script/, each in Rust or C.
+script-examples:
+	RUSTFLAGS="-Ctarget-feature=+simd128 -Clink-arg=--export=__stack_pointer" cargo build --release --examples --target wasm32-unknown-unknown --manifest-path dotlottie-script/rust/Cargo.toml --target-dir dotlottie-script/target
+	@mkdir -p release/script-examples
+	@for name in fire explosion light lava; do \
+		cp dotlottie-script/target/wasm32-unknown-unknown/release/examples/$$name.wasm release/script-examples/; \
+	done
+	$(WASM_CC) --target=wasm32 -O3 -msimd128 -mbulk-memory -nostdlib -Wl,--no-entry -Wl,--strip-all -o release/script-examples/snow.wasm dotlottie-script/c/examples/snow.c
+	@ls -l release/script-examples
 
 clippy:
 	cargo clippy --manifest-path dotlottie-rs/Cargo.toml --all-targets -- -D clippy::print_stdout

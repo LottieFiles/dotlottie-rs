@@ -1,6 +1,7 @@
 use std::ffi::{CStr, CString};
 use std::{fs, mem};
 
+use crate::assets::{Assets, UserAssetResolver};
 #[cfg(feature = "audio")]
 use crate::audio::AudioManager;
 use crate::event_queue::EventQueue;
@@ -12,6 +13,11 @@ use crate::{
     renderer::{Error as LottieRendererError, LottieRenderer},
     tween::{TweenState, TweenStatus},
     Marker,
+};
+#[cfg(feature = "script")]
+use crate::{
+    renderer::{multiply_matrices, Overlay},
+    script::{Script, ScriptError},
 };
 use crate::{ColorSpace, Renderer, Rgba};
 #[cfg(feature = "dotlottie")]
@@ -191,9 +197,6 @@ impl From<Resume> for State {
     }
 }
 
-/// User-provided resolver for assets outside the dotLottie container.
-type UserAssetResolver = Rc<dyn Fn(&str) -> Option<Vec<u8>>>;
-
 /// Events emitted by the player, drained via [`Player::poll_event`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlayerEvent {
@@ -216,6 +219,11 @@ pub enum CompletionEvent {
 }
 
 pub struct Player {
+    /// First, to be dropped while the renderer still is.
+    #[cfg(feature = "script")]
+    script: Option<Script>,
+    #[cfg(feature = "script")]
+    script_error: Option<ScriptError>,
     pub(crate) renderer: Box<dyn LottieRenderer>,
     pixels: Option<Pixels>,
     retired_pixels: Vec<Pixels>,
@@ -289,31 +297,24 @@ impl Player {
     }
 
     fn build_asset_resolver(&self) -> Option<crate::renderer::AssetResolver> {
-        #[cfg(feature = "dotlottie")]
-        let store = self.dotlottie_manager.as_ref().map(|dm| dm.assets());
-        #[cfg(feature = "dotlottie")]
-        let has_container = store.is_some();
-        #[cfg(not(feature = "dotlottie"))]
-        let has_container = false;
+        self.assets().resolver()
+    }
 
-        let user = self.asset_resolver.clone();
-        if !has_container && user.is_none() {
-            return None;
-        }
-
-        Some(Box::new(move |src: &str| {
+    /// Where what an animation, or a script, asks for comes from.
+    fn assets(&self) -> Assets {
+        Assets {
             #[cfg(feature = "dotlottie")]
-            if let Some(store) = &store {
-                if let Some(bytes) = store.get(src) {
-                    return Some(bytes);
-                }
-            }
-            user.as_ref().and_then(|resolver| resolver(src))
-        }))
+            container: self.dotlottie_manager.as_ref().map(|dm| dm.assets()),
+            user: self.asset_resolver.clone(),
+        }
     }
 
     pub fn with_renderer<R: Renderer>(renderer: R) -> Self {
         Player {
+            #[cfg(feature = "script")]
+            script: None,
+            #[cfg(feature = "script")]
+            script_error: None,
             pixels: None,
             retired_pixels: Vec::new(),
             renderer: <dyn LottieRenderer>::new(renderer),
@@ -1906,6 +1907,99 @@ impl Player {
         Ok(())
     }
 
+    /// Loads a script, a WebAssembly module built against `wit/script.wit`, and
+    /// runs its `init`. What it composes is drawn over the animation, if one is
+    /// loaded, on a stage of `width` by `height` that is laid out as an
+    /// animation of that size is. It takes the place of the script before it.
+    ///
+    /// A render target must be set. Why one was not loaded is also what
+    /// [`Self::script_error`] then answers.
+    #[cfg(feature = "script")]
+    pub fn load_script(
+        &mut self,
+        wasm: &[u8],
+        width: f32,
+        height: f32,
+    ) -> std::result::Result<(), ScriptError> {
+        self.unload_script();
+        let started = self.start_script(wasm, width, height);
+        self.script_error = started.as_ref().err().cloned();
+
+        started
+    }
+
+    #[cfg(feature = "script")]
+    fn start_script(
+        &mut self,
+        wasm: &[u8],
+        width: f32,
+        height: f32,
+    ) -> std::result::Result<(), ScriptError> {
+        if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
+            return Err(ScriptError::Unsupported("a stage of no size"));
+        }
+        let mut script = Script::load(wasm, [width, height], self.assets())?;
+        let overlay = script.scene(|scene| Overlay(scene.paint().cast()));
+        // SAFETY: the scene is `self.script`'s from here on, and is taken off
+        // the renderer before that is dropped.
+        unsafe { self.renderer.set_overlay(Some(overlay)) }.map_err(|_| ScriptError::NoTarget)?;
+        self.script = Some(script);
+
+        Ok(())
+    }
+
+    /// Stops the script, if there is one, and clears what it drew.
+    #[cfg(feature = "script")]
+    pub fn unload_script(&mut self) {
+        self.script_error = None;
+        self.drop_script();
+    }
+
+    /// Why the last script was not loaded, or was stopped: it failed or did not
+    /// return. The animation plays on.
+    #[cfg(feature = "script")]
+    pub fn script_error(&self) -> Option<&ScriptError> {
+        self.script_error.as_ref()
+    }
+
+    #[cfg(feature = "script")]
+    fn drop_script(&mut self) {
+        if self.script.is_some() {
+            // SAFETY: it names no paint. Should it fail, the canvas still holds
+            // a reference of its own.
+            let _ = unsafe { self.renderer.set_overlay(None) };
+            self.script = None;
+        }
+    }
+
+    #[cfg(feature = "script")]
+    fn run_script(&mut self, dt: f32) {
+        let Some(script) = &mut self.script else {
+            return;
+        };
+        let ran = script.update(dt / 1000.0).map(|is_changed| {
+            let [width, height] = script.size();
+            let canvas = [self.renderer.width(), self.renderer.height()].map(|side| side as f32);
+            let layout = self
+                .layout
+                .to_transform_matrix(canvas[0], canvas[1], width, height);
+            let fitted = match self.renderer.get_transform() {
+                Ok(user) => multiply_matrices(&user, &layout),
+                Err(_) => layout,
+            };
+
+            script.fit(&fitted) || is_changed
+        });
+        match ran {
+            Ok(true) => self.renderer.invalidate(),
+            Ok(false) => {}
+            Err(error) => {
+                self.script_error = Some(error);
+                self.drop_script();
+            }
+        }
+    }
+
     /// Poll for the next event from the event queue
     ///
     /// Returns Some(event) if an event is available, None if the queue is empty.
@@ -1919,6 +2013,9 @@ impl Player {
     /// frame was unchanged and rendering was skipped.
     pub fn tick(&mut self, dt: f32) -> Result<bool> {
         let dt = dt.max(0.0);
+
+        #[cfg(feature = "script")]
+        self.run_script(dt);
 
         if matches!(self.state, State::Tweening { .. }) {
             match self.tween_advance(dt) {

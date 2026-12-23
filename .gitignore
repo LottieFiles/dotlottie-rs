@@ -1,5 +1,6 @@
 /android
 /target
+/dotlottie-script/target
 /ios
 **/*.rs.bk
 Cargo.lock

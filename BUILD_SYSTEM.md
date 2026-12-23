@@ -130,6 +130,7 @@ You are most likely to change these features:
 - `tvg-ttf`, `tvg-otf`: TrueType and OpenType fonts
 - `tvg-threads`: multi-threaded rendering
 - `tvg-lottie-expressions`: Lottie expressions
+- `script`: scripts in WebAssembly. It is off by default.
 
 The crate's default features are `dotlottie`, `state-machines`, and `theming`.
 Each makefile adds the renderer backend (`tvg`, `tvg-cpu`, `tvg-gl`, `tvg-wg`) and the binding layer (`c_api` or `wasm-bindgen-api`) itself.
@@ -139,6 +140,21 @@ Each makefile adds the renderer backend (`tvg`, `tvg-cpu`, `tvg-gl`, `tvg-wg`) a
 Android reads `ANDROID_NDK_HOME`, the NDK path.
 It defaults to `/opt/homebrew/share/android-ndk` on macOS and `/opt/android-ndk` on Linux.
 `API_LEVEL` sets the Android API level and defaults to `21`.
+`ANDROID_SCRIPT_ENGINE` picks what runs scripts, if `FEATURES` has `script`:
+
+| | `wamr` (default) | `wasmtime` |
+| --- | --- | --- |
+| How | interprets | compiles as the script loads |
+| Added to the arm64 library, with scripts | 0.4 MB (0.2 MB zipped) | 8.1 MB (3.0 MB zipped) |
+| Time to load a script of 50 KB, Galaxy S23 | 2 ms | 128 ms |
+| Moving 2,000 nodes | 53 µs | 36 µs |
+| Maths on 10,000 particles, SIMD | 153 µs | 17 µs |
+| Rust | as the crate | 1.97 |
+
+For example: `make android-aarch64 FEATURES=script,tvg-png,tvg-ttf ANDROID_SCRIPT_ENGINE=wasmtime`.
+With cargo alone, `RUSTFLAGS="--cfg script_wasmtime"` does the same.
+wasmtime needs memory that is made executable while the app runs. Google Play's policy does not say whether that is allowed for a script that was downloaded.
+Scripts have no engine on 32-bit Android yet, so with `script` build `android-aarch64` and `android-x86_64`, not `android`.
 
 Apple reads `XCODE_PATH`, which defaults to the output of `xcode-select -p`.
 `MIN_IOS_VERSION`, `MIN_MACOS_VERSION`, `MIN_TVOS_VERSION`, `MIN_VISIONOS_VERSION`, `MIN_WATCHOS_VERSION`, and `MIN_MACCATALYST_VERSION` set the deployment targets.

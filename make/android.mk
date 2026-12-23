@@ -20,6 +20,11 @@ ifdef FEATURES
 	ANDROID_FEATURES = $(FEATURES)
 endif
 
+# What runs scripts, where FEATURES has `script`: `wamr` interprets them, `wasmtime` compiles
+# them and is 8 MB. See BUILD_SYSTEM.md for which to take.
+ANDROID_SCRIPT_ENGINE ?= wamr
+ANDROID_SCRIPT_FLAGS = $(if $(filter wasmtime,$(ANDROID_SCRIPT_ENGINE)),RUSTFLAGS="$(strip $(RUSTFLAGS) --cfg script_wasmtime)")
+
 RELEASE_DIR ?= release
 ANDROID_RELEASE_DIR ?= $(RELEASE_DIR)/android
 LIBCPP_SHARED_LIB ?= libc++_shared.so
@@ -27,6 +32,7 @@ LIBCPP_SHARED_LIB ?= libc++_shared.so
 define check_android_platform_support
 $(if $(ANDROID_NDK_HOME),,$(error "Please set ANDROID_NDK_HOME to your Android NDK installation path."))
 $(if $(filter Darwin Linux,$(UNAME_S)),,$(error "Android builds not supported on $(UNAME_S). Requires macOS or Linux with Android NDK."))
+$(if $(filter wasmtime wamr,$(ANDROID_SCRIPT_ENGINE)),,$(error "ANDROID_SCRIPT_ENGINE is wamr or wasmtime, not '$(ANDROID_SCRIPT_ENGINE)'"))
 endef
 
 ifeq ($(UNAME_S),Darwin)
@@ -127,6 +133,7 @@ android-aarch64: android-check-ndk
 	AR="$(ANDROID_AR)" \
 	RANLIB="$(ANDROID_RANLIB)" \
 	BINDGEN_EXTRA_CLANG_ARGS="-isysroot $(ANDROID_TOOLCHAIN)/sysroot" \
+	$(ANDROID_SCRIPT_FLAGS) \
 	cargo rustc \
 		--manifest-path dotlottie-rs/Cargo.toml \
 		--crate-type cdylib \
@@ -156,6 +163,7 @@ android-x86_64: android-check-ndk
 	AR="$(ANDROID_AR)" \
 	RANLIB="$(ANDROID_RANLIB)" \
 	BINDGEN_EXTRA_CLANG_ARGS="-isysroot $(ANDROID_TOOLCHAIN)/sysroot" \
+	$(ANDROID_SCRIPT_FLAGS) \
 	cargo rustc \
 		--manifest-path dotlottie-rs/Cargo.toml \
 		--crate-type cdylib \
@@ -185,6 +193,7 @@ android-x86: android-check-ndk
 	AR="$(ANDROID_AR)" \
 	RANLIB="$(ANDROID_RANLIB)" \
 	BINDGEN_EXTRA_CLANG_ARGS="-isysroot $(ANDROID_TOOLCHAIN)/sysroot" \
+	$(ANDROID_SCRIPT_FLAGS) \
 	cargo rustc \
 		--manifest-path dotlottie-rs/Cargo.toml \
 		--crate-type cdylib \
@@ -214,6 +223,7 @@ android-armv7: android-check-ndk
 	AR="$(ANDROID_AR)" \
 	RANLIB="$(ANDROID_RANLIB)" \
 	BINDGEN_EXTRA_CLANG_ARGS="-isysroot $(ANDROID_TOOLCHAIN)/sysroot" \
+	$(ANDROID_SCRIPT_FLAGS) \
 	cargo rustc \
 		--manifest-path dotlottie-rs/Cargo.toml \
 		--crate-type cdylib \

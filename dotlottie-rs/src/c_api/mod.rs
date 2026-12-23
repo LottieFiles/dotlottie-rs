@@ -304,6 +304,112 @@ pub unsafe extern "C" fn dotlottie_load_dotlottie_data(
     }
 }
 
+/// Load a script, a WebAssembly module built against `wit/script.wit`, and run its
+/// `init`. What it composes is drawn over the animation, if one is loaded, on a stage
+/// of `width` by `height` that is laid out as an animation of that size is. It takes
+/// the place of the script before it, and runs in each `dotlottie_tick`.
+///
+/// A render target must be set. The data is not used after this returns. If this fails,
+/// or a script is stopped later, `dotlottie_get_script_error` has the reason.
+///
+/// # Returns
+/// - `DotLottieResult::Success` on success
+/// - `DotLottieResult::InvalidScript` if it is no script this player can run, if the
+///   stage has no size, or if its `init` failed
+/// - `DotLottieResult::SimdUnsupported` if it was built with SIMD and this player's
+///   engine has none
+/// - `DotLottieResult::InsufficientCondition` if no render target is set
+/// - `DotLottieResult::InvalidParameter` if a pointer is NULL or the size is 0
+/// - `DotLottieResult::FeatureNotEnabled` if built without the `script` feature
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_load_script(
+    ptr: *mut Player,
+    data: *const u8,
+    size: usize,
+    width: f32,
+    height: f32,
+) -> DotLottieResult {
+    #[cfg(not(feature = "script"))]
+    {
+        DotLottieResult::FeatureNotEnabled
+    }
+    #[cfg(feature = "script")]
+    {
+        exec_dotlottie_player_op!(ptr, |dotlottie_player| {
+            if data.is_null() || size == 0 {
+                return DotLottieResult::InvalidParameter;
+            }
+            let wasm = slice::from_raw_parts(data, size);
+            match dotlottie_player.load_script(wasm, width, height) {
+                Ok(()) => DotLottieResult::Success,
+                Err(error) => error.into(),
+            }
+        })
+    }
+}
+
+/// Stop the script, if there is one, and clear what it drew.
+///
+/// # Returns
+/// - `DotLottieResult::Success` on success
+/// - `DotLottieResult::InvalidParameter` if the player pointer is NULL
+/// - `DotLottieResult::FeatureNotEnabled` if built without the `script` feature
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_unload_script(ptr: *mut Player) -> DotLottieResult {
+    #[cfg(not(feature = "script"))]
+    {
+        DotLottieResult::FeatureNotEnabled
+    }
+    #[cfg(feature = "script")]
+    {
+        exec_dotlottie_player_op!(ptr, |dotlottie_player| {
+            dotlottie_player.unload_script();
+            DotLottieResult::Success
+        })
+    }
+}
+
+/// Why the last script was not loaded, or was stopped, for a developer to read. The
+/// animation plays on.
+///
+/// # Parameters
+/// - `ptr`: Pointer to the Player instance
+/// - `buffer`: Buffer to store the reason, or NULL to query required size
+/// - `capacity`: Size of `buffer` in bytes
+/// - `size_out`: Pointer to receive the required buffer size (including null terminator)
+///
+/// # Returns
+/// - `DotLottieResult::Success` on success
+/// - `DotLottieResult::BufferTooSmall` if `buffer` is smaller than the size needed
+/// - `DotLottieResult::InvalidParameter` if nothing went wrong or player pointer is invalid
+/// - `DotLottieResult::FeatureNotEnabled` if built without the `script` feature
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_get_script_error(
+    ptr: *mut Player,
+    buffer: *mut c_char,
+    capacity: usize,
+    size_out: *mut usize,
+) -> DotLottieResult {
+    #[cfg(not(feature = "script"))]
+    {
+        DotLottieResult::FeatureNotEnabled
+    }
+    #[cfg(feature = "script")]
+    {
+        exec_dotlottie_player_op!(ptr, |dotlottie_player| {
+            match dotlottie_player.script_error() {
+                Some(error) => {
+                    write_c_string(error.to_string().as_bytes(), buffer, capacity, size_out)
+                }
+                None => DotLottieResult::InvalidParameter,
+            }
+        })
+    }
+}
+
 /// Set a resolver for assets outside the dotLottie container (remote URLs,
 /// external paths). Called synchronously when ThorVG first needs the asset;
 /// takes effect on the next load. Pass a NULL `resolver` to clear. Pass a
@@ -3535,6 +3641,96 @@ mod load_and_threads_tests {
             );
             assert_eq!(crate::threads(), running);
 
+            assert_eq!(dotlottie_destroy(player), DotLottieResult::Success);
+        }
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "script")]
+mod script_tests {
+    use super::*;
+
+    /// Draws one square, and is stopped in its second frame.
+    const SCRIPT: &str = r#"(module
+        (import "dotlottie:script/scene@0.1.0" "root" (func $root (result i32)))
+        (import "dotlottie:script/scene@0.1.0" "[constructor]node"
+            (func $new (param i32) (result i32)))
+        (import "dotlottie:script/scene@0.1.0" "[method]node.add" (func $add (param i32 i32)))
+        (import "dotlottie:script/shape@0.1.0" "rect"
+            (func $rect (param i32 f32 f32 f32 f32 f32)))
+        (import "dotlottie:script/shape@0.1.0" "fill" (func $fill (param i32 i32)))
+        (memory (export "memory") 1)
+        (global $frame (mut i32) (i32.const 0))
+        (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32)
+            (local $node i32)
+            (local.set $node (call $new (i32.const 1)))
+            (call $rect (local.get $node) (f32.const 0) (f32.const 0) (local.get 0)
+                (local.get 1) (f32.const 0))
+            (call $fill (local.get $node) (i32.const 0xFF0000FF))
+            (call $add (call $root) (local.get $node)))
+        (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32)
+            (if (global.get $frame) (then unreachable))
+            (global.set $frame (i32.const 1))))"#;
+
+    unsafe fn error_of(player: *mut Player) -> Result<String, DotLottieResult> {
+        let mut size = 0;
+        match dotlottie_get_script_error(player, std::ptr::null_mut(), 0, &mut size) {
+            DotLottieResult::Success => {}
+            other => return Err(other),
+        }
+        let mut buffer = vec![0_u8; size];
+        let written =
+            dotlottie_get_script_error(player, buffer.as_mut_ptr().cast(), size, &mut size);
+        assert_eq!(written, DotLottieResult::Success);
+
+        Ok(CStr::from_bytes_with_nul(&buffer)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned())
+    }
+
+    #[test]
+    fn c_a_script_is_loaded_stopped_and_unloaded() {
+        let wasm = wat::parse_str(SCRIPT).unwrap();
+        let load = |player, wasm: &[u8], side| unsafe {
+            dotlottie_load_script(player, wasm.as_ptr(), wasm.len(), side, side)
+        };
+        unsafe {
+            let player = dotlottie_new_player();
+            assert_eq!(
+                load(player, &wasm, 8.0),
+                DotLottieResult::InsufficientCondition
+            );
+            assert_eq!(error_of(player).unwrap(), "no render target is set");
+
+            let mut pixels = [0_u32; 64];
+            dotlottie_set_sw_target(player, pixels.as_mut_ptr(), 8, 8, 8, ColorSpace::ABGR8888);
+            assert_eq!(load(player, &wasm, 8.0), DotLottieResult::Success);
+            assert_eq!(error_of(player), Err(DotLottieResult::InvalidParameter));
+            dotlottie_tick(player, 16.0, std::ptr::null_mut());
+            assert_eq!(pixels, [0xFF00_00FF; 64]);
+
+            dotlottie_tick(player, 16.0, std::ptr::null_mut());
+            assert!(error_of(player).unwrap().starts_with("the script failed"));
+            assert_eq!(pixels, [0; 64]);
+
+            assert_eq!(load(player, &wasm, 8.0), DotLottieResult::Success);
+            assert_eq!(dotlottie_unload_script(player), DotLottieResult::Success);
+            assert_eq!(error_of(player), Err(DotLottieResult::InvalidParameter));
+
+            assert_eq!(load(player, b"none", 8.0), DotLottieResult::InvalidScript);
+            assert_eq!(load(player, &wasm, 0.0), DotLottieResult::InvalidScript);
+            assert_eq!(
+                error_of(player).unwrap(),
+                "the script has a stage of no size"
+            );
+            assert_eq!(load(player, b"", 8.0), DotLottieResult::InvalidParameter);
+            assert_eq!(
+                dotlottie_unload_script(std::ptr::null_mut()),
+                DotLottieResult::InvalidParameter
+            );
             assert_eq!(dotlottie_destroy(player), DotLottieResult::Success);
         }
     }

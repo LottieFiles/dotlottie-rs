@@ -16,7 +16,7 @@ WASM_LOCKFILE := dotlottie-rs/Cargo.lock
 WASM_RUSTFLAGS := -C target-feature=+bulk-memory
 WASM_OPT_FLAGS := --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals
 
-.PHONY: wasm-setup wasm wasm-simd wasm-webgl wasm-webgpu wasm-all wasm-clean
+.PHONY: wasm-setup wasm wasm-simd wasm-webgl wasm-webgpu wasm-script-bench wasm-all wasm-clean
 
 wasm-setup:
 	@rustup target add $(WASM_TARGET)
@@ -65,8 +65,12 @@ wasm-webgl:
 wasm-webgpu:
 	$(call wasm_build,tvg-wg$(comma)webgpu,--cfg=web_sys_unstable_apis,release/wasm-webgpu)
 
+# What benches/script/web/run.mjs runs. Not for apps.
+wasm-script-bench:
+	$(call wasm_build,script-bench,,release/wasm-script-bench)
+
 wasm-all: wasm wasm-webgl wasm-webgpu
 
 wasm-clean:
 	@cargo clean --manifest-path $(WASM_MANIFEST) --target $(WASM_TARGET)
-	@rm -rf release/wasm release/wasm-simd release/wasm-webgl release/wasm-webgpu
+	@rm -rf release/wasm release/wasm-simd release/wasm-webgl release/wasm-webgpu release/wasm-script-bench

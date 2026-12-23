@@ -1,0 +1,185 @@
+/* Write a dotLottie script in C or C++. What each function does is in `script.wit`, which
+ * this has the names and the order of. See ../README.md for how to compile one.
+ *
+ * A test holds this file to `script.wit`: a function added there is to be added here. */
+#ifndef DOTLOTTIE_SCRIPT_H
+#define DOTLOTTIE_SCRIPT_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* What the player calls: `DL_INIT void init(float width, float height)` once, and then
+ * `DL_UPDATE void update(float delta)` each frame. */
+#define DL_INIT __attribute__((export_name("dotlottie:script/lifecycle@0.1.0#init")))
+#define DL_UPDATE __attribute__((export_name("dotlottie:script/lifecycle@0.1.0#update")))
+/* And what `dl_jobs_run` has called: `DL_JOB void job(uint32_t index)`. */
+#define DL_JOB __attribute__((export_name("dotlottie:script/work@0.1.0#job")))
+
+#define DL_IMPORT(interface, name)                                              \
+  __attribute__((import_module("dotlottie:script/" interface "@0.1.0"),         \
+                 import_name(name))) extern
+
+/* 0xRRGGBBAA */
+typedef uint32_t dl_rgba;
+/* Each is to be dropped once it is not used here any more. A node that was added stays. */
+typedef uint32_t dl_node;
+typedef uint32_t dl_gradient;
+
+typedef struct { float width, height; } dl_size;
+typedef struct { bool is_some; float x, y, width, height; } dl_maybe_rect;
+typedef struct { bool is_some; float frames, seconds, width, height; } dl_maybe_info;
+
+typedef enum { DL_GROUP, DL_SHAPE, DL_TEXT, DL_PICTURE, DL_ANIMATION } dl_kind;
+typedef enum {
+  DL_BLEND_NORMAL, DL_BLEND_MULTIPLY, DL_BLEND_SCREEN, DL_BLEND_OVERLAY, DL_BLEND_DARKEN,
+  DL_BLEND_LIGHTEN, DL_BLEND_COLOR_DODGE, DL_BLEND_COLOR_BURN, DL_BLEND_HARD_LIGHT,
+  DL_BLEND_SOFT_LIGHT, DL_BLEND_DIFFERENCE, DL_BLEND_EXCLUSION, DL_BLEND_HUE,
+  DL_BLEND_SATURATION, DL_BLEND_COLOR, DL_BLEND_LUMINOSITY, DL_BLEND_ADD
+} dl_blend;
+typedef enum {
+  DL_MASK_ALPHA, DL_MASK_INVERSE_ALPHA, DL_MASK_LUMA, DL_MASK_INVERSE_LUMA, DL_MASK_ADD,
+  DL_MASK_SUBTRACT, DL_MASK_INTERSECT, DL_MASK_DIFFERENCE, DL_MASK_LIGHTEN, DL_MASK_DARKEN
+} dl_mask;
+typedef enum { DL_SPREAD_PAD, DL_SPREAD_REFLECT, DL_SPREAD_REPEAT } dl_spread;
+typedef enum { DL_CAP_BUTT, DL_CAP_ROUND, DL_CAP_SQUARE } dl_cap;
+typedef enum { DL_JOIN_MITER, DL_JOIN_ROUND, DL_JOIN_BEVEL } dl_join;
+typedef enum { DL_FILL_NON_ZERO, DL_FILL_EVEN_ODD } dl_fill_rule;
+typedef enum {
+  DL_WRAP_NONE, DL_WRAP_CHARACTER, DL_WRAP_WORD, DL_WRAP_SMART, DL_WRAP_ELLIPSIS
+} dl_wrap;
+typedef enum { DL_FILTER_SMOOTH, DL_FILTER_NEAREST } dl_filter;
+/* What `dl_shape_set_path` takes. */
+enum { DL_CLOSE, DL_MOVE, DL_LINE, DL_CUBIC };
+
+/* scene */
+DL_IMPORT("scene", "[constructor]node") dl_node dl_node_new(dl_kind kind);
+DL_IMPORT("scene", "[resource-drop]node") void dl_node_drop(dl_node n);
+DL_IMPORT("scene", "[method]node.duplicate") dl_node dl_node_duplicate(dl_node n);
+DL_IMPORT("scene", "[method]node.id") uint32_t dl_node_id(dl_node n);
+DL_IMPORT("scene", "[method]node.add") void dl_node_add(dl_node n, dl_node child);
+DL_IMPORT("scene", "[method]node.insert-before")
+void dl_node_insert_before(dl_node n, dl_node child, dl_node sibling);
+DL_IMPORT("scene", "[method]node.detach") void dl_node_detach(dl_node n);
+DL_IMPORT("scene", "[method]node.set-position") void dl_node_set_position(dl_node n, float x, float y);
+DL_IMPORT("scene", "[method]node.set-rotation") void dl_node_set_rotation(dl_node n, float radians);
+DL_IMPORT("scene", "[method]node.set-scale") void dl_node_set_scale(dl_node n, float x, float y);
+DL_IMPORT("scene", "[method]node.set-pivot") void dl_node_set_pivot(dl_node n, float x, float y);
+DL_IMPORT("scene", "[method]node.set-transform")
+void dl_node_set_transform(dl_node n, float a, float b, float c, float d, float tx, float ty);
+DL_IMPORT("scene", "[method]node.set-opacity") void dl_node_set_opacity(dl_node n, float opacity);
+DL_IMPORT("scene", "[method]node.set-visible") void dl_node_set_visible(dl_node n, bool visible);
+DL_IMPORT("scene", "[method]node.set-blend") void dl_node_set_blend(dl_node n, dl_blend blend);
+/* `has_shape` and `has_source` are whether there is one, or else it is taken away. */
+DL_IMPORT("scene", "[method]node.set-clip")
+void dl_node_set_clip(dl_node n, bool has_shape, dl_node shape);
+DL_IMPORT("scene", "[method]node.set-mask")
+void dl_node_set_mask(dl_node n, bool has_source, dl_node source, dl_mask mask);
+DL_IMPORT("scene", "[method]node.bounds") void dl_node_bounds(dl_node n, dl_maybe_rect *to);
+DL_IMPORT("scene", "[method]node.contains") bool dl_node_contains(dl_node n, float x, float y);
+DL_IMPORT("scene", "root") dl_node dl_root(void);
+DL_IMPORT("scene", "pick") uint32_t dl_pick(float x, float y);
+
+/* paint */
+DL_IMPORT("paint", "[static]gradient.linear")
+dl_gradient dl_gradient_linear(float x1, float y1, float x2, float y2);
+DL_IMPORT("paint", "[static]gradient.radial")
+dl_gradient dl_gradient_radial(float cx, float cy, float r, float fx, float fy, float fr);
+DL_IMPORT("paint", "[static]gradient.conic")
+dl_gradient dl_gradient_conic(float cx, float cy, float radians);
+DL_IMPORT("paint", "[resource-drop]gradient") void dl_gradient_drop(dl_gradient g);
+DL_IMPORT("paint", "[method]gradient.set-stops")
+void dl_gradient_set_stops(dl_gradient g, const float *offsets, uint32_t offset_count,
+                           const dl_rgba *colors, uint32_t color_count);
+DL_IMPORT("paint", "[method]gradient.set-spread")
+void dl_gradient_set_spread(dl_gradient g, dl_spread spread);
+DL_IMPORT("paint", "[method]gradient.set-transform")
+void dl_gradient_set_transform(dl_gradient g, float a, float b, float c, float d, float tx, float ty);
+
+/* shape */
+DL_IMPORT("shape", "clear") void dl_shape_clear(dl_node n);
+DL_IMPORT("shape", "move-to") void dl_shape_move_to(dl_node n, float x, float y);
+DL_IMPORT("shape", "line-to") void dl_shape_line_to(dl_node n, float x, float y);
+DL_IMPORT("shape", "cubic-to")
+void dl_shape_cubic_to(dl_node n, float x1, float y1, float x2, float y2, float x, float y);
+DL_IMPORT("shape", "close") void dl_shape_close(dl_node n);
+DL_IMPORT("shape", "rect")
+void dl_shape_rect(dl_node n, float x, float y, float width, float height, float radius);
+DL_IMPORT("shape", "ellipse") void dl_shape_ellipse(dl_node n, float cx, float cy, float rx, float ry);
+DL_IMPORT("shape", "set-path")
+void dl_shape_set_path(dl_node n, const uint8_t *verbs, uint32_t verb_count,
+                       const float *points, uint32_t number_count);
+DL_IMPORT("shape", "fill") void dl_shape_fill(dl_node n, dl_rgba color);
+DL_IMPORT("shape", "fill-gradient") void dl_shape_fill_gradient(dl_node n, dl_gradient gradient);
+DL_IMPORT("shape", "set-fill-rule") void dl_shape_set_fill_rule(dl_node n, dl_fill_rule rule);
+DL_IMPORT("shape", "stroke") void dl_shape_stroke(dl_node n, float width, dl_rgba color);
+DL_IMPORT("shape", "stroke-gradient")
+void dl_shape_stroke_gradient(dl_node n, float width, dl_gradient gradient);
+DL_IMPORT("shape", "set-stroke-style")
+void dl_shape_set_stroke_style(dl_node n, dl_cap cap, dl_join join, float miter_limit);
+DL_IMPORT("shape", "set-stroke-first") void dl_shape_set_stroke_first(dl_node n, bool first);
+DL_IMPORT("shape", "set-dash")
+void dl_shape_set_dash(dl_node n, const float *pattern, uint32_t count, float offset);
+DL_IMPORT("shape", "set-trim")
+void dl_shape_set_trim(dl_node n, float begin, float end, bool together);
+
+/* text */
+DL_IMPORT("text", "set-text") void dl_text_set_text(dl_node n, const char *text, uint32_t len);
+DL_IMPORT("text", "set-font")
+void dl_text_set_font(dl_node n, const char *name, uint32_t len, float size);
+DL_IMPORT("text", "fill") void dl_text_fill(dl_node n, dl_rgba color);
+DL_IMPORT("text", "fill-gradient") void dl_text_fill_gradient(dl_node n, dl_gradient gradient);
+DL_IMPORT("text", "set-outline") void dl_text_set_outline(dl_node n, float width, dl_rgba color);
+DL_IMPORT("text", "set-italic") void dl_text_set_italic(dl_node n, float shear);
+DL_IMPORT("text", "set-spacing") void dl_text_set_spacing(dl_node n, float letter, float line);
+DL_IMPORT("text", "set-align") void dl_text_set_align(dl_node n, float x, float y);
+DL_IMPORT("text", "set-box") void dl_text_set_box(dl_node n, float width, float height, dl_wrap wrap);
+DL_IMPORT("text", "line-count") uint32_t dl_text_line_count(dl_node n);
+DL_IMPORT("text", "measure") void dl_text_measure(dl_node n, dl_size *to);
+
+/* picture */
+DL_IMPORT("picture", "load") bool dl_picture_load(dl_node n, const char *asset, uint32_t len);
+DL_IMPORT("picture", "set-pixels")
+void dl_picture_set_pixels(dl_node n, uint32_t width, uint32_t height, const uint8_t *rgba, uint32_t len);
+DL_IMPORT("picture", "set-size") void dl_picture_set_size(dl_node n, float width, float height);
+DL_IMPORT("picture", "natural-size") void dl_picture_natural_size(dl_node n, dl_size *to);
+DL_IMPORT("picture", "set-filter") void dl_picture_set_filter(dl_node n, dl_filter filter);
+
+/* animation */
+DL_IMPORT("animation", "load")
+void dl_animation_load(dl_node n, const char *id, uint32_t len, dl_maybe_info *to);
+DL_IMPORT("animation", "play") void dl_animation_play(dl_node n);
+DL_IMPORT("animation", "pause") void dl_animation_pause(dl_node n);
+DL_IMPORT("animation", "frame") float dl_animation_frame(dl_node n);
+DL_IMPORT("animation", "set-frame") void dl_animation_set_frame(dl_node n, float frame);
+DL_IMPORT("animation", "set-speed") void dl_animation_set_speed(dl_node n, float speed);
+DL_IMPORT("animation", "set-looping") void dl_animation_set_looping(dl_node n, bool looping);
+DL_IMPORT("animation", "set-segment") void dl_animation_set_segment(dl_node n, float begin, float end);
+DL_IMPORT("animation", "is-complete") bool dl_animation_is_complete(dl_node n);
+
+/* effects, of groups */
+// Has DL_JOB called with each number below `count`, on any thread, and goes on once all
+// are done. A job may write what no other reads or writes, and call none of these. Link
+// with -Wl,--export=__stack_pointer, as each thread has a stack of its own. That is 64 KiB:
+// a job that needs more writes over other memory, and nothing says so.
+DL_IMPORT("jobs", "run") void dl_jobs_run(uint32_t count);
+
+DL_IMPORT("effects", "clear") void dl_effects_clear(dl_node n);
+DL_IMPORT("effects", "blur") void dl_effects_blur(dl_node n, float sigma);
+DL_IMPORT("effects", "motion-blur") void dl_effects_motion_blur(dl_node n, float distance, float radians);
+DL_IMPORT("effects", "drop-shadow")
+void dl_effects_drop_shadow(dl_node n, dl_rgba color, float radians, float distance, float sigma);
+DL_IMPORT("effects", "fill") void dl_effects_fill(dl_node n, dl_rgba color);
+DL_IMPORT("effects", "tint")
+void dl_effects_tint(dl_node n, dl_rgba black, dl_rgba white, float intensity);
+DL_IMPORT("effects", "tritone")
+void dl_effects_tritone(dl_node n, dl_rgba shadow, dl_rgba midtone, dl_rgba highlight, float blend);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -730,10 +730,169 @@ namespace tvg
     }
 }
 
+/// The interpreter that runs scripts where `src/script/runtime/wamr.rs` does.
+mod wamr {
+    use std::env;
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    const COMMON: &[&str] = &[
+        "iwasm/common/wasm_c_api.c",
+        "iwasm/common/wasm_exec_env.c",
+        "iwasm/common/wasm_loader_common.c",
+        "iwasm/common/wasm_memory.c",
+        "iwasm/common/wasm_native.c",
+        "iwasm/common/wasm_runtime_common.c",
+        "iwasm/interpreter/wasm_interp_fast.c",
+        "iwasm/interpreter/wasm_loader.c",
+        "iwasm/interpreter/wasm_runtime.c",
+        "shared/mem-alloc/ems/ems_alloc.c",
+        "shared/mem-alloc/ems/ems_hmu.c",
+        "shared/mem-alloc/ems/ems_kfc.c",
+        "shared/mem-alloc/mem_alloc.c",
+        "shared/platform/common/memory/mremap.c",
+        "shared/platform/common/posix/posix_blocking_op.c",
+        "shared/platform/common/posix/posix_malloc.c",
+        "shared/platform/common/posix/posix_memmap.c",
+        "shared/platform/common/posix/posix_thread.c",
+        "shared/platform/common/posix/posix_time.c",
+        "shared/utils/bh_assert.c",
+        "shared/utils/bh_bitmap.c",
+        "shared/utils/bh_common.c",
+        "shared/utils/bh_hashmap.c",
+        "shared/utils/bh_leb128.c",
+        "shared/utils/bh_list.c",
+        "shared/utils/bh_log.c",
+        "shared/utils/bh_vector.c",
+        "shared/utils/runtime_timer.c",
+    ];
+    const INCLUDES: &[&str] = &[
+        "core/iwasm/common",
+        "core/iwasm/include",
+        "core/iwasm/interpreter",
+        "core/shared/include",
+        "core/shared/mem-alloc",
+        "core/shared/platform/include",
+        "core/shared/utils",
+        ".",
+    ];
+    /// What is not said here is as `core/config.h` has it.
+    const CONFIG: &[(&str, &str)] = &[
+        ("WASM_ENABLE_INTERP", "1"),
+        ("WASM_ENABLE_FAST_INTERP", "1"),
+        ("WASM_ENABLE_LABELS_AS_VALUES", "1"),
+        ("WASM_ENABLE_BULK_MEMORY", "1"),
+        ("WASM_ENABLE_REF_TYPES", "1"),
+        ("WASM_ENABLE_SIMD", "1"),
+        ("WASM_ENABLE_SIMDE", "1"),
+        ("WASM_ENABLE_SHARED_MEMORY", "0"),
+        // It would go by addresses the script exports, which the linker moved.
+        ("WASM_ENABLE_SHRUNK_MEMORY", "0"),
+        ("WASM_ENABLE_LOG", "0"),
+        // No handler of signals: an app's crash reporter has its own.
+        ("WASM_DISABLE_HW_BOUND_CHECK", "1"),
+        ("WASM_DISABLE_STACK_HW_BOUND_CHECK", "1"),
+        // What a script leaves of the thread's stack for the player.
+        ("WASM_STACK_GUARD_SIZE", "65536"),
+        ("BH_MALLOC", "wasm_runtime_malloc"),
+        ("BH_FREE", "wasm_runtime_free"),
+        ("NDEBUG", "1"),
+        // An app may have another WAMR in it, such as Rive's.
+        ("WASM_RUNTIME_API_EXTERN", ""),
+    ];
+
+    /// Whether `src/script/runtime/mod.rs` picks it.
+    fn is_used() -> bool {
+        let is = |name: &str, value: &str| env::var(name).is_ok_and(|is| is == value);
+        let has = |name: &str| env::var(name).is_ok();
+
+        cfg!(feature = "script")
+            && (has("CARGO_CFG_SCRIPT_WAMR")
+                || is("CARGO_CFG_TARGET_VENDOR", "apple") && !is("CARGO_CFG_TARGET_OS", "macos")
+                || is("CARGO_CFG_TARGET_OS", "android") && !has("CARGO_CFG_SCRIPT_WASMTIME"))
+    }
+
+    pub fn build() -> io::Result<()> {
+        if !is_used() {
+            return Ok(());
+        }
+        let var = |name: &str| env::var(name).unwrap_or_default();
+        let root = Path::new("deps/wamr");
+        println!("cargo:rerun-if-changed={}", root.display());
+
+        let arch = var("CARGO_CFG_TARGET_ARCH");
+        let (target, call) = match (&*arch, &*var("CARGO_CFG_TARGET_POINTER_WIDTH")) {
+            ("aarch64", "64") => ("AARCH64", "aarch64"),
+            ("x86_64", "64") => ("X86_64", "em64"),
+            _ => panic!("the `script` feature has no engine for {}", var("TARGET")),
+        };
+        let platform = match &*var("CARGO_CFG_TARGET_OS") {
+            "android" => "android",
+            "linux" => "linux",
+            _ if var("CARGO_CFG_TARGET_VENDOR") == "apple" => "darwin",
+            _ => panic!("the `script` feature has no engine for {}", var("TARGET")),
+        };
+
+        let core = root.join("core");
+        let mut build = cc::Build::new();
+        build
+            .files(COMMON.iter().map(|file| core.join(file)))
+            .file(core.join(format!("iwasm/common/arch/invokeNative_{call}_simd.s")))
+            .file(core.join(format!("shared/platform/{platform}/platform_init.c")))
+            .include(core.join(format!("shared/platform/{platform}")))
+            .includes(INCLUDES.iter().map(|folder| root.join(folder)))
+            // Without this an interpreter is several times slower, so a debug
+            // build has it too.
+            .opt_level(3)
+            .warnings(false)
+            .flag_if_supported("-w")
+            // A pair of instructions run as one still rounds twice.
+            .flag_if_supported("-ffp-contract=off")
+            .flag_if_supported("-fno-lto")
+            .flag_if_supported("-fvisibility=hidden")
+            .define(&format!("BH_PLATFORM_{}", platform.to_uppercase()), None)
+            .define(&format!("BUILD_TARGET_{target}"), None)
+            .define("BUILD_TARGET", &*format!("\"{target}\""));
+        for (name, value) in CONFIG {
+            build.define(name, *value);
+        }
+        if cfg!(feature = "script-bench") && env::var("CARGO_CFG_SCRIPT_WAMR").is_ok() {
+            build.define("DOTLOTTIE_COUNTS", "1");
+        }
+        build.compile("dotlottie_wamr");
+
+        bindgen::Builder::default()
+            .header(
+                core.join("iwasm/include/wasm_export.h")
+                    .display()
+                    .to_string(),
+            )
+            .allowlist_function("wasm_(memory|runtime)_.*")
+            .generate()
+            .map_err(io::Error::other)?
+            .write_to_file(PathBuf::from(var("OUT_DIR")).join("wamr.rs"))
+    }
+}
+
+/// Scripts were never run where a pointer has 32 bits, but in a browser. wasmtime would
+/// build there, and interpret them with all its size.
+fn refuse_scripts_on_32_bits() {
+    let var = |name: &str| std::env::var(name).unwrap_or_default();
+
+    if cfg!(feature = "script")
+        && var("CARGO_CFG_TARGET_POINTER_WIDTH") == "32"
+        && var("CARGO_CFG_TARGET_ARCH") != "wasm32"
+    {
+        panic!("the `script` feature has no engine for {}", var("TARGET"));
+    }
+}
+
 fn main() -> std::io::Result<()> {
+    refuse_scripts_on_32_bits();
     if cfg!(feature = "tvg") {
         thorvg::build()?;
     }
+    wamr::build()?;
 
     Ok(())
 }

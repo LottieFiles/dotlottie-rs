@@ -29,6 +29,23 @@ pub enum DotLottieResult {
     AnimationNotFound = 9,
     /// The animation data is not Lottie JSON the renderer can load.
     InvalidAnimation = 10,
+    /// The data is not a script this player can run, or its `init` failed.
+    InvalidScript = 11,
+    /// The script was built with SIMD, which the engine here does not have. Load its
+    /// build without.
+    SimdUnsupported = 12,
+}
+
+#[cfg(feature = "script")]
+impl From<crate::ScriptError> for DotLottieResult {
+    fn from(err: crate::ScriptError) -> Self {
+        use crate::ScriptError;
+        match err {
+            ScriptError::SimdUnsupported => DotLottieResult::SimdUnsupported,
+            ScriptError::NoTarget => DotLottieResult::InsufficientCondition,
+            _ => DotLottieResult::InvalidScript,
+        }
+    }
 }
 
 impl From<PlayerError> for DotLottieResult {

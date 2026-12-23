@@ -1,0 +1,272 @@
+//! `wit/script.wit` as one table: every function a script may import, as the
+//! Component Model lowers it. The linker, the check and the host read it, and
+//! a test holds it to the `.wit`.
+
+/// A number that crosses the boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Num {
+    I32,
+    F32,
+}
+
+/// What a function takes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Param {
+    I32,
+    F32,
+    /// A list of bytes: where it is and how many there are.
+    Bytes,
+    /// A list of numbers of four bytes each: the same.
+    Words,
+    /// Where the answer goes, which is two numbers of four bytes.
+    ToTwo,
+    /// The same, of five.
+    ToFive,
+}
+
+impl Param {
+    /// The numbers it crosses the boundary as.
+    pub(crate) const fn flat(self) -> &'static [Num] {
+        match self {
+            Self::I32 | Self::ToTwo | Self::ToFive => &[Num::I32],
+            Self::F32 => &[Num::F32],
+            Self::Bytes | Self::Words => &[Num::I32, Num::I32],
+        }
+    }
+
+    /// How many numbers the answer is that goes there.
+    pub(crate) const fn answers(self) -> usize {
+        match self {
+            Self::ToTwo => 2,
+            Self::ToFive => 5,
+            _ => 0,
+        }
+    }
+}
+
+/// How the linker carries out a call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum How {
+    /// Written on the tape, done later. Of a list, that is how long it is, and
+    /// after all the arguments what is in it, to a multiple of four bytes.
+    Tape,
+    /// Takes the id of a node or gradient to be from the mailbox and answers
+    /// it. The id is written on the tape after the arguments.
+    New,
+    /// Written on the tape, which is then done at once, as the host answers it.
+    Ask,
+    /// Answers [`ROOT`].
+    Root,
+    /// Answers what it was passed.
+    Same,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Function {
+    pub(crate) interface: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) how: How,
+    pub(crate) params: &'static [Param],
+    pub(crate) result: Option<Num>,
+}
+
+impl Function {
+    /// Bytes a call takes on the tape, but for what is in its lists.
+    pub(crate) const fn record_len(&self) -> usize {
+        let id = matches!(self.how, How::New) as usize;
+        4 * (1 + self.params.len() + id)
+    }
+}
+
+/// Set in the index of a call whose lists do not fit the tape. All it was
+/// passed follows as it was, and it is the last call before a flush.
+pub(crate) const FAR: u32 = 1 << 31;
+
+const PACKAGE: &str = "dotlottie:script/";
+
+/// The id of the node every other is under.
+pub(crate) const ROOT: u32 = 1;
+
+macro_rules! contract {
+    ($($interface:literal {
+        $($call:ident $how:ident $name:literal ($($param:ident),*) $(-> $result:ident)?;)*
+    })*) => {
+        /// A function of the contract, by its index in [`FUNCTIONS`].
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        #[repr(u32)]
+        pub(crate) enum Call { $($($call,)*)* }
+
+        impl Call {
+            /// The one of an index, if there is.
+            #[inline(always)]
+            pub(crate) const fn of(index: u32) -> Option<Self> {
+                const ALL: &[Call] = &[$($(Call::$call,)*)*];
+                const {
+                    let mut nth = 0;
+                    while nth < ALL.len() {
+                        assert!(ALL[nth] as usize == nth);
+                        nth += 1;
+                    }
+                }
+
+                if index < ALL.len() as u32 {
+                    // SAFETY: a `Call` is a `u32`, and as above there is one of each
+                    // number up to how many there are. To look it up in `ALL` would
+                    // take the loop of `Host::replay` a load and a register.
+                    Some(unsafe { std::mem::transmute::<u32, Self>(index) })
+                } else {
+                    None
+                }
+            }
+        }
+
+        pub(crate) const FUNCTIONS: &[Function] = &[$($(Function {
+            interface: $interface,
+            name: $name,
+            how: How::$how,
+            params: &[$(Param::$param,)*],
+            result: contract!(@result $($result)?),
+        },)*)*];
+    };
+    (@result) => { None };
+    (@result $result:ident) => { Some(Num::$result) };
+}
+
+contract! {
+    "scene" {
+        NodeNew New "[constructor]node"(I32) -> I32;
+        NodeDrop Tape "[resource-drop]node"(I32);
+        NodeId Same "[method]node.id"(I32) -> I32;
+        NodeAdd Tape "[method]node.add"(I32, I32);
+        NodeDetach Tape "[method]node.detach"(I32);
+        NodeSetPosition Tape "[method]node.set-position"(I32, F32, F32);
+        NodeSetTransform Tape "[method]node.set-transform"(I32, F32, F32, F32, F32, F32, F32);
+        Root Root "root"() -> I32;
+    }
+    "shape" {
+        ShapeClear Tape "clear"(I32);
+        ShapeRect Tape "rect"(I32, F32, F32, F32, F32, F32);
+        ShapeSetPath Tape "set-path"(I32, Bytes, Words);
+        ShapeFill Tape "fill"(I32, I32);
+        ShapeMoveTo Tape "move-to"(I32, F32, F32);
+        ShapeLineTo Tape "line-to"(I32, F32, F32);
+        ShapeCubicTo Tape "cubic-to"(I32, F32, F32, F32, F32, F32, F32);
+        ShapeClose Tape "close"(I32);
+        ShapeEllipse Tape "ellipse"(I32, F32, F32, F32, F32);
+        ShapeFillGradient Tape "fill-gradient"(I32, I32);
+        ShapeSetFillRule Tape "set-fill-rule"(I32, I32);
+        ShapeStroke Tape "stroke"(I32, F32, I32);
+        ShapeStrokeGradient Tape "stroke-gradient"(I32, F32, I32);
+        ShapeSetStrokeStyle Tape "set-stroke-style"(I32, I32, I32, F32);
+        ShapeSetStrokeFirst Tape "set-stroke-first"(I32, I32);
+        ShapeSetDash Tape "set-dash"(I32, Words, F32);
+        ShapeSetTrim Tape "set-trim"(I32, F32, F32, I32);
+    }
+    "paint" {
+        GradientLinear New "[static]gradient.linear"(F32, F32, F32, F32) -> I32;
+        GradientRadial New "[static]gradient.radial"(F32, F32, F32, F32, F32, F32) -> I32;
+        GradientConic New "[static]gradient.conic"(F32, F32, F32) -> I32;
+        GradientDrop Tape "[resource-drop]gradient"(I32);
+        GradientSetStops Tape "[method]gradient.set-stops"(I32, Words, Words);
+        GradientSetSpread Tape "[method]gradient.set-spread"(I32, I32);
+        GradientSetTransform Tape "[method]gradient.set-transform"(I32, F32, F32, F32, F32, F32, F32);
+    }
+    "scene" {
+        NodeSetRotation Tape "[method]node.set-rotation"(I32, F32);
+        NodeSetScale Tape "[method]node.set-scale"(I32, F32, F32);
+        NodeSetPivot Tape "[method]node.set-pivot"(I32, F32, F32);
+        NodeSetOpacity Tape "[method]node.set-opacity"(I32, F32);
+        NodeSetVisible Tape "[method]node.set-visible"(I32, I32);
+        NodeSetBlend Tape "[method]node.set-blend"(I32, I32);
+        NodeInsertBefore Tape "[method]node.insert-before"(I32, I32, I32);
+        NodeSetClip Tape "[method]node.set-clip"(I32, I32, I32);
+        NodeSetMask Tape "[method]node.set-mask"(I32, I32, I32, I32);
+        NodeDuplicate New "[method]node.duplicate"(I32) -> I32;
+        NodeBounds Ask "[method]node.bounds"(I32, ToFive);
+        NodeContains Ask "[method]node.contains"(I32, F32, F32) -> I32;
+        Pick Ask "pick"(F32, F32) -> I32;
+    }
+    "effects" {
+        EffectsClear Tape "clear"(I32);
+        EffectsBlur Tape "blur"(I32, F32);
+        EffectsMotionBlur Tape "motion-blur"(I32, F32, F32);
+        EffectsDropShadow Tape "drop-shadow"(I32, I32, F32, F32, F32);
+        EffectsFill Tape "fill"(I32, I32);
+        EffectsTint Tape "tint"(I32, I32, I32, F32);
+        EffectsTritone Tape "tritone"(I32, I32, I32, I32, F32);
+    }
+    "text" {
+        TextSetText Tape "set-text"(I32, Bytes);
+        TextSetFont Tape "set-font"(I32, Bytes, F32);
+        TextFill Tape "fill"(I32, I32);
+        TextFillGradient Tape "fill-gradient"(I32, I32);
+        TextSetOutline Tape "set-outline"(I32, F32, I32);
+        TextSetItalic Tape "set-italic"(I32, F32);
+        TextSetSpacing Tape "set-spacing"(I32, F32, F32);
+        TextSetAlign Tape "set-align"(I32, F32, F32);
+        TextSetBox Tape "set-box"(I32, F32, F32, I32);
+        TextLineCount Ask "line-count"(I32) -> I32;
+        TextMeasure Ask "measure"(I32, ToTwo);
+    }
+    "picture" {
+        PictureLoad Ask "load"(I32, Bytes) -> I32;
+        PictureSetPixels Tape "set-pixels"(I32, I32, I32, Bytes);
+        PictureSetSize Tape "set-size"(I32, F32, F32);
+        PictureNaturalSize Ask "natural-size"(I32, ToTwo);
+        PictureSetFilter Tape "set-filter"(I32, I32);
+    }
+    "animation" {
+        AnimationLoad Ask "load"(I32, Bytes, ToFive);
+        AnimationPlay Tape "play"(I32);
+        AnimationPause Tape "pause"(I32);
+        AnimationFrame Ask "frame"(I32) -> F32;
+        AnimationSetFrame Tape "set-frame"(I32, F32);
+        AnimationSetSpeed Tape "set-speed"(I32, F32);
+        AnimationSetLooping Tape "set-looping"(I32, I32);
+        AnimationSetSegment Tape "set-segment"(I32, F32, F32);
+        AnimationIsComplete Ask "is-complete"(I32) -> I32;
+    }
+    "jobs" {
+        JobsRun Ask "run"(I32);
+    }
+}
+
+/// The function a module imports as `name` of `module`, whichever version of
+/// the contract it names: its index in [`FUNCTIONS`].
+pub(crate) fn find(module: &str, name: &str) -> Option<usize> {
+    let interface = module.strip_prefix(PACKAGE)?.split('@').next()?;
+
+    FUNCTIONS
+        .iter()
+        .position(|function| function.interface == interface && function.name == name)
+}
+
+/// What a script exports for the player to call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Hook {
+    Init,
+    Update,
+    Job,
+}
+
+impl Hook {
+    /// The hook exported under `name`, whichever version of the contract it names.
+    pub(crate) fn of(name: &str) -> Option<Self> {
+        let (interface, function) = name.strip_prefix(PACKAGE)?.split_once('#')?;
+
+        match (interface.split('@').next()?, function) {
+            ("lifecycle", "init") => Some(Self::Init),
+            ("lifecycle", "update") => Some(Self::Update),
+            ("work", "job") => Some(Self::Job),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn params(self) -> &'static [Num] {
+        match self {
+            Self::Init => &[Num::F32, Num::F32],
+            Self::Update => &[Num::F32],
+            Self::Job => &[Num::I32],
+        }
+    }
+}

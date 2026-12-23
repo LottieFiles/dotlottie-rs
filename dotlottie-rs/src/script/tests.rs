@@ -1,0 +1,772 @@
+use super::contract::{Function, Hook, How, Num, FUNCTIONS};
+use super::{check, link, mailbox, Script, ScriptError};
+use crate::assets::Assets;
+use crate::{ColorSpace, Player};
+
+const HOOKS: &str = r#"
+    (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32))"#;
+
+fn player() -> Player {
+    let mut player = Player::new();
+    player.set_sw_target(64, 64, ColorSpace::ABGR8888).unwrap();
+    player
+}
+
+/// A script whose `update` is `body`, which leaves an `i32`.
+fn script(imports: &str, more: &str, body: &str) -> Vec<u8> {
+    let text = format!(
+        r#"(module {imports} (memory (export "memory") 1 9) {more} {HOOKS}
+        (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32)
+            (local $a i32) (local $b i32) {body} drop))"#
+    );
+    wat::parse_str(text).unwrap()
+}
+
+/// What `update` of a script with that body answers.
+fn run(more: &str, body: &str) -> Result<u32, ScriptError> {
+    const AT: u32 = 60_000;
+
+    let _player = player();
+    let more = format!("{more} (func $answer (result i32) (local $a i32) (local $b i32) {body})");
+    let body = format!("(i32.store (i32.const {AT}) (call $answer)) (i32.const 0)");
+    let mut script = Script::load(&script("", &more, &body), [1.0, 1.0], Assets::default())?;
+    script.update(0.0)?;
+
+    Ok(script.vm.read(AT))
+}
+
+const NODES: &str = r#"
+    (import "dotlottie:script/scene@0.1.0" "[constructor]node" (func $new (param i32) (result i32)))
+    (import "dotlottie:script/scene@0.1.0" "[method]node.set-position" (func $move (param i32 f32 f32)))
+    (import "dotlottie:script/scene@0.1.0" "[method]node.add" (func $add (param i32 i32)))
+    (import "dotlottie:script/scene@0.1.0" "[resource-drop]node" (func $drop (param i32)))
+    (import "dotlottie:script/scene@0.1.0" "root" (func $root (result i32)))
+    (import "dotlottie:script/shape@0.1.0" "fill" (func $fill (param i32 i32)))
+    (import "dotlottie:script/shape@0.1.0" "set-path" (func $path (param i32 i32 i32 i32 i32)))"#;
+
+fn run_nodes(body: &str) -> Result<bool, ScriptError> {
+    let _player = player();
+    Script::load(&script(NODES, "", body), [1.0, 1.0], Assets::default())?.update(0.0)
+}
+
+#[test]
+fn a_linked_module_does_what_it_did() {
+    for (more, body, answer) in [
+        ("", "(i32.const 7)", 7),
+        ("", "(i32.store (i32.const 0) (i32.const 9)) (i32.load (i32.const 0))", 9),
+        ("(data (i32.const 8) \"\\2a\")", "(i32.load8_u offset=3 (i32.const 5))", 42),
+        ("", "(memory.size)", 1),
+        ("", "(drop (memory.grow (i32.const 2))) (memory.size)", 3),
+        ("", "(memory.grow (i32.const 2))", 1),
+        ("", "(memory.grow (i32.const 9))", u32::MAX),
+        (
+            "",
+            "(memory.fill (i32.const 16) (i32.const 5) (i32.const 8))
+             (memory.copy (i32.const 32) (i32.const 16) (i32.const 8))
+             (i32.load8_u (i32.const 39))",
+            5,
+        ),
+        (
+            "",
+            "(loop $l (local.set $a (i32.add (local.get $a) (i32.const 3)))
+             (br_if $l (i32.lt_u (local.get $a) (i32.const 3000)))) (local.get $a)",
+            3000,
+        ),
+        (
+            "",
+            "(v128.store (i32.const 64) (i32x4.splat (i32.const 6)))
+             (i32x4.extract_lane 2 (v128.load (i32.const 64)))",
+            6,
+        ),
+        (
+            "(data $d \"\\01\\02\\03\")",
+            "(memory.init $d (i32.const 100) (i32.const 1) (i32.const 2)) (i32.load16_u (i32.const 100))",
+            0x0302,
+        ),
+    ] {
+        assert_eq!(run(more, body), Ok(answer), "{body}");
+    }
+}
+
+/// The addresses just below the script's own are the mailbox.
+#[test]
+fn no_access_reaches_the_mailbox() {
+    for body in [
+        "(i32.load (i32.const -4))",
+        "(i32.load (i32.const -262144))",
+        "(i32.load offset=4294967295 (i32.const 1))",
+        "(i32.load offset=4294705152 (i32.const 0))",
+        "(i32.store (i32.const -8) (i32.const 0)) (i32.const 0)",
+        "(v128.store (i32.const -16) (v128.const i64x2 0 0)) (i32.const 0)",
+        "(memory.fill (i32.const -262144) (i32.const 0) (i32.const 4)) (i32.const 0)",
+        "(memory.copy (i32.const -262144) (i32.const 0) (i32.const 4)) (i32.const 0)",
+        "(memory.copy (i32.const 0) (i32.const -262144) (i32.const 4)) (i32.const 0)",
+    ] {
+        assert!(matches!(run("", body), Err(ScriptError::Trap(_))), "{body}");
+    }
+}
+
+/// The last bytes of the memory can be read and written, and none after them.
+#[test]
+fn every_access_ends_with_the_memory() {
+    let mut of: Vec<(String, u32)> = Vec::new();
+    for (name, width) in [
+        ("i32.load", 4),
+        ("i64.load", 8),
+        ("f32.load", 4),
+        ("f64.load", 8),
+        ("i32.load8_s", 1),
+        ("i32.load8_u", 1),
+        ("i32.load16_s", 2),
+        ("i32.load16_u", 2),
+        ("i64.load8_s", 1),
+        ("i64.load8_u", 1),
+        ("i64.load16_s", 2),
+        ("i64.load16_u", 2),
+        ("i64.load32_s", 4),
+        ("i64.load32_u", 4),
+        ("v128.load", 16),
+        ("v128.load8x8_s", 8),
+        ("v128.load8x8_u", 8),
+        ("v128.load16x4_s", 8),
+        ("v128.load16x4_u", 8),
+        ("v128.load32x2_s", 8),
+        ("v128.load32x2_u", 8),
+        ("v128.load8_splat", 1),
+        ("v128.load16_splat", 2),
+        ("v128.load32_splat", 4),
+        ("v128.load64_splat", 8),
+        ("v128.load32_zero", 4),
+        ("v128.load64_zero", 8),
+    ] {
+        of.push((
+            format!("(drop ({name} offset=OFFSET (local.get $a)))"),
+            width,
+        ));
+    }
+    for (name, width) in [
+        ("i32.store", 4),
+        ("i64.store", 8),
+        ("f32.store", 4),
+        ("f64.store", 8),
+        ("i32.store8", 1),
+        ("i32.store16", 2),
+        ("i64.store8", 1),
+        ("i64.store16", 2),
+        ("i64.store32", 4),
+    ] {
+        let ty = &name[..3];
+        of.push((
+            format!("({name} offset=OFFSET (local.get $a) ({ty}.const 7))"),
+            width,
+        ));
+    }
+    let vector = "(v128.const i64x2 1 2)";
+    of.push((
+        format!("(v128.store offset=OFFSET (local.get $a) {vector})"),
+        16,
+    ));
+    for bits in [8, 16, 32, 64] {
+        of.push((
+            format!("(drop (v128.load{bits}_lane offset=OFFSET 1 (local.get $a) {vector}))"),
+            bits / 8,
+        ));
+        of.push((
+            format!("(v128.store{bits}_lane offset=OFFSET 1 (local.get $a) {vector})"),
+            bits / 8,
+        ));
+    }
+
+    let run = |access: &str, pages: u32, offset: u32, at: u32| {
+        let access = access.replace("OFFSET", &offset.to_string());
+        let body = format!(
+            "(drop (memory.grow (i32.const {}))) (local.set $a (i32.const {})) {access} (i32.const 3)",
+            pages - 1,
+            at as i32
+        );
+        run("", &body)
+    };
+    for (access, width) in of {
+        for pages in [1, 3] {
+            let last = pages * 65_536 - width;
+            for offset in [0, 1, 1000] {
+                assert_eq!(
+                    run(&access, pages, offset, last - offset),
+                    Ok(3),
+                    "{access}"
+                );
+                let past = run(&access, pages, offset, last - offset + 1);
+                assert!(
+                    matches!(past, Err(ScriptError::Trap(_))),
+                    "{access}: {past:?}"
+                );
+            }
+            // And none that is far, or that adds up to more than 32 bits.
+            for (offset, at) in [
+                (0, u32::MAX),
+                (u32::MAX, 1),
+                (u32::MAX, u32::MAX),
+                (1 << 31, 0),
+            ] {
+                let past = run(&access, pages, offset, at);
+                assert!(
+                    matches!(past, Err(ScriptError::Trap(_))),
+                    "{access}: {past:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_script_that_does_not_return_is_stopped() {
+    for body in [
+        "(loop $l (br $l)) (i32.const 0)",
+        "(loop $l (drop (memory.grow (i32.const 0))) (br $l)) (i32.const 0)",
+        "(loop $l (memory.fill (i32.const 0) (i32.const 0) (i32.const 65536)) (br $l)) (i32.const 0)",
+    ] {
+        assert_eq!(run("", body), Err(ScriptError::OutOfFuel), "{body}");
+    }
+    let recursion = "(func $f (call $f))";
+    assert!(run(recursion, "(call $f) (i32.const 0)").is_err());
+}
+
+#[test]
+fn what_the_linker_adds_has_no_name_in_a_script() {
+    // The script has one global fewer, and one function fewer, than is linked.
+    for (more, body) in [
+        ("", "(global.get 0)"),
+        ("", "(global.set 0 (i32.const 1)) (i32.const 0)"),
+        ("(global (mut i32) (i32.const 0))", "(global.get 1)"),
+        ("", "(call 2 (i32.const 9)) (i32.const 0)"),
+    ] {
+        let text = format!(
+            r#"(module (memory (export "memory") 1) {more} {HOOKS}
+            (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32) {body} drop))"#
+        );
+        // `wat` does not resolve numbers, so what is invalid is still written.
+        let wasm = wat::parse_str(text).unwrap();
+        assert!(
+            matches!(link::link(&wasm), Err(ScriptError::Unsupported(_))),
+            "{body}"
+        );
+    }
+    let table = r#"(table 1 funcref) (elem (i32.const 0) func 2)"#;
+    let wasm = script("", table, "(i32.const 0)");
+    assert!(matches!(
+        link::link(&wasm),
+        Err(ScriptError::Unsupported(_))
+    ));
+    // What a hook takes and answers is the contract's to say.
+    let text = format!(
+        r#"(module (memory (export "memory") 1) {HOOKS}
+        (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32) (result i32)
+            (i32.const 0)))"#
+    );
+    assert_eq!(
+        link::link(&wat::parse_str(text).unwrap()).err(),
+        Some(ScriptError::Unsupported(
+            "a hook of another type than the contract's"
+        ))
+    );
+    let taken = r#"(global (export "dotlottie:fuel") i32 (i32.const 0))"#;
+    let wasm = script("", taken, "(i32.const 0)");
+    assert!(matches!(
+        link::link(&wasm),
+        Err(ScriptError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn a_module_that_is_not_a_script_is_refused() {
+    let load = |wasm: &[u8]| check::check(wasm).and_then(|()| link::link(wasm).map(drop));
+
+    assert!(matches!(load(b"not wasm"), Err(ScriptError::Malformed(_))));
+    assert!(matches!(
+        load(b"\0asm\x0d\0\x01\0"),
+        Err(ScriptError::Unsupported(_))
+    ));
+    let empty = wat::parse_str("(module)").unwrap();
+    assert!(matches!(load(&empty), Err(ScriptError::MissingExport(_))));
+    let unknown = script(r#"(import "env" "f" (func))"#, "", "(i32.const 0)");
+    assert_eq!(
+        load(&unknown),
+        Err(ScriptError::UnknownImport("env#f".into()))
+    );
+    let mistyped = r#"(import "dotlottie:script/scene@0.1.0" "root" (func (param i32)))"#;
+    let mistyped = script(mistyped, "", "(i32.const 0)");
+    assert!(matches!(load(&mistyped), Err(ScriptError::Unsupported(_))));
+}
+
+/// Cut or changed anywhere, a module is refused or linked, never a panic.
+#[test]
+fn a_broken_module_does_not_panic_the_linker() {
+    let good = script(
+        NODES,
+        "(table 2 funcref) (elem (i32.const 0) func $new) (data (i32.const 8) \"abc\")",
+        "(call $fill (call $new (i32.const 1)) (i32.const 5))
+         (memory.fill (i32.const 16) (i32.const 5) (i32.const 8))
+         (i32x4.extract_lane 2 (v128.load (i32.const 64)))",
+    );
+    let load = |wasm: &[u8]| drop(check::check(wasm).and_then(|()| link::link(wasm)));
+    for len in 0..good.len() {
+        load(&good[..len]);
+    }
+    let mut broken = good.clone();
+    for at in 0..good.len() {
+        for bits in [0x01, 0x40, 0x7f, 0x80, 0xff] {
+            broken[at] = good[at] ^ bits;
+            load(&broken);
+        }
+        broken[at] = good[at];
+    }
+}
+
+#[test]
+fn a_node_ends_with_its_last_holder() {
+    // A node under the root lives on when it is let go of; one that is not, ends.
+    run_nodes(
+        "(call $add (call $root) (local.tee $a (call $new (i32.const 1))))
+         (call $drop (local.get $a))
+         (call $move (local.get $a) (f32.const 1) (f32.const 2)) (i32.const 1)",
+    )
+    .unwrap();
+    let ended = run_nodes(
+        "(call $drop (local.tee $a (call $new (i32.const 1))))
+         (call $move (local.get $a) (f32.const 1) (f32.const 2)) (i32.const 1)",
+    );
+    assert!(matches!(ended, Err(ScriptError::Refused(_))), "{ended:?}");
+}
+
+#[test]
+fn a_bad_call_stops_the_script() {
+    for body in [
+        "(call $new (i32.const 9))",
+        "(call $fill (call $root) (i32.const 0)) (i32.const 0)",
+        "(call $add (call $root) (call $root)) (i32.const 0)",
+        "(call $move (i32.const 0) (f32.const 0) (f32.const 0)) (i32.const 0)",
+        "(call $move (i32.const 4096) (f32.const 0) (f32.const 0)) (i32.const 0)",
+        "(call $move (call $root) (f32.const nan) (f32.const 0)) (i32.const 0)",
+        "(call $move (call $root) (f32.const 0) (f32.const -inf)) (i32.const 0)",
+        // A path of a verb there is not, too few points, and points outside.
+        "(i32.store8 (i32.const 0) (i32.const 4))
+         (call $path (call $new (i32.const 1)) (i32.const 0) (i32.const 1) (i32.const 0) (i32.const 0))
+         (i32.const 0)",
+        "(i32.store8 (i32.const 0) (i32.const 1))
+         (call $path (call $new (i32.const 1)) (i32.const 0) (i32.const 1) (i32.const 0) (i32.const 0))
+         (i32.const 0)",
+        // A group under itself, by way of its child.
+        "(local.set $a (call $new (i32.const 0))) (local.set $b (call $new (i32.const 0)))
+         (call $add (local.get $a) (local.get $b)) (call $add (local.get $b) (local.get $a))
+         (i32.const 0)",
+    ] {
+        let ran = run_nodes(body);
+        assert!(matches!(ran, Err(ScriptError::Refused(_))), "{ran:?} {body}");
+    }
+}
+
+/// An engine may run what is exported by some names of its own accord, or
+/// take a memory to end where some globals say, which the linker moved.
+#[test]
+fn no_export_means_something_to_the_engine() {
+    const AT: u32 = 60_000;
+
+    let mut more = String::from(
+        "(global (mut i32) (i32.const 4096))
+         (global (export \"__data_end\") i32 (i32.const 1024))
+         (global (export \"__heap_base\") i32 (i32.const 4096))
+         (func (export \"malloc\") (param i32) (result i32) unreachable)
+         (func (export \"free\") (param i32) unreachable)",
+    );
+    // The player runs it, once: C has its constructors run by this.
+    more += "(global $runs (mut i32) (i32.const 0))
+         (func (export \"_initialize\")
+            (global.set $runs (i32.add (global.get $runs) (i32.const 1))))";
+    for name in ["_start", "__post_instantiate", "__wasm_call_ctors"] {
+        more += &format!("(func (export \"{name}\") unreachable)");
+    }
+    // Code may refer to a function that is only exported.
+    more += "(func $declared (export \"declared\")) (func (drop (ref.func $declared)))";
+    let body = format!(
+        "(global.set 0 (i32.const 8192)) (i32.store (i32.const {AT}) (global.get $runs)) (i32.const 0)"
+    );
+    let _player = player();
+    let mut script =
+        Script::load(&script("", &more, &body), [1.0, 1.0], Assets::default()).unwrap();
+    script.update(0.0).unwrap();
+    assert_eq!(script.vm.read(AT), 1);
+
+    let takes = "(func (export \"_initialize\") (param i32))";
+    let refused = Script::load(
+        &self::script("", takes, "(i32.const 0)"),
+        [1.0, 1.0],
+        Assets::default(),
+    );
+    assert!(matches!(refused, Err(ScriptError::Unsupported(_))));
+}
+
+/// The imports of every function there is, each as `$f` and its number, and of
+/// each the types of what it takes.
+fn every_function() -> (String, Vec<(&'static Function, Vec<&'static str>)>) {
+    let type_of = |num: &Num| match num {
+        Num::I32 => "i32",
+        Num::F32 => "f32",
+    };
+    let mut imports = String::new();
+    let functions = FUNCTIONS.iter().enumerate().map(|(nth, function)| {
+        let flat = function.params.iter().flat_map(|param| param.flat());
+        let types: Vec<_> = flat.map(type_of).collect();
+        let result = function.result.as_ref().map(type_of);
+        imports += &format!(
+            "(import \"dotlottie:script/{}@0.1.0\" \"{}\" (func $f{nth} (param {}) (result {})))",
+            function.interface,
+            function.name,
+            types.join(" "),
+            result.unwrap_or_default(),
+        );
+        (function, types)
+    });
+    let functions = functions.collect();
+    // It asks for jobs, so it has to have one.
+    imports += r#"(func (export "dotlottie:script/work@0.1.0#job") (param i32))"#;
+
+    (imports, functions)
+}
+
+/// A call of the function of a number, of which nothing is left on the stack.
+fn call_of(nth: usize, function: &Function, args: &str) -> String {
+    let call = format!("{args} (call $f{nth})");
+    match function.result {
+        Some(_) => format!("{call} (drop)"),
+        None => call,
+    }
+}
+
+/// WAMR is patched to read what the linker writes for the counter and for a call
+/// as one instruction. What it does not know it runs as it is, only slower, so
+/// nothing but this tells when the two are no longer of one mind.
+#[cfg(all(script_wamr, feature = "script-bench"))]
+#[test]
+fn the_engine_runs_a_call_as_one() {
+    let (imports, functions) = every_function();
+    let mut body = String::new();
+    let (mut calls, mut with_lists) = (0, 0);
+    for (nth, (function, types)) in functions.iter().enumerate() {
+        let args: String = types.iter().map(|of| format!("({of}.const 0)")).collect();
+        body += &format!("(loop {})", call_of(nth, function, &args));
+        match function.how {
+            How::Tape if types.len() > function.params.len() => with_lists += 1,
+            How::Tape | How::New | How::Ask => calls += 1,
+            How::Root | How::Same => {}
+        }
+    }
+    let wasm = script(&imports, "", &format!("{body} (i32.const 0)"));
+    let _player = player();
+    super::runtime::counts::merged();
+    // Its calls make no sense, so it is only loaded. The counter is taken from
+    // as each of the two hooks starts, and in each loop.
+    Script::load(&wasm, [1.0, 1.0], Assets::default()).unwrap();
+    let burns = 3 + functions.len() as u32;
+    assert_eq!(super::runtime::counts::merged(), [burns, calls, with_lists]);
+}
+
+/// Where code cannot be reached a call may be without what it takes.
+#[test]
+fn a_call_that_is_never_made_needs_no_arguments() {
+    let (imports, functions) = every_function();
+    let _player = player();
+    for (nth, (function, _)) in functions.iter().enumerate() {
+        let call = call_of(nth, function, "");
+        let body = format!(
+            "(block (br 0) {call})
+             (if (i32.const 0) (then unreachable {call}))
+             (if (i32.const 0) (then (return (i32.const 0)) {call}))
+             (i32.const 0)"
+        );
+        let wasm = script(&imports, "", &body);
+        let ran = Script::load(&wasm, [1.0, 1.0], Assets::default())
+            .and_then(|mut script| script.update(0.0));
+        assert!(ran.is_ok(), "{}: {ran:?}", function.name);
+    }
+}
+
+#[test]
+fn a_call_without_its_arguments_is_refused() {
+    let (imports, functions) = every_function();
+    let _player = player();
+    let is_refused = |function: &Function, body: &str| {
+        let wasm = script(&imports, "", &format!("{body} (i32.const 0)"));
+        let loaded = Script::load(&wasm, [1.0, 1.0], Assets::default()).err();
+        let is_refused = matches!(loaded, Some(ScriptError::Compile(_)));
+        assert!(is_refused, "{}: {loaded:?} {body}", function.name);
+    };
+    for (nth, (function, types)) in functions.iter().enumerate() {
+        // The linker writes nothing for it, so what it takes is what is left.
+        if function.how == How::Same {
+            continue;
+        }
+        let args: Vec<_> = types.iter().map(|of| format!("({of}.const 0)")).collect();
+        for at in 0..args.len() {
+            // One too few, and one of each type it is not.
+            let with = |arg: &str| {
+                let mut args = args.clone();
+                args[at] = arg.into();
+                call_of(nth, function, &args.concat())
+            };
+            is_refused(function, &with(""));
+            for of in ["i32", "f32", "i64", "f64"] {
+                if of != types[at] {
+                    is_refused(function, &with(&format!("({of}.const 0)")));
+                }
+            }
+            is_refused(function, &with("(v128.const i64x2 0 0)"));
+        }
+        if !args.is_empty() {
+            // They are there, but not the block's.
+            let call = call_of(nth, function, "");
+            is_refused(function, &format!("{} (block {call})", args.concat()));
+        }
+    }
+}
+
+/// More than any compiler leaves there. WAMR is patched to refuse more than
+/// 4,096, which would take it long to load.
+#[test]
+fn a_deep_stack_is_taken() {
+    let (deep, drops) = ("(i32.const 1)".repeat(4000), "(drop)".repeat(4000));
+    assert_eq!(run("", &format!("{deep} {drops} (i32.const 3)")), Ok(3));
+}
+
+/// What is not the script's own cannot be passed as a list, wherever it is and
+/// however long.
+#[test]
+fn a_list_outside_the_memory_stops_the_script() {
+    for (at, len) in [
+        (65_536_u32, 2_u32),
+        (65_532, 2),
+        (0, 0x8000),
+        (0, 0x0fff_ffff),
+        (0, 0x4000_0000),
+        (0, u32::MAX),
+        (0u32.wrapping_sub(mailbox::SIZE), 2),
+        (0u32.wrapping_sub(4), 2),
+    ] {
+        let (at, len) = (at as i32, len as i32);
+        let ran = run_nodes(&format!(
+            "(call $path (call $new (i32.const 1)) (i32.const 0) (i32.const 0)
+                (i32.const {at}) (i32.const {len})) (i32.const 0)"
+        ));
+        let is_stopped = matches!(
+            ran,
+            Err(ScriptError::Refused(_) | ScriptError::Trap(_) | ScriptError::OutOfFuel)
+        );
+        assert!(is_stopped, "{at} {len}: {ran:?}");
+    }
+}
+
+/// A list is passed whole, on the tape and past what it holds.
+#[test]
+fn a_path_of_any_length_is_passed() {
+    let _player = player();
+    let fits = (mailbox::TAPE_LEN - 16) / 9;
+    for lines in [0, 1, 2, 3, 4, 5, fits - 4, fits, fits + 4, 40_000] {
+        // The last verb is read if one there is not is refused.
+        for last in [2, 9] {
+            let first = if lines == 0 && last == 9 { 9 } else { 1 };
+            let body = format!(
+                "(drop (memory.grow (i32.const 8)))
+                 (memory.fill (i32.const 0) (i32.const 2) (i32.const {lines}))
+                 (i32.store8 (i32.const {lines}) (i32.const {last}))
+                 (i32.store8 (i32.const 0) (i32.const {first}))
+                 (call $path (call $new (i32.const 1)) (i32.const 0) (i32.const {})
+                    (i32.const 65536) (i32.const {})) (i32.const 0)",
+                lines + 1,
+                2 * (lines + 1),
+            );
+            let wasm = script(NODES, "", &body);
+            let ran = Script::load(&wasm, [1.0, 1.0], Assets::default())
+                .unwrap()
+                .update(0.0);
+            assert_eq!(ran.is_ok(), last == 2, "{lines}: {ran:?}");
+        }
+    }
+}
+
+/// More calls than a tape holds, and more nodes than ids are posted at once.
+#[test]
+fn a_full_tape_and_spent_ids_are_not_noticed() {
+    let nodes = 3 * mailbox::MAX_IDS;
+    let moves = mailbox::TAPE_LEN / 8;
+    run_nodes(&format!(
+        "(loop $l
+            (call $add (call $root) (local.tee $b (call $new (i32.const 1))))
+            (local.set $a (i32.add (local.get $a) (i32.const 1)))
+            (br_if $l (i32.lt_u (local.get $a) (i32.const {nodes}))))
+         (local.set $a (i32.const 0))
+         (loop $m
+            (call $move (local.get $b) (f32.convert_i32_u (local.get $a)) (f32.const 0))
+            (local.set $a (i32.add (local.get $a) (i32.const 1)))
+            (br_if $m (i32.lt_u (local.get $a) (i32.const {moves}))))
+         (i32.const 1)"
+    ))
+    .unwrap();
+}
+
+#[test]
+fn a_script_of_too_many_nodes_is_told_so() {
+    let ran = run_nodes("(loop $l (drop (call $new (i32.const 0))) (br $l)) (i32.const 0)");
+    let Err(ScriptError::Refused(why)) = ran else {
+        panic!("{ran:?}");
+    };
+    assert!(why.contains("nodes"), "{why}");
+}
+
+/// Every function of the contract is in the `.wit` as it is lowered.
+#[test]
+fn the_contract_is_the_wit() {
+    use wit_parser::{
+        abi::{AbiVariant, WasmType},
+        Resolve, WorldItem,
+    };
+
+    let mut resolve = Resolve::default();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/wit");
+    let (package, _) = resolve.push_dir(path).unwrap();
+    let world = resolve
+        .select_world(&[package], Some("script-with-jobs"))
+        .unwrap();
+    let num = |ty: &WasmType| match ty {
+        WasmType::I32 | WasmType::Pointer | WasmType::Length => Num::I32,
+        WasmType::F32 => Num::F32,
+        _ => panic!("a number that is not an i32 or an f32"),
+    };
+    let mut found = 0;
+    for item in resolve.worlds[world].imports.values() {
+        let WorldItem::Interface { id, .. } = item else {
+            continue;
+        };
+        let interface = &resolve.interfaces[*id];
+        for function in interface.functions.values() {
+            let signature = resolve.wasm_signature(world, AbiVariant::GuestImport, function);
+            let params: Vec<_> = signature.params.iter().map(num).collect();
+            assert!(
+                params.len() <= 8 && signature.results.len() <= 1,
+                "{}",
+                function.name
+            );
+            let listed = FUNCTIONS.iter().find(|listed: &&Function| {
+                Some(listed.interface) == interface.name.as_deref() && listed.name == function.name
+            });
+            let Some(listed) = listed else { continue };
+            found += 1;
+            let flat = listed.params.iter().flat_map(|param| param.flat());
+            assert!(flat.eq(&params), "{}", function.name);
+            assert_eq!(
+                listed.result,
+                signature.results.first().map(num),
+                "{}",
+                function.name
+            );
+        }
+    }
+    let of_resources = |function: &&Function| function.name.starts_with("[resource-drop]");
+    assert_eq!(
+        found + FUNCTIONS.iter().filter(of_resources).count(),
+        FUNCTIONS.len()
+    );
+    for function in FUNCTIONS {
+        let answers = function.result.is_some();
+        assert!(!answers || function.how != How::Tape, "{}", function.name);
+    }
+    assert_eq!(
+        Hook::of("dotlottie:script/lifecycle@0.1.0#init"),
+        Some(Hook::Init)
+    );
+}
+
+/// And so is every one in the header for C, with nothing else in it.
+#[test]
+fn the_header_for_c_is_the_contract() {
+    let header = include_str!("../../../dotlottie-script/c/dotlottie_script.h");
+    let of = |ty: &str| match ty {
+        _ if ty.contains('*') => Num::I32,
+        _ if ty.starts_with("float ") => Num::F32,
+        _ => Num::I32,
+    };
+    let mut found = Vec::new();
+    // Each is `("interface", "name") type name(type name, ...);`.
+    for import in header.split("DL_IMPORT(\"").skip(1) {
+        let mut quoted = import.split('"');
+        let (interface, name) = (quoted.next().unwrap(), quoted.nth(1).unwrap());
+        let (_, declared) = import
+            .split_once(") ")
+            .or(import.split_once(")\n"))
+            .unwrap();
+        let (declared, _) = declared.split_once(");").unwrap();
+        let (answers, params) = declared.split_once('(').unwrap();
+        let params: Vec<_> = params
+            .split(',')
+            .map(str::trim)
+            .filter(|of| *of != "void")
+            .collect();
+
+        let nth = FUNCTIONS
+            .iter()
+            .position(|listed| listed.interface == interface && listed.name == name);
+        let nth = nth.unwrap_or_else(|| panic!("{interface} {name} is not in the contract"));
+        let listed = &FUNCTIONS[nth];
+        let flat = listed.params.iter().flat_map(|param| param.flat()).copied();
+        assert!(flat.eq(params.into_iter().map(of)), "{interface} {name}");
+        let answer = (!answers.starts_with("void ")).then(|| of(answers));
+        assert_eq!(listed.result, answer, "{interface} {name}");
+        found.push(nth);
+    }
+    found.sort_unstable();
+    assert!(
+        found.into_iter().eq(0..FUNCTIONS.len()),
+        "one is missing, or there twice"
+    );
+    for export in ["lifecycle@0.1.0#init", "lifecycle@0.1.0#update"] {
+        assert!(header.contains(&format!("export_name(\"dotlottie:script/{export}\")")));
+    }
+}
+
+/// A script that left no stack for what it asks of the player is stopped for
+/// that, wherever the stack ends.
+#[test]
+fn a_script_without_stack_is_stopped() {
+    // Each call takes at least 512 bytes of it, and has the player read a list.
+    let count = 64;
+    let params = "f64 ".repeat(count);
+    let get: String = (0..count)
+        .map(|nth| format!("(local.get {nth}) "))
+        .collect();
+    let sum = "f64.add ".repeat(count);
+    let imports = format!(
+        r#"{NODES} (import "dotlottie:script/shape@0.1.0" "set-dash"
+            (func $dash (param i32 i32 i32 f32)))"#
+    );
+    let deep = format!(
+        "(global $node (mut i32) (i32.const 0))
+         (func $deep (param {params}) (result f64)
+            (call $dash (global.get $node) (i32.const 0) (i32.const {}) (f32.const 0))
+            (call $deep {get}) {get} {sum})",
+        mailbox::TAPE_LEN / 4,
+    );
+    let body = format!(
+        "(drop (memory.grow (i32.const 8)))
+         (global.set $node (call $new (i32.const 1)))
+         (drop (call $deep {})) (i32.const 0)",
+        "(f64.const 1) ".repeat(count),
+    );
+    let _player = player();
+    let mut script = Script::load(
+        &script(&imports, &deep, &body),
+        [1.0, 1.0],
+        Assets::default(),
+    )
+    .unwrap();
+    // With as much as there may be to spend, it is the stack that ends.
+    let ran = script.vm.update(0.0, i32::MAX);
+    assert!(matches!(ran, Err(ScriptError::Trap(_))), "{ran:?}");
+}

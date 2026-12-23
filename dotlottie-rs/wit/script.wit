@@ -1,0 +1,247 @@
+package dotlottie:script@0.1.0;
+
+// Angles are in radians and clockwise, as y points down. A number that is not
+// finite stops the script, and so does one that is too large: the place of a node
+// and the numbers of its matrix go to 1,000,000 either way, and a point or a width
+// of a shape to 100,000. A script is also stopped if it has the player do more in one
+// frame than there is time for.
+
+interface types {
+  type rgba = u32;                              // 0xRRGGBBAA
+  record point  { x: f32, y: f32 }
+  record size   { width: f32, height: f32 }
+  record rect   { x: f32, y: f32, width: f32, height: f32 }
+  record affine { a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32 }
+}
+
+interface scene {
+  use types.{point, rect, affine};
+  enum kind { group, shape, text, picture, animation }
+  enum blend { normal, multiply, screen, overlay, darken, lighten, color-dodge,
+               color-burn, hard-light, soft-light, difference, exclusion, hue,
+               saturation, color, luminosity, add }
+  enum mask { alpha, inverse-alpha, luma, inverse-luma, add, subtract,
+              intersect, difference, lighten, darken }
+
+  resource node {
+    constructor(kind: kind);
+    // Copies all that is in it too, with clips and masks. The copy is nowhere yet, and
+    // its children can only be reached through it.
+    duplicate: func() -> node;
+    id: func() -> u32;                          // matches what `pick` returns
+
+    // A node is in one place: under a group, or the clip or the mask of another. It is
+    // taken from where it was. Groups go 256 deep.
+    add: func(child: borrow<node>);             // over the others
+    insert-before: func(child: borrow<node>, sibling: borrow<node>); // right under it
+    detach: func();
+
+    set-position: func(x: f32, y: f32);
+    set-rotation: func(radians: f32);
+    set-scale: func(x: f32, y: f32);
+    set-pivot: func(x: f32, y: f32);            // what it rotates and scales about
+    // Replaces the four above. The first of those set after it replaces all of it.
+    set-transform: func(m: affine);
+
+    set-opacity: func(opacity: f32);            // 0 to 1, or the nearer of the two
+    set-visible: func(visible: bool);
+    set-blend: func(blend: blend);
+    // What covers a node is where the node's siblings are, and stays there as the node
+    // moves. A clip is the stroke of its shape if that has a width, or else the fill,
+    // whatever their colours.
+    set-clip: func(shape: option<borrow<node>>);
+    set-mask: func(source: option<borrow<node>>, mask: mask);
+
+    // On the stage, by what was set so far, drawn or not. A shape is there with its
+    // stroke, but dashes and trims are not looked at. A text, a picture and an animation
+    // are all of the box they are in. Effects are not looked at. Each of these three
+    // takes longer than a setter does, as the player has to answer.
+    //
+    // `bounds` is of all that is in it, seen or not. The tip of a mitred corner can be
+    // outside. None if it has no path.
+    bounds: func() -> option<rect>;
+    // Whether a fill or stroke that has a colour is there. Clips count, and masks do not.
+    contains: func(at: point) -> bool;
+  }
+  root: func() -> node;
+  // The same of all that can be seen, from the top down: the id of the node that is
+  // there, or if the script has none of it, of the nearest group it is in that the
+  // script does have. 0 for none.
+  pick: func(at: point) -> u32;
+}
+
+interface paint {
+  use types.{rgba, affine};
+  enum spread { pad, reflect, repeat }
+
+  // A shape or a text takes a gradient as it is right then, in units of its own. For a
+  // change to show, give it the gradient again.
+  resource gradient {
+    linear: static func(x1: f32, y1: f32, x2: f32, y2: f32) -> gradient;
+    radial: static func(cx: f32, cy: f32, r: f32, fx: f32, fy: f32, fr: f32) -> gradient;
+    conic: static func(cx: f32, cy: f32, radians: f32) -> gradient;   // starts to the right
+    set-stops: func(offsets: list<f32>, colors: list<rgba>);   // up to 16, from 0 to 1
+    set-spread: func(spread: spread);
+    set-transform: func(m: affine);
+  }
+}
+
+interface shape {
+  use types.{rgba};
+  use scene.{node};
+  use paint.{gradient};
+  enum cap { butt, round, square }
+  enum join { miter, round, bevel }
+  enum fill-rule { non-zero, even-odd }
+
+  // A path has parts. Each starts with `move-to` and may end with `close`, and
+  // what comes after that is another. `rect` and `ellipse` are whole parts.
+  clear: func(n: borrow<node>);                 // the path; keeps fill and stroke
+  move-to: func(n: borrow<node>, x: f32, y: f32);
+  line-to: func(n: borrow<node>, x: f32, y: f32);
+  cubic-to: func(n: borrow<node>, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32);
+  close: func(n: borrow<node>);
+  rect: func(n: borrow<node>, x: f32, y: f32, width: f32, height: f32, radius: f32);
+  ellipse: func(n: borrow<node>, cx: f32, cy: f32, rx: f32, ry: f32);
+  // The whole path at once. A verb is 0 to close, 1 to move, 2 for a line and 3
+  // for a cubic, which take 0, 1, 1 and 3 points: x, y each.
+  set-path: func(n: borrow<node>, verbs: list<u8>, points: list<f32>);
+
+  fill: func(n: borrow<node>, color: rgba);
+  fill-gradient: func(n: borrow<node>, gradient: borrow<gradient>);
+  set-fill-rule: func(n: borrow<node>, rule: fill-rule);
+  stroke: func(n: borrow<node>, width: f32, color: rgba);   // of no width, or less, for none
+  stroke-gradient: func(n: borrow<node>, width: f32, gradient: borrow<gradient>);
+  // To start with, square, bevel and 4.
+  set-stroke-style: func(n: borrow<node>, cap: cap, join: join, miter-limit: f32);
+  set-stroke-first: func(n: borrow<node>, first: bool);   // draw stroke under fill
+  // A dash, a gap and so on, or nothing for a whole line. More than some 65,000 of
+  // them on a shape stop the script, and fewer do if the stroke is wide.
+  set-dash: func(n: borrow<node>, pattern: list<f32>, offset: f32);
+  // Draws from `begin` to `end` of the path, where 1 is all of it. It goes round:
+  // 0.75 to 1.25 is the last quarter and the first. `together` is each part by
+  // itself, all at once, and not one after the other.
+  set-trim: func(n: borrow<node>, begin: f32, end: f32, together: bool);
+}
+
+interface text {
+  use types.{rgba, size};
+  use scene.{node};
+  use paint.{gradient};
+  enum wrap { none, character, word, smart, ellipsis }
+
+  // The node is at the top left of the first line, or of its box if it has one. Sizes
+  // are in units of the node, not in points.
+  set-text: func(n: borrow<node>, text: string);          // up to 65,536 bytes
+  // By its name in the .lottie, with or without .ttf or .otf, or one that the app
+  // loaded. If there is none it is the font that is built in, as for "". To start with,
+  // that and 16.
+  set-font: func(n: borrow<node>, name: string, size: f32);
+  fill: func(n: borrow<node>, color: rgba);               // black to start with
+  fill-gradient: func(n: borrow<node>, gradient: borrow<gradient>);
+  // Along the edge of the letters, half of it inside, over the fill. It is as wide
+  // whatever the size of the font is. It cannot be seen through: with an alpha of 0
+  // there is none, and else all of it.
+  set-outline: func(n: borrow<node>, width: f32, color: rgba);
+  set-italic: func(n: borrow<node>, shear: f32);          // 0 to 0.5
+  set-spacing: func(n: borrow<node>, letter: f32, line: f32);   // 1 as the font has it
+  set-align: func(n: borrow<node>, x: f32, y: f32);       // 0 start, 0.5 centre, 1 end
+  // What lines are broken to fit, and the text is aligned in. A side of 0 is none.
+  set-box: func(n: borrow<node>, width: f32, height: f32, wrap: wrap);
+  // These two have the text laid out, if it changed since.
+  line-count: func(n: borrow<node>) -> u32;
+  measure: func(n: borrow<node>) -> size;       // of the ink across, and of the lines down
+}
+
+interface picture {
+  use types.{size};
+  use scene.{node};
+  enum filter { smooth, nearest }
+
+  // A PNG, a JPEG or a WebP of the .lottie, by its name. If there is none, or it is
+  // another kind of file, the node stays as it was and the answer is false. A file is
+  // decoded once, however many nodes show it.
+  load: func(n: borrow<node>, asset: string) -> bool;
+  // Red, green, blue and alpha, a byte each, row by row. The colours are not multiplied
+  // by the alpha.
+  set-pixels: func(n: borrow<node>, width: u32, height: u32, rgba: list<u8>);
+  // Stretches it, and any it has later. To start with, each is of its own size.
+  set-size: func(n: borrow<node>, width: f32, height: f32);
+  natural-size: func(n: borrow<node>) -> size;            // its own, 0 by 0 for none
+  set-filter: func(n: borrow<node>, filter: filter);      // how it looks when enlarged
+}
+
+interface animation {
+  use scene.{node};
+  record info { frames: f32, seconds: f32, width: f32, height: f32 }
+
+  // One of the .lottie, by its id. It is still, at frame 0, until `play`, and has all of
+  // its frames to play. Speed and looping stay as they were. If there is none, the node
+  // stays as it was.
+  load: func(n: borrow<node>, id: string) -> option<info>;
+  // From where it is, or from the start if it is at its end. The player has it go on
+  // before each `update`.
+  play: func(n: borrow<node>);
+  pause: func(n: borrow<node>);
+  frame: func(n: borrow<node>) -> f32;
+  set-frame: func(n: borrow<node>, frame: f32);           // the nearest that it plays
+  set-speed: func(n: borrow<node>, speed: f32);           // 1; less than 0 is backwards
+  set-looping: func(n: borrow<node>, looping: bool);      // false to start with
+  set-segment: func(n: borrow<node>, begin: f32, end: f32);   // the frames that it plays
+  // It played to its end, and nothing has it play or set its frame since.
+  is-complete: func(n: borrow<node>) -> bool;
+}
+
+// What is done to all that a group draws, one after the other in the order of the calls,
+// and up to 8. They stay until `clear`. To change one, clear them and set all of them:
+// those that are as they were cost next to nothing.
+interface effects {
+  use types.{rgba};
+  use scene.{node};
+  clear: func(n: borrow<node>);
+  // A sigma is how far it spreads, from 0 to 1,000: all of it is within three times that.
+  blur: func(n: borrow<node>, sigma: f32);
+  motion-blur: func(n: borrow<node>, distance: f32, radians: f32);
+  // The angle is where it falls: 0 is to the right.
+  drop-shadow: func(n: borrow<node>, color: rgba, radians: f32, distance: f32, sigma: f32);
+  fill: func(n: borrow<node>, color: rgba);     // all of it in one colour
+  // What is black and what is white become these, and what is between is between. With
+  // an intensity of 0 all stays as it was, and with 1 nothing does. The alpha of the
+  // colours of these two is not looked at.
+  tint: func(n: borrow<node>, black: rgba, white: rgba, intensity: f32);
+  tritone: func(n: borrow<node>, shadow: rgba, midtone: rgba, highlight: rgba, blend: f32);
+}
+
+interface lifecycle {
+  use types.{size};
+  init: func(stage: size);
+  update: func(delta: f32);                     // each frame; seconds since the last
+}
+
+// Work on every core there is.
+interface jobs {
+  // Has `work.job` called with each number below `count`, up to 65,535, in no order and
+  // on any thread, and goes on once all are done. A job sees the script's memory as it
+  // is. It may write what no other job reads or writes, and call nothing of the player's,
+  // nor have the memory grow: that stops the script. Globals, but for memory, are for each
+  // job as they were here, and what a job sets them to is gone after it.
+  run: func(count: u32);
+}
+
+interface work {
+  job: func(index: u32);
+}
+
+world script {
+  import types; import scene; import paint; import shape;
+  import text; import picture; import animation; import effects;
+  export lifecycle;
+}
+
+// One that has jobs. It exports its `__stack_pointer`, if it has one: each thread is
+// given a stack of 64 KiB, and a job that needs more writes over other memory.
+world script-with-jobs {
+  include script;
+  import jobs;
+  export work;
+}

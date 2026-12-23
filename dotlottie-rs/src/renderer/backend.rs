@@ -211,7 +211,15 @@ pub trait WgpuTarget {
 pub enum Drawable<'d, R: Renderer> {
     Shape(&'d R::Shape),
     Animation(&'d R::Animation),
+    #[cfg(feature = "script")]
+    Overlay(Overlay),
 }
+
+/// A paint of the renderer's own that is drawn over the animation, by its
+/// address. Whoever made it keeps it alive.
+#[cfg(feature = "script")]
+#[derive(Clone, Copy, Debug)]
+pub struct Overlay(pub(crate) *mut std::ffi::c_void);
 
 pub trait Shape: Default {
     type Error: error::Error;
@@ -368,6 +376,10 @@ pub trait Renderer: Sized + 'static {
     fn clear(&self) -> Result<(), Self::Error>;
 
     fn push(&mut self, drawable: Drawable<Self>) -> Result<(), Self::Error>;
+
+    /// Takes `overlay` out of the scene. It is not freed.
+    #[cfg(feature = "script")]
+    fn remove(&mut self, overlay: Overlay) -> Result<(), Self::Error>;
 
     /// Insert `drawable` immediately before `at` in the scene.
     fn insert(&mut self, drawable: Drawable<Self>, at: Drawable<Self>) -> Result<(), Self::Error>;

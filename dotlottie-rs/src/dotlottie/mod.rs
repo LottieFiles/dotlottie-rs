@@ -58,22 +58,20 @@ impl DotLottieManager {
     }
 
     pub fn get_animation(&self, animation_id: &str) -> Result<String, Error> {
-        let (json_path, lot_path) = if self.version == 2 {
-            (
-                format!("a/{animation_id}.json"),
-                format!("a/{animation_id}.lot"),
-            )
-        } else {
-            (
-                format!("animations/{animation_id}.json"),
-                format!("animations/{animation_id}.lot"),
-            )
-        };
-
-        let file_data = Self::read_file(&self.archive, &json_path)
-            .or_else(|_| Self::read_file(&self.archive, &lot_path))?;
+        let file_data = Self::read_animation(&self.archive, self.version, animation_id)?;
 
         String::from_utf8(file_data.into_owned()).map_err(|_| Error::ReadContentError)
+    }
+
+    fn read_animation<'a>(
+        archive: &'a Archive,
+        version: u8,
+        animation_id: &str,
+    ) -> Result<Cow<'a, [u8]>, Error> {
+        let folder = if version == 2 { "a" } else { "animations" };
+
+        Self::read_file(archive, &format!("{folder}/{animation_id}.json"))
+            .or_else(|_| Self::read_file(archive, &format!("{folder}/{animation_id}.lot")))
     }
 
     #[inline]
@@ -130,6 +128,14 @@ pub struct AssetStore {
 }
 
 impl AssetStore {
+    /// An animation of the container, by its id.
+    #[cfg(feature = "script")]
+    pub(crate) fn animation(&self, id: &str) -> Option<Vec<u8>> {
+        DotLottieManager::read_animation(&self.archive, self.version, id)
+            .ok()
+            .map(Cow::into_owned)
+    }
+
     /// Resolve a ThorVG resolver `src` to container bytes.
     /// Probes: exact key (slashes trimmed), conventional prefix + key,
     /// conventional prefix + basename.

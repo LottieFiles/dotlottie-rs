@@ -1,0 +1,572 @@
+# What scripts cost
+
+Apple M1 Pro, macOS 26.5.2, rustc 1.98.1, 2026-12-23, on top of 6258049d.
+
+    make bench-script
+    make wasm-script-bench script-examples && node dotlottie-rs/benches/script/web/run.mjs
+
+`make test-script` and the first of these sign what they run with the entitlement
+`com.apple.security.cs.allow-jit`. A plain `cargo test` or `cargo bench` on macOS
+is of scripts that are interpreted. `RUSTFLAGS="--cfg script_wasmtime"` and
+`"--cfg script_wamr"` are for the other engines. WAMR is what iOS has, measured
+here on the Mac.
+
+## Against the targets
+
+"macOS" is JavaScriptCore in an app with that entitlement, "no JIT" in one without.
+
+|                                              | macOS     | macOS, no JIT | Chromium | Firefox  | WebKit   | Target         |
+| -------------------------------------------- | --------- | ------------- | -------- | -------- | -------- | -------------- |
+| One `set-position`, applied to ThorVG        | 12.4 ns   | **122 ns**    | 13.7 ns  | 20.0 ns  | 14.9 ns  | ≤ 15, web ≤ 25 |
+| of that, ThorVG's own `set_transform`        | 4.3 ns    | 4.3 ns        | 7.5 ns   | 5.0 ns   | 4.8 ns   |                |
+| Moving 2,000 nodes, script and bridge        | 0.025 ms  | 0.24 ms       | 0.027 ms | 0.040 ms | 0.030 ms | ≤ 1 ms         |
+| Particle math, SIMD against scalar           | 3.9x      | 3.0x          | 4.3x     | 3.2x     | 4.9x     | ≥ 2x           |
+| Whole frame against native Rust, 2,000 nodes | 1.08x     | **1.9x**      | 1.03x    | 1.01x    | 1.02x    | ≤ 1.2x         |
+| Endless loop, stopped after                  | 73 ms     | 463 ms        | 13 ms    | 41 ms    | 36 ms    | stopped        |
+| Endless long paths, stopped after            | 53 ms     |               | 56 ms    | 63 ms    | 56 ms    | stopped        |
+| The three effects against native Rust        | ≤ 1.06x   |               |          |          |          | ≤ 1.2x         |
+| Added to the player                          | no engine | no engine     | 172 KB   | 172 KB   | 172 KB   | web ≤ 220 KB   |
+
+Those in bold miss. 25 ns on web is for now.
+
+- On WAMR a `set-position` takes **24.5 ns** and misses, a whole frame of 2,000 nodes
+  1.16x that of native Rust, SIMD math is 3.5x as fast as scalar, and an endless loop
+  is stopped after 52 ms.
+- Allocations in a frame, target 0: none of the script's or the bridge's, for every
+  function there is, nor of ThorVG's for `scene`, `shape` and `paint`. ThorVG makes some
+  of its own when it is given something new of the others: 1 for a text or the size of its
+  font, 2 for its gradient or to lay it out, 3 for an effect, 2 for a picture and 3 for
+  its pixels, 5 for each frame of an animation and 34 to load a small one. A node that is
+  made and dropped is 4. What ThorVG allocates to draw is not counted, nor what engines
+  other than WAMR do, and on web nothing is.
+- Size of the engine, target ≤ 1,300 KB with a JIT and ≤ 1,000 KB without: wasmtime
+  is about 8,000 KB on Android and misses. WAMR is 200 KB. All that scripts add to an arm64
+  iOS library, stripped, is 346 KB, or 117 KB with xz.
+- No slower than Rive on web: not measured, see below.
+- Added to the web player: 172 KB of WebAssembly (55 KB with brotli) and 17 KB of
+  JavaScript (2.5 KB), with all eight interfaces and jobs. Without jobs it was 151 KB (47)
+  and 9 KB (1.4). The player here is the build without
+  SIMD, the scripts are with it. It was 184 KB until the small functions that write a
+  linked module were kept as one of each, and not copied to wherever they are called.
+
+## Microseconds a frame
+
+| Benchmark, 2,000 nodes            | macOS  | Chromium | Firefox | WebKit | wasmtime | WAMR   | macOS, no JIT |
+| --------------------------------- | ------ | -------- | ------- | ------ | -------- | ------ | ------------- |
+| `idle`                            | 0.20   | 0.14     | 0.08    | 0.06   | 0.05     | 0.17   | 0.74          |
+| `move` (`set-position`)           | 24.8   | 27.4     | 40.0    | 29.3   | 26.8     | 48.8   | 245           |
+| `scattered` (in no order)         | 26.9   |          |         |        | 28.4     | 50.7   |               |
+| `transform` (`set-transform`)     | 32.1   | 33.7     | 51.8    | 36.6   | 36.9     | 57.5   | 302           |
+| `still` (nothing changes)         | 13.8   | 13.2     | 18.6    | 13.7   | 14.9     | 35.3   | 220           |
+| `rect` (`clear`, `rect`, `fill`)  | 45.1   | 51.7     | 67.4    | 50.8   | 48.6     | 66.2   |               |
+| `path` (`set-path`)               | 73.9   | 98.2     | 135     | 66.4   | 101      | 122    | 790           |
+| `churn` (make, add, detach, drop) | 2,872  |          |         |        | 2,895    | 2,932  |               |
+| `native-move` (the same in Rust)  | 8.5    | 15.0     | 10.0    | 9.5    | 8.6      | 8.4    | 8.5           |
+| `frame/script`, drawn             | 239    | 1,008    | 1,109   | 953    | 256      | 279    | 463           |
+| `frame/native`, drawn             | 222    | 978      | 1,094   | 938    | 237      | 240    | 239           |
+| 10,000 particles, scalar          | 49.2   | 48.8     | 47.9    | 48.8   | 56.9     | 556    | 2,587         |
+| 10,000 particles, SIMD            | 12.6   | 11.4     | 14.9    | 10.0   | 14.7     | 158    | 862           |
+| `load`                            | 2,650  | 1,200    | 3,000   | 2,000  | 118,820  | 3,165  | 3,113         |
+| `runaway/endless`                 | 72,680 | 12,800   | 41,000  | 36,000 | 39,864   | 52,337 | 463,100       |
+| `runaway/flood`                   | 53,448 | 56,100   | 63,000  | 56,000 | 38,995   | 39,191 |               |
+
+`load` and `runaway` are to the nearest millisecond or so in browsers, whose
+clocks are coarse.
+
+## Nanoseconds a shape, for each function
+
+Of 2,000 shapes, each given something else every frame. "ThorVG" is its share: the
+same calls of it from Rust, on macOS, where that was measured.
+
+| `call/`              | What a shape does                             | ThorVG | macOS  | Chromium | Firefox | WebKit | wasmtime | WAMR   |
+| -------------------- | --------------------------------------------- | ------ | ------ | -------- | ------- | ------ | -------- | ------ |
+| `outline`            | `clear`, `move-to`, 6 `line-to`, `close`      | 32     | 62     | 87       | 100     | 66     | 68       | 106    |
+| `curve`              | `clear`, `move-to`, 4 `cubic-to`, `close`     | 26     | 72     | 108      | 137     | 90     | 76       | 108    |
+| `ellipse`            | `clear`, `ellipse`                            | 9      | 25     | 27       | 36      | 29     | 24       | 44     |
+| `stroke`             | `stroke`                                      | 5      | **16** | 14       | 21      | 16     | 13       | **32** |
+| `stroke-style`       | `set-stroke-style`                            | 3      | **16** | 13       | 20      | 16     | 13       | **33** |
+| `stroke-first`       | `set-stroke-first`                            | 3      | 14     | 10       | 16      | 14     | 11       | **29** |
+| `fill-rule`          | `set-fill-rule`                               | 2      | **19** | 15       | 25      | 21     | **17**   | **35** |
+| `trim`               | `set-trim`                                    | 5      | **17** | 15       | 23      | 19     | 14       | **33** |
+| `dash`               | `set-dash` of 2                               | 6      | 26     | 34       | 36      | 38     | 23       | 43     |
+| `fill-gradient`      | `fill-gradient`                               | 11     | 31     | 47       | 48      | 44     | 29       | 48     |
+| `stroke-gradient`    | `stroke-gradient`                             |        | 33     | 49       | 54      | 48     | 31       | 51     |
+| `stops`              | `set-stops` of 3, `fill-gradient`             | 11     | 48     | 75       | 76      | 63     | 56       | 78     |
+| `gradient`           | a new one, `set-stops`, `fill-gradient`, drop | 11     | 63     | 99       | 113     | 90     | 74       | 109    |
+| `gradient-radial`    | the same, radial                              |        | 66     | 102      | 117     | 92     | 74       | 110    |
+| `gradient-conic`     | the same, conic                               |        | 63     | 100      | 111     | 90     | 72       | 107    |
+| `gradient-transform` | `set-transform`, `set-spread` of a gradient   | none   | 20     | 16       | 24      | 20     | 18       | 39     |
+
+In bold is one setter of numbers alone that takes more than its target, 15 ns and 25
+on web; `fill-rule` in Firefox is at 25.4. The others are a few calls, or pass a list
+or a gradient, and have no target.
+
+A shape that has a gradient keeps it, and gets the new colours put in it. A new one
+would be 52 ns of ThorVG each time, not 11.
+
+## Nanoseconds a node, for the rest
+
+Of 2,000 nodes: shapes for what any node has, and else nodes of the kind it is for, with
+each given something else every frame.
+
+| `call/`         | What a node does          | macOS | Chromium | Firefox | WebKit | wasmtime | WAMR  |
+| --------------- | ------------------------- | ----- | -------- | ------- | ------ | -------- | ----- |
+| `rotation`      | `set-rotation`            | 24    | 28       | 40      | 35     | 20       | 39    |
+| `scale`         | `set-scale`               | 23    | 25       | 36      | 33     | 19       | 38    |
+| `pivot`         | `set-pivot`               | 23    | 25       | 36      | 32     | 20       | 38    |
+| `opacity`       | `set-opacity`             | 15    | 10       | 15      | 15     | 11       | 31    |
+| `visible`       | `set-visible`             | 15    | 10       | 15      | 16     | 11       | 29    |
+| `blend`         | `set-blend`               | 15    | 10       | 15      | 15     | 11       | 31    |
+| `insert-before` | `insert-before`           | 59    | 94       | 94      | 92     | 60       | 80    |
+| `clip`          | `set-clip`                | 41    | 54       | 71      | 50     | 42       | 63    |
+| `mask`          | `set-mask`                | 51    | 72       | 90      | 67     | 52       | 74    |
+| `duplicate`     | `duplicate`, drop         | 195   | 271      | 297     | 246    | 193      | 227   |
+| `text-fill`     | text `fill`               | 28    | 27       | 46      | 33     | 30       | 47    |
+| `text-gradient` | text `fill-gradient`      | 101   | 163      | 168     | 146    | 101      | 119   |
+| `text-outline`  | `set-outline`             | 30    | 31       | 48      | 38     | 32       | 48    |
+| `italic`        | `set-italic`              | 32    | 40       | 55      | 40     | 34       | 50    |
+| `spacing`       | `set-spacing`             | 33    | 40       | 55      | 41     | 35       | 51    |
+| `align`         | `set-align`               | 33    | 40       | 55      | 41     | 35       | 52    |
+| `box`           | `set-box`                 | 35    | 42       | 58      | 42     | 36       | 53    |
+| `set-text`      | `set-text`                | 86    | 104      | 135     | 92     | 92       | 183   |
+| `font-size`     | `set-font`, another size  | 83    | 101      | 121     | 90     | 86       | 105   |
+| `blur`          | `clear`, `blur`           | 102   | 136      | 172     | 133    | 103      | 122   |
+| `motion-blur`   | `clear`, `motion-blur`    | 102   | 141      | 176     | 141    | 104      | 123   |
+| `drop-shadow`   | `clear`, `drop-shadow`    | 108   | 143      | 176     | 135    | 107      | 125   |
+| `effect-fill`   | `clear`, `fill`           | 103   | 136      | 172     | 131    | 104      | 123   |
+| `tint`          | `clear`, `tint`           | 106   | 141      | 176     | 133    | 107      | 125   |
+| `tritone`       | `clear`, `tritone`        | 108   | 146      | 180     | 137    | 110      | 128   |
+| `same-effects`  | the effects it has, again | 35    | 44       | 54      | 47     | 37       | 57    |
+| `picture-size`  | `set-size`                | 15    | 18       | 22      | 21     | 16       | 33    |
+| `filter`        | `set-filter`              | 12    | 10       | 14      | 12     | 13       | 30    |
+| `pixels`        | `set-pixels` of 2 by 2    | 9,650 | 15,500   | 17,750  | 16,500 | 9,484    | 9,862 |
+| `play-pause`    | `play` or `pause`         | 13    | 12       | 19      | 16     | 15       | 35    |
+| `speed`         | `set-speed`               | 10    | 8        | 15      | 12     | 12       | 29    |
+| `looping`       | `set-looping`             | 10    | 8        | 15      | 12     | 12       | 29    |
+| `segment`       | `set-segment`             | 13    | 12       | 19      | 15     | 14       | 31    |
+| `set-frame`     | `set-frame`               | 406   | 567      | 672     | 609    | 412      | 424   |
+| `playing`       | nothing: it plays         | 399   | 559      | 672     | 602    | 397      | 417   |
+
+- Setting an effect makes it anew in ThorVG, which is three allocations. Those a group
+  has already are left as they are.
+- `set-pixels` is ThorVG looking through all the pictures there are: see its own bugs.
+- An animation that plays costs what ThorVG takes to bring its (small) Lottie to a frame,
+  whether the script or the time that goes by moves it.
+
+These ask, so what is on the tape is done first, and the script waits for the answer:
+
+| `call/`          | What a node does          | macOS | Chromium | Firefox | WebKit | wasmtime | WAMR  |
+| ---------------- | ------------------------- | ----- | -------- | ------- | ------ | -------- | ----- |
+| `bounds`         | `bounds`, a turn          | 409   | 905      | 891     | 859    | 72       | 162   |
+| `contains`       | `contains`                | 258   | 789      | 828     | 812    | 61       | 97    |
+| `line-count`     | `set-text`, `line-count`  | 3,214 | 5,488    | 5,125   | 4,438  | 3,015    | 3,106 |
+| `measure`        | `set-text`, `measure`     | 3,362 | 5,550    | 5,250   | 4,562  | 3,020    | 3,184 |
+| `natural-size`   | `natural-size`            | 354   | 859      | 812     | 781    | 47       | 83    |
+| `picture-load`   | `load`, another picture   | 526   | 1,116    | 1,094   | 1,078  | 150      | 179   |
+| `animation-load` | `load`, another animation | 5,542 | 7,638    | 8,250   | 6,875  | 4,912    | 4,917 |
+| `frame`          | `frame`                   | 210   | 761      | 781     | 750    | 49       | 100   |
+| `is-complete`    | `is-complete`             | 202   | 745      | 750     | 734    | 36       | 66    |
+
+- `pick` is 29 µs for 2,000 shapes on macOS, and 45 in Chromium, 62 in Firefox and 44 in
+  WebKit.
+- To lay out a text takes ThorVG 3 µs, and is what `line-count` and `measure` wait for.
+  A text that nothing asks about is laid out as it is drawn.
+- On macOS an answer is some 160 ns more than on the other engines: it is what
+  JavaScriptCore takes to call C.
+- On web it is 0.8 µs, of which half is to try whether enough of the stack is left. The
+  script may have left almost none, and the player shares it.
+
+## Effects
+
+`fire`, `explosion` and `light` of `dotlottie-script/rust/examples`, and `snow` of
+`dotlottie-script/c/examples`, on 800 by 800 pixels. In milliseconds a frame, over 256 of
+them. "Not drawn" is the script and the bridge alone. "Native" is the same source straight
+on ThorVG, with neither.
+
+|                        | macOS | wasmtime | WAMR | Chromium | Firefox | WebKit |
+| ---------------------- | ----- | -------- | ---- | -------- | ------- | ------ |
+| `fire`                 | 4.13  | 4.04     | 5.60 | 8.30     | 8.75    | 7.57   |
+| `fire`, not drawn      | 0.31  | 0.22     | 1.44 | 0.18     | 0.20    | 0.28   |
+| `fire`, native         | 3.90  | 3.90     | 4.26 |          |         |        |
+| `explosion`            | 4.42  | 4.42     | 4.78 | 7.12     | 8.86    | 7.30   |
+| `explosion`, not drawn | 0.01  | 0.01     | 0.10 | 0.01     | 0.02    | 0.01   |
+| `explosion`, native    | 4.38  | 4.44     | 4.67 |          |         |        |
+| `light`                | 7.04  | 7.01     | 7.05 | 15.9     | 16.0    | 13.6   |
+| `light`, not drawn     | 0.01  | 0.01     | 0.03 | 0.00     | 0.01    | 0.00   |
+| `light`, native        | 6.70  | 6.69     | 6.69 |          |         |        |
+| `snow`                 |       |          |      | 3.38     | 4.36    | 3.91   |
+
+- Most of a frame is drawing. `fire` on WAMR is the one that misses 1.2x, at **1.3x**:
+  it works out its flames anew each frame, and that is interpreted.
+- Native skips giving ThorVG the matrix a paint has already, as the bridge does. Without
+  that `explosion` was 11% faster as a script: ThorVG draws anew what is given one.
+- The Rust ones are 44 to 47 KB, the C one 3 KB.
+- What the Rust SDK adds to a call was not found: `move/2000` takes 26.1 µs with it and
+  26.3 without on macOS, 26.5 and 26.3 on wasmtime, 49.9 and 49.4 on WAMR.
+
+## What changed the numbers
+
+- Whether enough of the stack is left was tried on web by 1,500 calls, one in the other,
+  before each answer: `contains` 13 µs in Chromium and WebKit, and 3.5 in Firefox. Now it
+  is 64 calls that have room for 256 numbers each, which are never put there: 0.8 µs. How
+  many was measured, by leaving the player less and less of the stack: see `HEADROOM`.
+  1,500 did not fit in a worker in WebKit, so no script that asks ran there. The checks of
+  the browsers now run in a worker too.
+
+- What a node needs each frame is 32 bytes in one array, and the rest in others that
+  most frames do not touch: 100,000 nodes in no order went from 50 to 41 ns each on
+  macOS, and 64 to 53 on WAMR. In order, `move` gained 2%, and nothing up to 10,000:
+  all of it fits the cache either way.
+- What a shape was last given is kept beside its node. Asking ThorVG, which has each
+  shape elsewhere in memory, made `rect` 27 ns and not 23.
+- A gradient is plain data in one array, and no object of ThorVG's until a shape is
+  given it.
+- Points are looked at two at once, as one integer: `path` is as fast as it was with
+  no limit on them. On web it is 3 to 10% slower than it was, and more than the 5%
+  that is let elsewhere: it is what stops ThorVG reading outside its memory.
+- Dashes are counted when the path, the pattern or the width is another, and not for
+  another offset, which is how dashes are made to move: `dash` 49 to 26 ns on macOS,
+  96 to 38 in WebKit.
+- `runaway/endless` was 21 ms on JavaScriptCore, then 34 and now 73, as the script of the
+  benchmark grew: it takes longer to compile a larger function well, and until then runs
+  it slower. `load` grew with it, to 50 KB.
+- Tried and dropped: adding the calls of a path to ThorVG many at once made `outline`
+  97 ns and not 73. Keeping the larger calls out of the loop that reads the tape
+  changed nothing in browsers.
+- The benchmark loads a script once, not for each sample. JavaScriptCore compiles
+  again what has run a while, so the samples were of that too: `path/2000` 105 and
+  not 75 µs. A real script has its first frames that slow.
+- WAMR reads what the linker writes for a call, some 30 instructions, as one:
+  with a host that only reads the tape, `move` 52 to 31 µs, `transform` 63 to 34,
+  `rect` 82 to 34, `path` 158 to 70.
+- Lists go on the tape too, copied there by the script. Before, `set-path` was a
+  call of the host each time: `path/2000` 1,288 to 95 µs in Chromium, 1,156 to
+  127 in Firefox, 891 to 61 in WebKit.
+- The matrix ThorVG is given has a line of the cache to itself. Where the stack
+  starts is by chance, and in some runs the matrix was across two lines: the same
+  program took 1.4 or 4.0 µs for `move/100`, and 0.3 or 1.8 for `native-move/100`.
+- A list too long for the tape is paid for like any other. It was free, and a
+  script that passed one at each level of a recursion held a frame for most of a
+  minute (in a debug build).
+- On JavaScriptCore the linker checks each access of the memory, see below, then:
+  `move/2000` 27.0 to 28.1 µs, `path/2000` 76.6 to 88.8, SIMD math 11.5 to 15.7.
+- Reading the tape in fixed-size pieces and moving nodes in place: `move/2000`
+  37.6 to 28.2 µs, `still/2000` 23.9 to 14.7 µs, on wasmtime.
+- One exported wrapper that sets the counter and calls `update`: one call of the
+  engine a frame, not two, and no allocation for the answer.
+
+## Known limits
+
+- `churn` grows with the square of the count: ThorVG's `Scene::remove` walks all
+  the children for each one it removes.
+- A script that does not return is stopped by a count of what it did, not by a
+  clock. So it holds the frame longer where scripts are interpreted, and longer
+  still on a phone. As it loads it may do eight times as much as in a frame.
+- Nothing stops a script that is made to take long to load. On WAMR one of 1 MB
+  took 2.5 s, and one of 3 MB 8 s before it was refused.
+- ThorVG makes each node and each path an allocation of its own, wherever the system
+  puts it. What is here cannot pack those.
+- ThorVG never ends drawing some shapes, or reads outside its memory. So a stroke has
+  65,536 dashes at most, and fewer if it is wide; a point is at most 100,000 from its
+  node, and a node 1,000,000 from the one above; and each part of a path starts with
+  a move. With ThorVG built to report them, there was no memory error in some 4,000 random scenes
+  of all kinds of node, nor in 140,000 random scripts of extreme numbers, though nearly
+  all of the latter are refused for such a number before they have done much. A group has
+  8 effects at most, and a blur a sigma of 1,000.
+- Nothing bounds how much memory pictures, texts and paths take together, but that a
+  script has only so much to spend in a frame.
+- One is left: a curve that comes to some millions of pixels, after all it is scaled
+  by, may hold a frame for ever on the CPU renderer. Its integers overflow, so it
+  depends on how ThorVG was compiled. A point 30,000 away and a scale of 100 are
+  enough, and a Lottie can have those. A rounded square of up to a hundred million
+  pixels was always drawn in under 60 ms. Keeping places in bounds in `utilExport`
+  of ThorVG cured it, tried on a copy.
+- Thousands of shapes that are each as large as is let take as long as they take.
+- WAMR refuses a function with more than some 32,000 locals, more than 4,096
+  values on the stack, and some code after an `unreachable` that is valid but that
+  no compiler was seen to write.
+
+## ThorVG's own bugs
+
+Found while this was built, and left as they are. Each happens with ThorVG alone, on
+the CPU renderer, and with no script.
+
+- **A clip and a mask on one paint clip what is drawn after it.** `Paint::Impl::update`
+  in `tvgPaint.cpp` keeps the viewport to put it back, and a rectangle for either
+  narrows it. With both, the second keeps the narrow one, so it stays narrow for all
+  that comes after, and in the frames after. To see it: a square clipped by a rectangle
+  or a circle and masked (alpha) by an opaque square, then another square drawn after
+  it, away from both: none of its 1,200 pixels is drawn, and all are with the clip or
+  the mask alone.
+- **A shape's blend can be drawn as it was some frames ago.** One with a fill, a stroke
+  and an opacity is drawn on a surface of its own. `SwRenderer::request` keeps those
+  surfaces, and one that is used again has the blend function of when it was made. To
+  see it: draw such a shape with no blend, then set one: 336 of its 1,296 pixels are not as
+  when it is drawn like that from the start. A masked group can show the same. Of
+  44,000 random scripts 0.3% differed, by up to 220 of 255, and with no blends none of
+  35,000 did, nor of 29,000 with texts, pictures and animations in them.
+- **A clip nothing was ever set on is a crash.** `Shape::skip` leaves it out, and its
+  null data is then clipped by (`tvgTaskScheduler.h:77`). Here a clip is always moved,
+  so it is never left out.
+- **`clip()` and `mask()` mark nothing**, so set alone they show when something else of
+  the paint changes. Here the paint is moved too.
+- **A drop shadow that is not the only effect shows what was in memory before.**
+  `effectDropShadow` clears one surface and draws on another, which is the first one
+  only if no effect before it swapped them. To see it: fill the heap with something
+  before drawing. A fill and then a shadow has 198 of 10,000 pixels that differ, and
+  a shadow alone, a blur and a tint, two blurs, or a fill and a motion blur none. Of
+  8,000 random scripts of effects without shadows, 2 differed by a few pixels, and
+  only when others were drawn before them.
+- **What is both masked and blended is blended as normal**, whatever it is.
+- **Giving pictures pixels takes longer the more of them there are.** Each call looks
+  through all the pictures there are (`_findFromCache`): 0.5 µs for one of 200, and
+  9.9 for one of 2,000.
+- **A font that was loaded from memory is never let go.** Unloading it, by a call with
+  null data as the header says, answers that it did, but the font is still found:
+  looking for it counts as a use, and that is all that is then taken back. A font of a
+  .lottie so stays until the last player is gone.
+- **An outlined text that is aligned far away for its size may never end.** It is when
+  its box is some ten thousands of times as wide as its font is large, and it is
+  aligned to other than the start: `tvg_canvas_update` does not return. Seen with a font
+  of 16 in a box of 5,000,000, one of 1.9 in a box of 92,000, and one of 0.00001 in a
+  box of 2.5. Without the outline or the alignment it did, and so did a stroked circle
+  as far away as a script may put one. Nothing here prevents it. A box is 100,000 wide
+  at most, so a script can reach it with a font below some 2: of 12,000 random texts
+  with fonts from 2 to 200 all ended.
+- **A rectangle that masks counts as its four corners**, to whole pixels: its own stroke
+  and clip are not looked at.
+- **Very sharp ends of thick curves have holes, and a nearly flat ellipse a spike** at
+  its tip.
+- Curves of millions of pixels, `Scene::remove` that looks through all, and strokes of
+  too many dashes: see above.
+
+## macOS
+
+The same benchmark, signed in different ways. An app has to be hardened to be
+notarized.
+
+|                                              | JavaScriptCore | wasmtime            |
+| -------------------------------------------- | -------------- | ------------------- |
+| Not hardened, no entitlement                 | interpreted    | compiled            |
+| Hardened, no entitlement                     | interpreted    | macOS kills the app |
+| Hardened, `allow-jit`                        | compiled       | macOS kills the app |
+| Hardened, `allow-unsigned-executable-memory` | interpreted    | compiled            |
+
+Where it compiles, JavaScriptCore leaves an access outside the memory to fault,
+and did not catch the fault: macOS ended the app. A C program of ten lines does
+the same. These were signed ad hoc, and one signed by a developer was not tried.
+So the linker checks each access itself there.
+
+## Rive
+
+Its command line tool 1.16.0, which times a script natively: AnimaScript on WAMR,
+compiled ahead of time or interpreted, with no limit on what it may do. The scenes
+are those of `rive/make.py`. Medians, in microseconds.
+
+|                                     | Rive, compiled | macOS | Rive, interpreted | WAMR here |
+| ----------------------------------- | -------------- | ----- | ----------------- | --------- |
+| Setting 2,000 nodes where they are  | 53             | 13.8  | 104               | 35.3      |
+| Setting 10,000 nodes where they are | 509            | 68.8  | 694               |           |
+| 10,000 particles, scalar            | 9              | 49.2  | 557               | 556       |
+| 10,000 particles, SIMD              | 9              | 12.6  | 148               | 158       |
+
+- Rive's are less what a frame takes with a script that does nothing.
+- Compiled, its scalar code is as fast as its SIMD, so its compiler seems to make
+  the one into the other. The engines here do not.
+- Moving the nodes is left out, and so are whole frames: Rive's time has its own
+  update of the artboard in it, and it draws on the GPU.
+- Not measured on web. Its web runtime takes signed scripts only, and signing one
+  takes an account.
+
+## Jobs
+
+A script can split work into jobs, which run on every core over its own memory (`jobs.run`,
+`parallel` in Rust). The times are of the same maths on dots that move, 4 steps each, all
+of it in 32 jobs: microseconds a frame, one after another and on 8 threads, back to back.
+
+| Dots    | wasmtime        | WAMR                    | Chromium    | Firefox     | WebKit      |
+| ------- | --------------- | ----------------------- | ----------- | ----------- | ----------- |
+| 2,000   | 8 → 11–12       | 98 → 20–21              | 9 → 17      | 20 → 35     | 12 → 52     |
+| 8,000   | 33 → 12         | 398 → 65–79             | 34 → 18     | 63 → 64     | 63 → 72     |
+| 32,000  | 130 → 35        | 1,577 → 312–325         | 135 → 50    | 248 → 137   | 250 → 87    |
+| 128,000 | 522 → 136–145   | 6,330 → 1,112–1,146     | 539 → 165   | 740 → 240   | 730 → 270   |
+| 512,000 | 2,100 → 441–532 | 25,320 → 4,246–4,466    | 2,153 → 471 | 2,115 → 530 | 2,090 → 545 |
+
+- In an app threads sleep from one frame to the next. With 60 frames a second, of which each
+  draws for 5 ms, work of 0.07 ms is slower with jobs on wasmtime (0.8x), of 0.25 ms 1.3 to
+  2.2x as fast, and of 0.8 ms and more 3.2 to 3.7x on 6 or 8 threads. On WAMR it is 3.5 to
+  6.9x from 8,000 dots on.
+- Not every frame: a thread that has taken a job and then loses its core is waited for. With
+  other apps at work, 1 frame in 20 took 1 to 2 ms where the middle was 0.1 to 0.2.
+- `lava`, which computes 512 x 512 pixels: 4.7 → 1.1 ms on wasmtime, 58 → 10 on WAMR,
+  and once a frame in a browser 5.5 → 1.7 in Chromium, 5.0 → 1.9 in Firefox and 7.0 → 1.9 in
+  WebKit. It draws the same on every engine and any number of threads.
+- Empty jobs are not free: 32 of them take 7 to 18 µs natively, by what else the machine does,
+  and 17 to 50 in a browser.
+- A round allocates nothing, on any thread.
+- 328,000 rounds of random sizes, thread counts and pauses, on wasmtime and WAMR, each came
+  to what the same script does without jobs.
+- A script without jobs is linked to the same bytes as before there were any: compared for
+  31 scripts on three engines. It is up to 3% slower on the way through the player.
+
+What it does not do:
+
+- **macOS gains nothing.** JavaScriptCore gives apps no shared memory, so there the jobs run one
+  after another. So they do on a web page that is not cross-origin isolated, where they
+  mostly cost 10 to 40 µs more than no jobs.
+- A thread has 64 KiB of stack, and nothing stops a job that needs more: it writes over the
+  script's memory next to it. It is only that script's.
+- Every script that has jobs starts up to 7 threads of its own. A page with many players has as
+  many sets of them. Rive has one for all files, and a file that finds it in use goes on alone.
+- Phones were not measured. How many of their cores are fast, and how they are woken, differs.
+
+### Beside Rive
+
+`Parallel.run` of AnimaScript does the same: parts of one call, over one memory. Its tool
+(1.16.0) with `--bench`, against ours with 30 µs between frames, about what it has. Each is the
+middle of 600 frames in µs, over five or six runs in turn on two occasions, the second with more
+running on the machine.
+
+Compiled: Rive by its own compiler ahead of time, ours by wasmtime. This is not what macOS has.
+
+| Dots    | Rive, 1 thread | 6       | 8       | Ours, 1 thread | 6       | 8       |
+| ------- | -------------- | ------- | ------- | -------------- | ------- | ------- |
+| 8,000   | 35             | 64–98   | 92–96   | 32–33          | 18–26   | 15–20   |
+| 32,000  | 132–137        | 103–131 | 137–158 | 130            | 49–52   | 43–49   |
+| 128,000 | 525–533        | 257–280 | 237–316 | 522            | 117–146 | 117–131 |
+| 512,000 | 2,106–2,111    | 919–943 | 730–981 | 2,100          | 409–415 | 402–488 |
+
+Interpreted: both by a patched WAMR, two to four runs.
+
+| Dots    | Rive, 1 thread | 6           | 8           | Ours, 1 thread | 6           | 8           |
+| ------- | -------------- | ----------- | ----------- | -------------- | ----------- | ----------- |
+| 8,000   | 409–417        | 133–213     | 183–193     | 394–401        | 92–103      | 85–97       |
+| 32,000  | 1,626–1,631    | 326–459     | 370–495     | 1,560–1,593    | 330–361     | 269–340     |
+| 128,000 | 6,497–6,504    | 1,141–1,550 | 1,278–1,717 | 6,237–6,300    | 1,194–1,285 | 1,060–1,406 |
+| 512,000 | 25,972–26,086  | 4,437–5,681 | 4,979–6,542 | 25,130–25,186  | 4,523–5,026 | 3,792–5,392 |
+
+- Compiled, ours takes about half as long from 32,000 dots on. 200 µs or 1 ms between frames
+  changes nothing there (51 to 57). It does for 8,000, which then take 30 to 35, as long as
+  on one thread: that win is only of threads that are still awake.
+- Interpreted, with as many threads they are about level: on a quiet machine Rive's six were up
+  to 12% ahead at 128,000 dots, on a busy one ours were.
+- An empty call of Rive's is 4.7 to 5.6 µs here on 6 or 8 threads, and 0.7 on 2, the middle of
+  300 times 1,000 in a row. Ours is 4 to 5 with 8 jobs, and 12 to 15 with the 32 that `parallel`
+  makes.
+- Rive in an app, at 60 frames a second, was not measured.
+- Rive also has work that outlasts a frame, workers and audio on threads, and stages within
+  a call. This has none of them.
+
+### What changed the numbers
+
+- Workers that look for another round before they sleep do so by the clock, for 20 µs. By
+  count it was 0.4 ms in WebKit, where one look takes 0.2 µs, and as long for the smallest
+  round: they kept the cores from the workers that still had a job. 32,000 dots went from
+  715 to 87 µs. Natively it is the same as the count was, on this machine.
+- Six threads or eight, on this machine with six fast cores: mixed. On wasmtime six are faster,
+  102 µs against 137 for 128,000 dots back to back, and 120 against 148 with 1 ms between. On
+  WAMR eight often are, and in frames of an app the two are about level. It stays at eight until
+  phones are measured, which have fewer fast cores. Rive natively takes no more than those.
+- Not done, as it was only tried: to give each thread a share of the jobs of its own, and have
+  it take of the others' after. An empty round of 32 jobs is then 3 to 4 µs and not 12 to 15,
+  as threads no longer all write one number, for which each waits 0.45 µs a job. It shows in
+  small rounds back to back: 2,000 dots 10 → 5 µs. With 30 µs or 1 ms between them nothing is
+  gained on 6 threads, and 8 are often slower: 123 → 154 µs for 128,000 dots, 32 → 35 for 8,000.
+  It was not put under stress either.
+- Tried and worse: to wake one thread, which wakes the next, and not all at once. 8 µs of work
+  then takes 18 µs and not 22, but 130 µs of work 67 and not 51.
+- What is left is that threads which sleep take some 20 µs to wake. Work of less than 30 µs is
+  slower with jobs if there was a pause before it.
+- Giving the threads the priority of the one that asks changed nothing that repeats, so they
+  do not get it. It may matter on iOS, where a script may be run by a thread of high priority.
+- What the player answers a script is two numbers in registers again. As a larger value it
+  made `rect` 5% slower for every script.
+
+## Engines
+
+The same linked scripts, with a host that only reads the tape. Best of many runs
+of five frames. The size is what the engine adds to an arm64 macOS library, with
+LTO, one codegen unit and `opt-level = "s"`; WAMR's is with C's `-O3`.
+
+| Engine                         | Move 2,000 | 10k particles, scalar | with SIMD | Load   | Adds     | xz       |
+| ------------------------------ | ---------- | --------------------- | --------- | ------ | -------- | -------- |
+| JavaScriptCore, macOS          | 5.8 µs     | 48 µs                 | 9.6 µs    | 1–9 ms | 0        | 0        |
+| wasmtime, signal handlers      | 5.9 µs     | 48 µs                 | 14.0 µs   | 24 ms  | 3,995 KB | 1,179 KB |
+| wasmtime, no signal handlers   | 8.9 µs     | 57 µs                 | 13.8 µs   | 42 ms  | 3,995 KB | 1,179 KB |
+| wasmtime, Winch                | 13.2 µs    | 168 µs                | 33.5 µs   | 6 ms   | 3,730 KB | 1,168 KB |
+| Silverfir 0.7.0, JIT           | 8.8 µs     | 67 µs                 | fails     | 18 ms  | 1,109 KB | 393 KB   |
+| Silverfir 0.7.0, interpreter   | 34 µs      | 569 µs                | refused   | 1–2 ms | 810 KB   | 155 KB   |
+| wasmi 2.0.6                    | 50 µs      | 613 µs                | 290 µs    | 1–2 ms | 982 KB   | 241 KB   |
+| WAMR e2666d7, fast interpreter | 71 µs      | 984 µs                | 1,202 µs  | 1–4 ms | 217 KB   | 62 KB    |
+| WAMR 2.4.5, Rive's patches     | 52 µs      | 657 µs                | 180 µs    | 1.0 ms |          |          |
+| the same and `dotlottie.patch` | 31 µs      | 556 µs                | 156 µs    | 1.2 ms | 200 KB   |          |
+| JavaScriptCore, JIT off        | 200 µs     | 1,885 µs              | 657 µs    | 2–6 ms | 0        | 0        |
+
+- JavaScriptCore's frames leave out reading the tape.
+- Silverfir's JIT answers wrongly for `pmin` and `pmax` on arm64 when the result
+  takes the second operand's register: 6 of 1,279 cases that were compared with
+  V8, all of them these. A vector it spills goes to a table that only grows, and
+  the guest fails there with "invalid v128 raw value".
+- Silverfir's interpreter allocates once a frame and four times a call out.
+
+Silverfir's interpreter was what iOS had, until WAMR was patched. In
+microseconds, the middle of three runs of the benchmark, the two by turns:
+
+|                   | Silverfir | WAMR   |
+| ----------------- | --------- | ------ |
+| `move`            | 55.0      | 50.9   |
+| `transform`       | 71.6      | 58.5   |
+| `still`           | 40.9      | 35.2   |
+| `rect`            | 92.4      | 67.0   |
+| `path`            | 175       | 121    |
+| Particles, scalar | 577       | 560    |
+| Particles, SIMD   | refused   | 157    |
+| `frame/script`    | 291       | 284    |
+| `load`            | 1,256     | 1,540  |
+| `runaway/endless` | 93,677    | 53,271 |
+
+## Android
+
+A Galaxy S23 (Snapdragon 8 Gen 2), on its fastest core, by Wi-Fi and not charging. The
+better of two runs, which differ by up to 1.6 times: the phone was warm and changes its
+clock. So these are to compare the engines by, and not to a few percent.
+
+| Microseconds, 2,000 nodes | WAMR   | wasmtime |
+| ------------------------- | ------ | -------- |
+| `idle`                    | 0.18   | 0.08     |
+| `move`                    | 53.0   | 35.5     |
+| `transform`               | 62.8   | 51.9     |
+| `still`                   | 49.9   | 17.6     |
+| `rect`                    | 61.2   | 57.4     |
+| `path`                    | 98.0   | 85.3     |
+| `native-move`             | 15.2   | 19.8     |
+| `outline`                 | 199    | 171      |
+| `fill-gradient`           | 89.9   | 60.1     |
+| `opacity`                 | 51.4   | 19.5     |
+| `contains`                | 209    | 168      |
+| `frame/script`, drawn     | 354    | 288      |
+| `frame/native`, drawn     | 271    | 276      |
+| 10,000 particles, scalar  | 501    | 67.8     |
+| 10,000 particles, SIMD    | 153    | 17.2     |
+| `load`                    | 2,330  | 127,840  |
+| `runaway/endless`         | 57,056 | 39,808   |
+
+- wasmtime is 1.1 to 2.8 times as fast at calls and 7 to 9 times at maths. It takes 0.13 s
+  to load a script of 50 KB, against 2 ms. It compiles,
+  so it needs memory that is made executable while the app runs, which Google Play's
+  policy does not speak of for a script that was downloaded.
+- A whole frame, script and drawing, is 1.31x of native on WAMR and **misses** 1.2x, and
+  1.04x on wasmtime.
+- The arm64 library as `make android-aarch64` builds it, stripped, is 2.1 MB without
+  scripts. With them it is 2.5 MB on WAMR (0.2 MB more when zipped) and 10.2 MB on wasmtime
+  (3.0 MB more). Built whole for size, with LTO, that is still 6.6 MB. So Android has WAMR,
+  and wasmtime for who asks for it: `ANDROID_SCRIPT_ENGINE=wasmtime`.
+- On 32 bits there is no engine, and the build says so. wasmtime would build there, and
+  interpret, at the same size.
+- On a middle core WAMR takes 126 µs for `move`, and wasmtime 58.
+- Measured before the last four interfaces and the effects were there. Those are to be run
+  with the phone awake: asleep, it turns its fastest core off and halves the clock.
+
+## Not measured yet
+
+iOS, the effects on Android, and Rive on web.

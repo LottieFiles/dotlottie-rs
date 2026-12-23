@@ -19,6 +19,7 @@ include = [
     "/deps/thorvg/LICENSE",
     "/deps/thorvg/inc/**",
     "/deps/thorvg/src/**",
+    "/deps/wamr/**",
 ]
 
 [package.metadata.docs.rs]
@@ -47,6 +48,10 @@ tvg-threads = []
 tvg-simd = []
 tracking_allocator = []
 dotlottie = ["dep:miniz_oxide"]
+# Scripts: WebAssembly built against wit/script.wit. With wasmtime it needs Rust 1.97.
+script = ["tvg", "dep:wasmtime"]
+# What the script benches reach into. Not for apps.
+script-bench = ["script"]
 state-machines = ["dotlottie"]
 theming = ["dotlottie"]
 wasm-bindgen-api = ["dep:console_error_panic_hook"]
@@ -70,6 +75,10 @@ ndk-context = { version = "0.1", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rodio = { version = "0.23", optional = true, default-features = false, features = ["playback", "mp3"] }
+
+# As `src/script/runtime/mod.rs` picks it.
+[target.'cfg(all(not(any(target_arch = "wasm32", script_wamr)), any(not(any(target_vendor = "apple", target_os = "android")), all(any(target_os = "macos", target_os = "android"), script_wasmtime))))'.dependencies]
+wasmtime = { version = "50.0.4", optional = true, default-features = false, features = ["cranelift", "runtime", "std", "threads"] }
 
 [target.wasm32-unknown-unknown.dependencies]
 wasm-bindgen = "0.2.130"
@@ -109,6 +118,8 @@ winit = "0.30"
 glutin = "0.32"
 glutin-winit = "0.5"
 gl = "0.14"
+wat = "1"
+wit-parser = "0.264"
 
 [[example]]
 name = "opengl"
@@ -129,3 +140,15 @@ required-features = ["state-machines"]
 [[bench]]
 name = "benchmarks"
 harness = false
+
+[[bench]]
+name = "script"
+harness = false
+required-features = ["script-bench"]
+
+[[test]]
+name = "script"
+required-features = ["script-bench"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(script_wamr)", "cfg(script_wasmtime)"] }

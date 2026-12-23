@@ -9,7 +9,11 @@ mod fallback_font;
 
 #[cfg(feature = "tvg")]
 mod thorvg;
+#[cfg(feature = "script")]
+pub(crate) use thorvg::{tvg, AssetHook};
 
+#[cfg(feature = "script")]
+pub use backend::Overlay;
 pub(crate) use backend::Point;
 pub use backend::{
     Animation, AssetResolver, ColorSpace, Drawable, GlContext, GlDisplay, GlSurface, Marker,
@@ -190,6 +194,18 @@ pub trait LottieRenderer {
 
     fn updated(&self) -> bool;
 
+    /// Draws `overlay` over the animation from now on, whichever animation that
+    /// is, or no longer draws one.
+    ///
+    /// # Safety
+    /// The paint must stay alive until it is replaced.
+    #[cfg(feature = "script")]
+    unsafe fn set_overlay(&mut self, overlay: Option<Overlay>) -> Result<(), Error>;
+
+    /// Has the next render draw, though the animation did not change.
+    #[cfg(feature = "script")]
+    fn invalidate(&mut self);
+
     fn tween_to(&mut self, to: f32) -> Result<(), Error>;
 
     fn tween_go(&mut self, progress: f32) -> Result<(), Error>;
@@ -233,6 +249,8 @@ impl dyn LottieRenderer {
             slot_json_buffer: Vec::with_capacity(512),
             slot_values: BTreeMap::new(),
             default_slots: BTreeMap::new(),
+            #[cfg(feature = "script")]
+            overlay: None,
         })
     }
 }
@@ -260,6 +278,8 @@ struct LottieRendererImpl<R: Renderer> {
     /// Maps slot_id -> SlotType for value retrieval (get operations)
     slot_values: BTreeMap<String, SlotType>,
     default_slots: BTreeMap<String, SlotType>,
+    #[cfg(feature = "script")]
+    overlay: Option<Overlay>,
 }
 
 impl<R: Renderer> LottieRendererImpl<R> {
@@ -268,6 +288,8 @@ impl<R: Renderer> LottieRendererImpl<R> {
             self.renderer.clear().map_err(into_lottie::<R>)?;
             self.animation = None;
             self.background_shape = None;
+            #[cfg(feature = "script")]
+            self.push_overlay()?;
         }
         self.current_frame = 0.0;
         self.updated = false;
@@ -381,7 +403,25 @@ impl<R: Renderer> LottieRendererImpl<R> {
             .push(Drawable::Animation(animation))
             .map_err(into_lottie::<R>)?;
 
+        // Again last: over what was just added.
+        #[cfg(feature = "script")]
+        if let Some(overlay) = self.overlay {
+            self.renderer.remove(overlay).map_err(into_lottie::<R>)?;
+            self.push_overlay()?;
+        }
+
         Ok(())
+    }
+
+    #[cfg(feature = "script")]
+    fn push_overlay(&mut self) -> Result<(), Error> {
+        match self.overlay {
+            Some(overlay) => self
+                .renderer
+                .push(Drawable::Overlay(overlay))
+                .map_err(into_lottie::<R>),
+            None => Ok(()),
+        }
     }
 
     #[inline]
@@ -836,6 +876,26 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
             .map_err(into_lottie::<R>)
     }
 
+    #[cfg(feature = "script")]
+    unsafe fn set_overlay(&mut self, overlay: Option<Overlay>) -> Result<(), Error> {
+        if let Some(before) = self.overlay.take() {
+            self.renderer.remove(before).map_err(into_lottie::<R>)?;
+        }
+        self.overlay = overlay;
+        if let Err(error) = self.push_overlay() {
+            self.overlay = None;
+            return Err(error);
+        }
+        self.updated = true;
+
+        Ok(())
+    }
+
+    #[cfg(feature = "script")]
+    fn invalidate(&mut self) {
+        self.updated = true;
+    }
+
     fn updated(&self) -> bool {
         self.updated || (self.slots_dirty && self.animation.is_some())
     }
@@ -916,7 +976,7 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
     }
 }
 
-fn multiply_matrices(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
+pub(crate) fn multiply_matrices(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
     [
         a[0] * b[0] + a[1] * b[3] + a[2] * b[6], // e11
         a[0] * b[1] + a[1] * b[4] + a[2] * b[7], // e12

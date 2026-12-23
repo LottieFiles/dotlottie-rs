@@ -1,0 +1,21 @@
+# The scripts the benches and tests run. Built by `benches/script/guest.rs`.
+[package]
+name = "script-guest"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+dotlottie-script = { path = "../../../../dotlottie-script/rust" }
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]

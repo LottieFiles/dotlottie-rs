@@ -177,6 +177,49 @@ fn a_job_that_does_not_return_is_stopped() {
     assert_eq!(ran, Err(ScriptError::OutOfFuel));
 }
 
+/// One of the jobs is done on the player's thread, on top of what `update` has of its stack.
+#[test]
+fn a_job_deep_in_an_update_fits_on_a_small_thread() {
+    const ENDLESS: u32 = u32::MAX;
+
+    // Each goes so many calls deep, and says how deep it is by then.
+    let deep = |name: &str, at: u32, to: u32, then: &str| {
+        let kept = "(f64.convert_i32_u (local.get $n)) ".repeat(64);
+        let used = "(f64.add) ".repeat(63);
+        format!(
+            "(func ${name} (param $n i32) (result f64) (i32.store (i32.const {at}) (local.get $n))
+                (if (i32.eq (local.get $n) (i32.const {to})) (then {then} (return (f64.const 0))))
+                {kept} (call ${name} (i32.add (local.get $n) (i32.const 1))) {used} f64.add)"
+        )
+    };
+    let wasm = |update: u32, job: u32| {
+        let update = deep("update", AT, update, "(call $run (i32.const 1))");
+        let more = update + &deep("job", AT + 4, job, "");
+        let [job, update] =
+            ["job", "update"].map(|of| format!("(drop (call ${of} (i32.const 1)))"));
+        script(&more, &job, &update)
+    };
+    let _player = player();
+    let deepest = |update, job| {
+        let mut script = load(&wasm(update, job)).unwrap();
+        let ran = script.update(0.0);
+        assert!(
+            matches!(ran, Err(ScriptError::Trap(_) | ScriptError::Refused(_))),
+            "{ran:?}"
+        );
+        [AT, AT + 4].map(|at| script.vm.read(at))
+    };
+    let [update, _] = deepest(ENDLESS, 1);
+    let [_, job] = deepest(1, ENDLESS);
+    assert!(update > 50 && job > 50, "{update} {job}");
+    std::thread::scope(|scope| {
+        let small = std::thread::Builder::new().stack_size(384 << 10);
+        let run = || load(&wasm(update - 1, job - 1)).unwrap().update(0.0);
+        let ran = small.spawn_scoped(scope, run).unwrap().join().unwrap();
+        assert!(ran.is_ok(), "{ran:?}");
+    });
+}
+
 #[test]
 fn jobs_need_a_job_and_a_stack() {
     let module = |more: &str| {

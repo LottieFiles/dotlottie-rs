@@ -26,7 +26,8 @@ pub(crate) const CHECKS_ACCESS: bool = false;
 
 /// Bytes of the stack a script's calls have. That of a thread is 512 KB on macOS, but for
 /// the first, and what the player does for the script is to fit too: 256 groups in each
-/// other take ThorVG some 90 KB. One that takes more is stopped, and not the app.
+/// other take ThorVG some 90 KB. One that takes more is stopped, and not the app. One that
+/// has jobs has half of it, and a job the other half: that thread does some of them too.
 const MAX_STACK: usize = 256 << 10;
 
 pub(crate) fn sharing() -> Sharing {
@@ -228,13 +229,14 @@ impl Vm {
     /// Compiles and instantiates a linked module. None of it has run.
     pub(crate) fn new(linked: &Script, host: Host) -> Result<Self, ScriptError> {
         let mut config = Config::new();
+        let has_jobs = linked.jobs.is_some();
         // No handler of signals is installed: an app's crash reporter has its
         // own. Every access is compared with the memory's end instead.
         config
             .signals_based_traps(false)
             .macos_use_mach_ports(false)
-            .max_wasm_stack(MAX_STACK)
-            .shared_memory(linked.jobs.is_some());
+            .max_wasm_stack(if has_jobs { MAX_STACK / 2 } else { MAX_STACK })
+            .shared_memory(has_jobs);
         let engine = Engine::new(&config).map_err(uncompiled)?;
         let module = Module::new(&engine, &linked.code).map_err(uncompiled)?;
         let data = Data {

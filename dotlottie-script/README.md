@@ -8,10 +8,10 @@ platform. It has no access to anything else.
 what each function does. Anything that compiles to WebAssembly can call it. What is here
 makes that easier:
 
-| Folder  | For       | Examples                                                                                                                                                                                                               |
-| ------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rust/` | Rust      | [`fire`](rust/examples/fire.rs), [`explosion`](rust/examples/explosion.rs), [`light`](rust/examples/light.rs), [`lava`](rust/examples/lava.rs), [`paint`](rust/examples/paint.rs), [`chimes`](rust/examples/chimes.rs) |
-| `c/`    | C and C++ | [`snow`](c/examples/snow.c)                                                                                                                                                                                            |
+| Folder  | For       | Examples                                                                                                                                                                                                                                                  |
+| ------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rust/` | Rust      | [`fire`](rust/examples/fire.rs), [`explosion`](rust/examples/explosion.rs), [`light`](rust/examples/light.rs), [`lava`](rust/examples/lava.rs), [`paint`](rust/examples/paint.rs), [`chimes`](rust/examples/chimes.rs), [`chart`](rust/examples/chart.rs) |
+| `c/`    | C and C++ | [`snow`](c/examples/snow.c)                                                                                                                                                                                                                               |
 
 `make script-examples` at the root of the repository compiles all of them into
 `release/script-examples`.
@@ -48,9 +48,49 @@ With `crate-type = ["cdylib"]` in its `Cargo.toml`:
 
     RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --release --target wasm32-unknown-unknown
 
-### Input
+### Inputs
 
-There are two ways to it, and a script may use both. What is so right now, asked for once a
+What an app and a script share are the script's inputs: a score, a color, the points of a
+chart. The manifest lists them (see [below](#inputs-of-a-script)), so an editor can offer
+them without knowing the script. There is one list, and both sides read it and set it:
+
+```rust
+struct Game { speed: NumberInput, score: NumberInput, over: TriggerInput }
+
+// In `init`, once. None if the manifest has none of that id and kind.
+let speed = NumberInput::find("speed").unwrap();
+
+// In `update`:
+self.x += self.speed.get() * delta;
+if self.has_hit { self.score.set(self.score.get() + 10.0); }
+if self.has_lost { self.over.fire(); }
+```
+
+| Kind      | In Rust        | What it is                                                              |
+| --------- | -------------- | ----------------------------------------------------------------------- |
+| `number`  | `NumberInput`  | `f32`                                                                   |
+| `boolean` | `BooleanInput` | `bool`                                                                  |
+| `color`   | `ColorInput`   | `Rgba`                                                                  |
+| `choice`  | `ChoiceInput`  | `u32`: the `value` of one of the options                                |
+| `text`    | `TextInput`    | `String`                                                                |
+| `numbers` | `NumbersInput` | `Vec<f32>`: a list, such as the points of a chart                       |
+| `trigger` | `TriggerInput` | Has no value. It happens: `fire()`, and `fired()` says how often it did |
+
+`changed()` says whether the app set it since the last `update`. A text and a list are
+copied when they are asked for, so ask only then:
+
+```rust
+if self.points.changed() { self.draw(&self.points.get()); }
+```
+
+What the app set before the script starts is there in its `init`. That is how a game goes on
+from where it was: `readonly` inputs are the script's to set, but for that.
+[`chart`](rust/examples/chart.rs) has inputs of most kinds. A job (`parallel`) can read those
+that are no text or list, and set none.
+
+### Pointer and keys
+
+There are two ways to them, and a script may use both. What is so right now, asked for once a
 frame:
 
 ```rust
@@ -127,8 +167,12 @@ isolated.
 
     clang --target=wasm32 -O3 -msimd128 -mbulk-memory -nostdlib -Wl,--no-entry -o snow.wasm snow.c
 
-Input is read by `dl_device_event_at`, one event after the other. What is held is for the
-script to keep.
+The pointer and the keys are read by `dl_device_event_at`, one event after the other. What
+is held is for the script to keep.
+
+Inputs are found by `dl_inputs_find`. A script that reads a text or a list has to say where
+they go, once and outside of all functions: `DL_ROOM(4096)`, for up to 4,096 bytes. Each that
+is read writes over the last.
 
 With jobs (`DL_JOB` and `dl_jobs_run`), add `-Wl,--export=__stack_pointer`.
 
@@ -153,6 +197,29 @@ fonts (`f/`) and sounds (`u/`) that they load by name:
   "initial": { "script": "game" }
 }
 ```
+
+<a id="inputs-of-a-script"></a>The inputs of a script are listed with it:
+
+```json
+{
+  "id": "game", "width": 800, "height": 600,
+  "inputs": [
+    { "id": "speed", "type": "number", "name": "Speed", "value": 200, "min": 0, "max": 500, "step": 10 },
+    { "id": "sky", "type": "color", "value": "#87CEEB" },
+    { "id": "level", "type": "choice", "value": 1,
+      "options": [{ "value": 0, "name": "Easy" }, { "value": 1, "name": "Hard" }] },
+    { "id": "player", "type": "text", "value": "Ada", "maxLength": 12 },
+    { "id": "restart", "type": "trigger" },
+    { "id": "score", "type": "number", "readonly": true }
+  ]
+}
+```
+
+`id` and `type` have to be there. `value` is what it starts as; without one that is 0, `false`,
+black, the first option or nothing. `name`, `description`, `group`, `unit`, `min`, `max`,
+`step` and `maxLength` are for whoever builds controls for them: the player holds nobody to
+them. One that is `readonly` is only for the script to set while it runs, so it needs no
+control. There are up to 256. One that is wrong is left out, and the script does not find it.
 
 `initial` is what starts when the file is loaded:
 
@@ -186,6 +253,9 @@ To pack one, from the folder it is in:
 | `player.is_script_running()`                   | `dotlottie_is_script_running(player)`                      | `player.is_script_running()`              |
 | `player.script_error()`                        | `dotlottie_get_script_error(player, …)`                    | `player.script_error()`                   |
 | `player.script_input(&event)`                  | `dotlottie_script_input(player, events, count)`            | `player.script_input(kind, …)`            |
+| `player.set_script_value(c"speed", value)`     | `dotlottie_set_script_value(player, "speed", &value)`      | `player.set_script_number("speed", 200)`  |
+| `player.script_value(c"score")`                | `dotlottie_get_script_value(player, "score", &value)`      | `player.script_value("score")`            |
+| `player.poll_script_value()`                   | `dotlottie_poll_script_value(player, &id, &value)`         | `player.poll_script_value()`              |
 
 The player has to be built with the feature `script`, and to be given its canvas before a
 file is loaded. A `.lottie` then starts the script that its `initial` names. An app that
@@ -209,9 +279,30 @@ Pausing the animation pauses neither the script nor its sounds. On the web a pla
 given what plays them (`player.set_script_audio`), which `dotlottie-web` does, and a page
 makes no sound before somebody touches it.
 
-A script hears only what the app hands it with `script_input`, before the `tick` that is to
-see it. Places are pixels of the canvas, from its top left, and the player finds where on
-the stage that is. On a page, [`web/input.js`](web/input.js) does all of it:
+The inputs of the script that runs are set and read by their ids. The script has what is set
+in the next `tick`, and after that the app asks what the script did, until there is no more:
+
+```js
+player.set_script_number("speed", 250);
+player.fire_script_trigger("restart");
+player.tick(delta);
+for (let one; (one = player.poll_script_value()); ) console.log(one.id, one.value);
+```
+
+- An input is heard of once, as it is by then, however often it was set. Triggers come last,
+  with how often they were fired.
+- What is set while no script runs is kept for the next that starts, which has it in `init`.
+  So a saved game is set first, and the file loaded then. If another script still runs, unload
+  it before: else it is that one's inputs that are set, and those it does not have are refused.
+- On a page there is a function for each kind (`set_script_number`, `_boolean`, `_color`,
+  `_choice`, `_text`, `_numbers`), and handing over an id takes longer than all the rest. For
+  hundreds of numbers a frame, take `script_value_index` once and use `set_script_number_at`,
+  or make them one input that is a list.
+- One from `load_script_data` has no manifest, so it has no inputs.
+
+A script hears of the pointer and the keys only what the app hands it with `script_input`,
+before the `tick` that is to see it. Places are pixels of the canvas, from its top left, and
+the player finds where on the stage that is. On a page, [`web/input.js`](web/input.js) does all of it:
 
 ```js
 import { listen } from "./input.js";
@@ -231,6 +322,8 @@ scroll by what is done on the canvas.
   nanoseconds. Asking (`bounds`, `contains`, `pick`, `measure`, `frame`) has the player do
   all that was written down first, and answer: about a tenth of a microsecond natively,
   and one on the web. `measure` and `line-count` lay the text out, which takes three more.
+- Reading an input costs what reading a variable does, but for a text or a list. A chart of
+  10,000 points is one input that is a list, and not 10,000 numbers.
 - Make nodes in `init` and hide those that are not needed, rather than make and drop them
   each frame.
 - Work of a quarter of a millisecond or more is faster on every core (`parallel`;

@@ -203,11 +203,11 @@ function check(core, scripts, effects, { lottie, lottieFile, chartFile }, hashes
   expect("hears it once", heard() === "");
   expect("has none of an input there is not", file.script_value("none") === undefined);
 
-  const dashboard = core.ScriptBridge.with_inputs(simd, DASHBOARD, 256);
-  expect("sets what the app does not hear of", dashboard.run_with_inputs(3, 256, 0) === 0);
+  const dashboard = core.ScriptBridge.with_inputs(simd, DASHBOARD, 200);
+  expect("sets what the app does not hear of", dashboard.run_with_inputs(3, 200, 0) === 0);
   dashboard.free();
-  const sets = core.ScriptBridge.with_inputs(simd, INPUT_SET, 256);
-  expect("hears of all", sets.run_with_inputs(3, 0, 0) === 3 * 256);
+  const sets = core.ScriptBridge.with_inputs(simd, INPUT_SET, 200);
+  expect("hears of all", sets.run_with_inputs(3, 0, 0) === 3 * 200);
   sets.free();
 
   file.free();
@@ -283,8 +283,8 @@ function measure(core, { scalar, simd }, effects, each) {
     ["get", INPUT_GET, 2000, 0, 0],
     ["own", INPUT_OWN, 2000, 0, 0],
     ["set", INPUT_SET, 2000, 0, 0],
-    ["app-sets/256", IDLE, 1, 256, 0],
-    ["dashboard", DASHBOARD, 256, 256, 0],
+    ["app-sets/200", IDLE, 1, 200, 0],
+    ["dashboard", DASHBOARD, 200, 200, 0],
     ["charts/10000", CHARTS, 10000, 0, 10000],
     ["charts-own/10000", CHARTS_OWN, 10000, 0, 0],
   ]) {

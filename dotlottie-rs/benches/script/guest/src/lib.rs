@@ -399,7 +399,7 @@ fn recurse(node: &Node, verbs: &[u8], points: &[f32], depth: u32) -> u32 {
 
 /// What the bench lists for the script: numbers by the name `n0` and on, lists by `l0`.
 fn numbers() -> Vec<NumberInput> {
-    let found = (0..256).map(|nth| NumberInput::find(&format!("n{nth}")));
+    let found = (0..200).map(|nth| NumberInput::find(&format!("n{nth}")));
     found.map(Option::unwrap).collect()
 }
 
@@ -465,9 +465,9 @@ impl Guest for Script {
                 Scene::Sounding
             }
             90 => Scene::Input(numbers(), count),
-            91 => Scene::InputOwn(vec![1.0; 256], count),
+            91 => Scene::InputOwn(vec![1.0; 200], count),
             92 => Scene::InputSet(numbers(), count),
-            93 => Scene::Dashboard(numbers().into_iter().zip(squares(256)).collect()),
+            93 => Scene::Dashboard(numbers().into_iter().zip(squares(200)).collect()),
             94 => {
                 let lists = (0..CHARTS).map(|nth| NumbersInput::find(&format!("l{nth}")));
                 let lists = lists.map(Option::unwrap).zip(lines()).collect();

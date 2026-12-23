@@ -127,7 +127,7 @@ impl Bridge {
                 Some(nth) => (format!("l{nth}"), InputValue::Numbers(&[])),
             };
             let id = std::ffi::CString::new(id).unwrap_or_default();
-            inputs.add(&id, value, false);
+            assert!(inputs.add(&id, value, false), "{id:?} is one too many");
         }
         let (assets, output) = (Assets::default(), crate::sound::Output::new(0.0));
         let size = [width, height];
@@ -140,7 +140,7 @@ impl Bridge {
         })
     }
 
-    pub const NUMBERS: u32 = 256;
+    pub const NUMBERS: u32 = 200;
     pub const LISTS: u32 = 10;
 
     /// Sets the first `count` numbers as an app does, each to another than it was.

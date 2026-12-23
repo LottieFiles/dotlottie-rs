@@ -180,12 +180,12 @@ fn inputs(c: &mut Criterion) {
     ] {
         frames(name, scene, COUNT as u32, &|_| {});
     }
-    for count in [0, 1, 8, 64, 256] {
+    for count in [0, 1, 8, 64, 200] {
         let name = format!("app-sets/{count}");
         frames(&name, guest::IDLE, 1, &|bridge| bridge.set_numbers(count));
     }
-    frames("dashboard", guest::DASHBOARD, 256, &|bridge| {
-        bridge.set_numbers(256);
+    frames("dashboard", guest::DASHBOARD, 200, &|bridge| {
+        bridge.set_numbers(200);
     });
     for count in [1_000, 10_000, 100_000] {
         let name = |of| format!("{of}/{count}");

@@ -77,7 +77,11 @@ impl Manifest {
                 themes: opt(a.get("themes"), |t| {
                     array_of(t, |s| s.as_str().map(str::to_owned))
                 })?,
-                background: a.opt_str_field("background")?,
+                // The spec asks for a u32 color, dotlottie-js writes a string.
+                background: opt(a.get("background"), |b| match b.as_u32() {
+                    Some(color) => Some(color.to_string()),
+                    None => b.as_str().map(str::to_owned),
+                })?,
                 initial_theme: a.opt_str_field("initialTheme")?,
             })
         })?;
@@ -193,6 +197,18 @@ mod tests {
             m.to_json(),
             r##"{"version":null,"generator":null,"initial":null,"animations":[{"id":"a","name":null,"themes":null,"background":null,"initialTheme":null}],"themes":null,"stateMachines":null}"##
         );
+    }
+
+    #[test]
+    fn background_can_be_a_number_or_a_string() {
+        let background = |json: &str| {
+            let manifest = format!(r##"{{"animations":[{{"id":"a","background":{json}}}]}}"##);
+            Manifest::from_json(&manifest).map(|m| m.animations[0].background.clone())
+        };
+        assert_eq!(background("4126537471"), Some(Some("4126537471".into())));
+        assert_eq!(background(r##""#fff""##), Some(Some("#fff".into())));
+        assert_eq!(background("null"), Some(None));
+        assert_eq!(background("true"), None);
     }
 
     #[test]

@@ -25,7 +25,7 @@ here on the Mac.
 | Endless loop, stopped after                  | 73 ms     | 463 ms        | 13 ms    | 41 ms    | 36 ms    | stopped        |
 | Endless long paths, stopped after            | 53 ms     |               | 56 ms    | 63 ms    | 56 ms    | stopped        |
 | The three effects against native Rust        | ≤ 1.06x   |               |          |          |          | ≤ 1.2x         |
-| Added to the player                          | no engine | no engine     | 172 KB   | 172 KB   | 172 KB   | web ≤ 220 KB   |
+| Added to the player                          | no engine | no engine     | 177 KB   | 177 KB   | 177 KB   | web ≤ 220 KB   |
 
 Those in bold miss. 25 ns on web is for now.
 
@@ -43,9 +43,9 @@ Those in bold miss. 25 ns on web is for now.
   is about 8,000 KB on Android and misses. WAMR is 200 KB. All that scripts add to an arm64
   iOS library, stripped, is 346 KB, or 117 KB with xz.
 - No slower than Rive on web: not measured, see below.
-- Added to the web player: 172 KB of WebAssembly (55 KB with brotli) and 17 KB of
-  JavaScript (2.5 KB), with all eight interfaces and jobs. Without jobs it was 151 KB (47)
-  and 9 KB (1.4). The player here is the build without
+- Added to the web player: 177 KB of WebAssembly (56 KB with brotli) and 18 KB of
+  JavaScript (3 KB), with all eight interfaces, jobs and input. Without input it was 172 KB
+  (55) and 17 KB (2.5), and without jobs either 151 KB (47) and 9 KB (1.4). The player here is the build without
   SIMD, the scripts are with it. It was 184 KB until the small functions that write a
   linked module were kept as one of each, and not copied to wherever they are called.
 
@@ -481,6 +481,29 @@ Interpreted: both by a patched WAMR, two to four runs.
   do not get it. It may matter on iOS, where a script may be run by a thread of high priority.
 - What the player answers a script is two numbers in registers again. As a larger value it
   made `rect` 5% slower for every script.
+
+## Input
+
+What happened since the last frame is put in the script's memory at once, as rows of 32 bytes,
+and reading a row is no call to the player. Nanoseconds a frame, with as many moves of the
+pointer in it, from handing them to the player to the end of `update`:
+
+|                                         | macOS | Chromium | Firefox | WebKit | wasmtime | WAMR  |
+| --------------------------------------- | ----- | -------- | ------- | ------ | -------- | ----- |
+| none, in a script that asks for input   | 201   | 163      | 93      | 86     | 57       | 224   |
+| 1, read, and a node put there           | 438   | 579      | 458     | 435    | 91       | 281   |
+| 8                                       | 503   | 671      | 595     | 519    | 174      | 488   |
+| 64                                      | 1,051 | 1,373    | 1,648   | 1,251  | 812      | 2,080 |
+| 1, for `pointer()` and `key_down()`     | 411   | 371      | 278     | 252    | 91       | 321   |
+| 64, for the same                        | 1,885 | 1,486    | 1,770   | 1,312  | 1,431    | 4,572 |
+| one `event-at`                          | 2.4   | 2.6      | 3.4     | 2.0    | 4.2      | 24    |
+| one `viewport`                          | 1.5   | 1.6      | 2.9     | 1.4    | 3.0      | 14    |
+
+- Neither handing events over nor reading them allocates, also when there are more than fit.
+- What a page itself does with an event before it calls `script_input` is not in this.
+- The rest is as fast as before: with the same script, `idle` is up to 3.5% slower (1.8 ns on
+  wasmtime), and `move`, `still`, `bounds` and `set-text` differ by less than the runs do. The
+  guest of the benchmarks has grown, which alone makes its `set-text` 7% slower on macOS.
 
 ## Engines
 

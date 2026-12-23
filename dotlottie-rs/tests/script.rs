@@ -4,7 +4,9 @@ use std::{
     sync::OnceLock,
 };
 
-use dotlottie_rs::{script_bench::Bridge, ColorSpace, Fit, Layout, Player, ScriptError};
+use dotlottie_rs::{
+    script_bench::Bridge, ColorSpace, Fit, InputEvent, Layout, Player, ScriptError,
+};
 
 extern crate self as dotlottie_script;
 
@@ -127,6 +129,35 @@ fn a_script_draws_without_an_animation() {
     player.unload_script();
     player.tick(FRAME).unwrap();
     assert!(player.pixels().iter().all(|&pixel| pixel == 0));
+}
+
+/// Both what reads the events and what goes by the SDK, which only follows a pointer that
+/// is down.
+#[test]
+fn a_script_follows_the_pointer() {
+    for (scene, is_held) in [(guest::EVENTS, false), (guest::HELD, true)] {
+        let mut player = player();
+        player.load_script(guest(true), scene, 1.0).unwrap();
+        let mut at = |kind: u8, x: f32, y: f32| {
+            let event = InputEvent {
+                kind,
+                x,
+                y,
+                ..InputEvent::default()
+            };
+            player.script_input(&event).unwrap();
+            player.tick(FRAME).unwrap();
+            assert_eq!(player.script_error(), None);
+            let first = player.pixels().iter().position(|&pixel| pixel != 0);
+            first.map(|at| (at % 200, at / 200))
+        };
+        let moved = at(InputEvent::POINTER_MOVE, 30.0, 40.0);
+        assert_eq!(moved, Some(if is_held { (0, 0) } else { (30, 40) }));
+        assert_eq!(at(InputEvent::POINTER_DOWN, 50.0, 60.0), Some((50, 60)));
+        assert_eq!(at(InputEvent::POINTER_MOVE, 70.0, 20.0), Some((70, 20)));
+        let up = at(InputEvent::POINTER_UP, 90.0, 10.0);
+        assert_eq!(up, Some(if is_held { (70, 20) } else { (90, 10) }));
+    }
 }
 
 #[test]
@@ -380,6 +411,10 @@ fn a_frame_costs_what_it_did() {
         (guest::RECT, "rect", 1000, (1, 1000 * (8 + 28 + 12), 0)),
         (guest::PATH, "path", 1000, (1, 1000 * (16 + 8 + 56), 0)),
         (guest::PARTICLES, "particles", 2000, (1, 2000 * 16, 0)),
+        (guest::EVENTS, "events", 1, (1, 16, 0)),
+        (guest::HELD, "held", 1, (1, 0, 0)),
+        (guest::EVENT_AT, "event-at", 500, (1, 0, 0)),
+        (guest::VIEWPORT, "viewport", 500, (1, 0, 0)),
         (
             guest::CHURN,
             "churn",
@@ -395,12 +430,15 @@ fn a_frame_costs_what_it_did() {
     for (scene, name, count, expected) in scenes.into_iter().chain(each) {
         let mut bridge = Bridge::load(guest(true), scene, count as f32).unwrap();
         for _ in 0..30 {
+            bridge.move_pointer(400);
             bridge.update(0.01).unwrap();
         }
         bridge.take_counts();
         #[cfg(script_wamr)]
         dotlottie_rs::script_bench::engine_allocations();
+        // More than are kept, so some are added up. Only what asks for input has any.
         let allocations = heap::count(|| {
+            bridge.move_pointer(400);
             bridge.update(0.01).unwrap();
         });
         #[cfg(script_wamr)]

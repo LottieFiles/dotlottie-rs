@@ -8,7 +8,7 @@ use wasmtime::{
 
 use crate::scene::Refused;
 use crate::script::{
-    host::{close, drain, open, Host, OUTSIDE},
+    host::{close, drain, open, tell, Host, OUTSIDE},
     link::{
         kept, Script, Sharing, FUEL, JOB, MAX_LANES, PLACE, REFUEL, STACK, STACK_PAGES, UPDATE,
     },
@@ -321,6 +321,21 @@ impl Vm {
         flush(&mut self.store)
             .map(drop)
             .map_err(ScriptError::Refused)
+    }
+
+    /// Puts `words` where the mailbox has input.
+    pub(crate) fn tell(&mut self, words: &[u32]) -> Result<(), ScriptError> {
+        let told = match &self.store.data().memory {
+            None => Err(OUTSIDE),
+            Some(Bytes::Own(memory)) => {
+                let memory = *memory;
+                tell(memory.data_mut(&mut self.store), words)
+            }
+            // SAFETY: no job runs.
+            Some(Bytes::Shared(memory)) => tell(unsafe { all(&mut memory.clone()) }, words),
+        };
+
+        told.map_err(ScriptError::Refused)
     }
 
     /// Runs what is exported as `name`, if anything is, with at most `fuel`,

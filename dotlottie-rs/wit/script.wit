@@ -212,6 +212,43 @@ interface effects {
   tritone: func(n: borrow<node>, shadow: rgba, midtone: rgba, highlight: rgba, blend: f32);
 }
 
+// What people do. Everything since the last `update`, oldest first, is there to be read
+// until the next, as often as wanted.
+interface input {
+  use types.{rect};
+
+  // One thing that happened. What a kind has no use for is 0. Skip a kind that is not
+  // known: there may be more of them later.
+  //
+  //    1 pointer-move
+  //    2 pointer-down      code: 0 the left button or a finger, 1 middle, 2 right
+  //    3 pointer-up        the same
+  //    4 pointer-leave     the mouse left the canvas
+  //    5 pointer-cancel    the system took the finger over, so it was no click
+  //    6 wheel             dx, dy: how far
+  //    7 key-down          code: the key's number on the USB keyboard page, which is
+  //                        the same place on every keyboard: 4 is A, 79 is right
+  //    8 key-up            the same
+  //    9 text              code: the character that was typed
+  //   10 blur              the app lost the focus: nothing is held any more
+  record event {
+    kind: u8,
+    modifiers: u8,                              // bits: 1 shift, 2 control, 4 alt, 8 meta,
+                                                // 16 the key repeats
+    pointer: u16,                               // 0 the mouse, or a finger: from 1 to 16,
+                                                // the same until it is lifted
+    code: u32,                                  // which button, key or character
+    x: f32, y: f32,                             // where the pointer is, on the stage
+    dx: f32, dy: f32,                           // how far it moved or scrolled there
+    pressure: f32,                              // 0 to 1
+    age: f32,                                   // how many seconds before this `update`
+  }
+  event-at: func(index: u32) -> option<event>;  // none after the last
+
+  // The part of the stage that the canvas shows, which can be more than all of it.
+  viewport: func() -> rect;
+}
+
 interface lifecycle {
   use types.{size};
   init: func(stage: size);
@@ -235,6 +272,7 @@ interface work {
 world script {
   import types; import scene; import paint; import shape;
   import text; import picture; import animation; import effects;
+  import input;
   export lifecycle;
 }
 

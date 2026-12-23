@@ -26,6 +26,10 @@ crate-type = ["cdylib"]
 name = "lava"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "paint"
+crate-type = ["cdylib"]
+
 [profile.release]
 codegen-units = 1
 lto = true

@@ -451,6 +451,8 @@ impl Host {
                 | Call::AnimationLoad
                 | Call::AnimationFrame
                 | Call::AnimationIsComplete
+                | Call::InputEventAt
+                | Call::InputViewport
                 | Call::JobsRun => return Err("a call that is not for the tape"),
             }
         }
@@ -598,6 +600,20 @@ pub(crate) fn open(memory: &mut [u8], left: [u8; 4]) {
     let (end, ids) = (TAPE_END as usize, IDS_LEN as usize);
     memory[end..end + 4].fill(0);
     memory[ids..ids + 4].copy_from_slice(&left);
+}
+
+/// Puts what the script is told of input in its mailbox: `memory` is all of its memory.
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn tell(memory: &mut [u8], words: &[u32]) -> Result<(), Refused> {
+    let slots = memory
+        .get_mut(mailbox::INPUT as usize..IDS as usize)
+        .ok_or(OUTSIDE)?;
+    for (slot, word) in slots.as_chunks_mut().0.iter_mut().zip(words) {
+        *slot = word.to_le_bytes();
+    }
+
+    Ok(())
 }
 
 /// The number of an [`Answer`] and its jobs: small enough that the loop of

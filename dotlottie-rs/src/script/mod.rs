@@ -8,6 +8,9 @@ mod contract;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod draw_tests;
 mod host;
+mod input;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod input_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod job_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -21,6 +24,8 @@ mod tests;
 use crate::assets::Assets;
 use crate::scene::Scene;
 use host::Host;
+use input::Input;
+pub use input::InputEvent;
 use runtime::Vm;
 
 /// What a script may spend as it starts: about as many instructions.
@@ -58,33 +63,69 @@ pub enum ScriptError {
 /// A script that was loaded, and its scene.
 pub(crate) struct Script {
     vm: Vm,
+    /// What it is told next, if it asks for input.
+    input: Option<Input>,
     size: [f32; 2],
     /// How its scene was last fitted to the canvas.
     fitted: [f32; 9],
 }
 
 impl Script {
-    /// Checks, links and starts `wasm`, whose stage is `size`.
-    /// Its pictures, fonts and animations are of `assets`.
+    /// [`Self::load_on`] a canvas that shows just the stage.
+    #[cfg(any(test, feature = "script-bench"))]
     pub(crate) fn load(wasm: &[u8], size: [f32; 2], assets: Assets) -> Result<Self, ScriptError> {
+        const PLAIN: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+
+        Self::load_on(wasm, size, assets, &PLAIN, size)
+    }
+
+    /// Checks, links and starts `wasm`, whose stage is `size` and is on the canvas as
+    /// `matrix` says. Its pictures, fonts and animations are of `assets`.
+    pub(crate) fn load_on(
+        wasm: &[u8],
+        size: [f32; 2],
+        assets: Assets,
+        matrix: &[f32; 9],
+        canvas: [f32; 2],
+    ) -> Result<Self, ScriptError> {
         check::check(wasm)?;
         let linked = link::link_for(wasm, runtime::sharing())?;
         let scene = Scene::new(assets).map_err(ScriptError::Refused)?;
-        let mut vm = Vm::new(&linked, Host::new(scene))?;
+        let mut script = Self {
+            vm: Vm::new(&linked, Host::new(scene))?,
+            input: linked.has_input.then(Input::new),
+            size,
+            fitted: [0.0; 9],
+        };
         // Gives it its first ids.
-        vm.drain()?;
+        script.vm.drain()?;
+        script.tell(matrix, canvas)?;
 
         // What the script's language runs of itself comes before its `init`.
         for name in [link::START, link::INITIALIZE] {
-            vm.run(name, &[], START_FUEL)?;
+            script.vm.run(name, &[], START_FUEL)?;
         }
-        vm.run(link::INIT, &size, START_FUEL)?;
+        script.vm.run(link::INIT, &size, START_FUEL)?;
 
-        Ok(Self {
-            vm,
-            size,
-            fitted: [0.0; 9],
-        })
+        Ok(script)
+    }
+
+    /// Keeps an event that is valid for the next [`Self::tell`].
+    pub(crate) fn push(&mut self, event: &InputEvent) {
+        if let Some(input) = &mut self.input {
+            input.push(event);
+        }
+    }
+
+    /// Tells the script of the events since this was last called, and what of its stage
+    /// a canvas of that size shows, on which it is as `matrix` says.
+    pub(crate) fn tell(&mut self, matrix: &[f32; 9], canvas: [f32; 2]) -> Result<(), ScriptError> {
+        let Self { vm, input, .. } = self;
+        let told = input
+            .as_mut()
+            .and_then(|input| input.tell(matrix, canvas, |words| vm.tell(words)));
+
+        told.unwrap_or(Ok(()))
     }
 
     pub(crate) fn size(&self) -> [f32; 2] {

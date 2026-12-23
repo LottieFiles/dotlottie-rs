@@ -13,11 +13,20 @@ pub(crate) const IDS_LEN: u32 = 4;
 /// many `u32`.
 pub(crate) const ANSWER: u32 = 8;
 pub(crate) const MAX_ANSWER: usize = 5;
+/// What the script is told of input: how many events there are, one `u32`, and from
+/// [`EVENTS`] on, the events.
+pub(crate) const INPUT: u32 = 32;
+/// The part of the stage that the canvas shows: four `f32`.
+pub(crate) const VIEWPORT: u32 = INPUT + 4;
+pub(crate) const EVENTS: u32 = INPUT + EVENT_LEN;
+/// Bytes of an event, as the Component Model lays the record out.
+pub(crate) const EVENT_LEN: u32 = 1 << EVENT_SHIFT;
+pub(crate) const EVENT_SHIFT: u32 = 5;
+pub(crate) const MAX_EVENTS: u32 = (IDS - EVENTS) / EVENT_LEN;
 /// Ids of nodes yet to be made, taken from the end.
 pub(crate) const IDS: u32 = 0x2000;
 pub(crate) const MAX_IDS: u32 = 2048;
 /// The calls the script made, in order: the function's index in the contract,
-/// then what it was passed, four bytes each. What is below [`IDS`] and not
-/// named here is kept for input.
+/// then what it was passed, four bytes each.
 pub(crate) const TAPE: u32 = IDS + 4 * MAX_IDS;
 pub(crate) const TAPE_LEN: u32 = SIZE - TAPE;

@@ -24,6 +24,12 @@ pub const WILD: f32 = 16.0;
 pub const SCATTERED: f32 = 17.0;
 /// `MOVE`, written with the Rust SDK.
 pub const SDK: f32 = 80.0;
+/// Moves a node to where the last event was.
+pub const EVENTS: f32 = 81.0;
+pub const EVENT_AT: f32 = 82.0;
+pub const VIEWPORT: f32 = 83.0;
+/// Moves a node with the pointer, by what the SDK keeps of it.
+pub const HELD: f32 = 84.0;
 /// What has every node do one thing, by its name and its scene. `pick` is asked once
 /// for all of them, and from `blur` on the nodes are no shapes.
 pub const EACH: [(&str, f32); 61] = [
@@ -96,7 +102,7 @@ pub const EVERY: f32 = 47.0;
 /// Of what `PARTICLES` with 200 of them asks in 30 frames of 0.016 seconds.
 pub const PARTICLES_HASH: u32 = 1_837_230_663;
 /// The same of `EVERY`.
-pub const EVERY_HASH: u32 = 924_287_553;
+pub const EVERY_HASH: u32 = 1_546_252_697;
 
 /// The guest, with or without SIMD. Where there is no cargo, as on a phone, it is
 /// taken from the folder `SCRIPT_GUESTS` names, as `simd.wasm` or `scalar.wasm`.

@@ -61,7 +61,7 @@ pub use renderer::{
 #[cfg(feature = "tvg")]
 pub use renderer::{TvgAnimation, TvgRenderer, TvgShape};
 #[cfg(feature = "script")]
-pub use script::ScriptError;
+pub use script::{InputEvent, ScriptError};
 #[cfg(feature = "state-machines")]
 pub use state_machine::events::{Event, EventKind, StateMachineEvent, StateMachineInternalEvent};
 #[cfg(feature = "state-machines")]

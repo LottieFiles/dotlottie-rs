@@ -33,10 +33,12 @@ const guest = (name, flags) => {
   return readFile(join(target, "wasm32-unknown-unknown/release/script_guest.wasm"));
 };
 const effects = ["fire", "explosion", "light", "snow", "lava"];
+const wiring = resolve(crate, "../dotlottie-script/web/input.js");
 const examples = resolve(crate, "../release/script-examples");
 const files = {
   "/": Buffer.from('<!doctype html><script type="module" src="/page.js"></script>'),
   "/page.js": await readFile(join(here, "page.js")),
+  "/input.js": await readFile(wiring),
   "/core/dotlottie_rs.js": await readFile(join(core, "dotlottie_rs.js")),
   "/core/dotlottie_rs_bg.wasm": await readFile(join(core, "dotlottie_rs_bg.wasm")),
   "/lottie.json": await readFile(join(crate, "assets/animations/lottie/test.json")),
@@ -71,6 +73,55 @@ const hashes = ["PARTICLES", "EVERY"].map((name) => {
 
 const each = [...source.matchAll(/\("([\w-]+)", (\d+)\.0\)/g)].map(([, name, scene]) => [name, Number(scene)]);
 
+/** What is wrong with what a page hands on of a mouse, a keyboard and a finger. */
+const checkInput = async (page) => {
+  const failed = [];
+  const { mouse, keyboard, touchscreen } = page;
+  const does = async (what, act, expected) => {
+    await act();
+    // A browser may take until the next frame to tell of it.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50))));
+    const told = await page.evaluate(() => globalThis.told());
+    const ages = told.map((event) => event.pop());
+    // Each browser has numbers of its own for fingers.
+    const got = JSON.stringify(told.map(([kind, modifiers, pointer, ...more]) => [kind, modifiers, Math.min(pointer, 1), ...more.slice(0, 5)]));
+    if (got !== JSON.stringify(expected)) failed.push(`${what}: ${got}`);
+    if (!ages.every((age) => age >= 0 && age < 5)) failed.push(`${what} was ${ages} seconds ago`);
+  };
+  await page.evaluate(() => globalThis.listenToCanvas());
+
+  // Kind, modifiers, pointer, code, x, y, dx and dy.
+  await does("the mouse moves", () => mouse.move(60, 50), [[1, 0, 0, 0, 20, 20, 0, 0]]);
+  await does("it moves on", () => mouse.move(75, 55), [[1, 0, 0, 0, 50, 30, 30, 10]]);
+  await does("two buttons are pressed", async () => {
+    await mouse.down();
+    await mouse.down({ button: "right" });
+    await mouse.up();
+    await mouse.up({ button: "right" });
+  }, [[2, 0, 0, 0, 50, 30, 0, 0], [2, 0, 0, 2, 50, 30, 0, 0], [3, 0, 0, 0, 50, 30, 0, 0], [3, 0, 0, 2, 50, 30, 0, 0]]);
+  await does("keys are pressed", async () => {
+    await keyboard.press("ArrowRight");
+    await keyboard.press("Shift+KeyA");
+  }, [
+    [7, 0, 0, 79, 0, 0, 0, 0], [8, 0, 0, 79, 0, 0, 0, 0],
+    [7, 1, 0, 225, 0, 0, 0, 0], [7, 1, 0, 4, 0, 0, 0, 0], [9, 1, 0, 65, 0, 0, 0, 0], [8, 1, 0, 4, 0, 0, 0, 0],
+    [8, 0, 0, 225, 0, 0, 0, 0],
+  ]);
+  await does("the wheel turns", () => mouse.wheel(0, 30), [[6, 0, 0, 0, 50, 30, 0, 60]]);
+  await does("the mouse leaves", () => mouse.move(5, 5), [[4, 0, 0, 0, -90, -70, -140, -100]]);
+  // The first press was elsewhere, so it only takes the focus. The second is one.
+  await does("the mouse is dragged in, and pressed again", async () => {
+    await mouse.down();
+    await mouse.move(60, 50);
+    await mouse.up();
+    await mouse.down();
+    await mouse.up();
+  }, [[10, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 20, 20, 0, 0], [3, 0, 0, 0, 20, 20, 0, 0], [2, 0, 0, 0, 20, 20, 0, 0], [3, 0, 0, 0, 20, 20, 0, 0]]);
+  await does("a finger taps", () => touchscreen.tap(100, 90), [[2, 0, 1, 0, 100, 100, 0, 0], [3, 0, 1, 0, 100, 100, 0, 0]]);
+
+  return failed;
+};
+
 const measured = {};
 let hasFailed = false;
 for (const name of browsers) {
@@ -78,7 +129,7 @@ for (const name of browsers) {
   try {
     browser = await playwright[name].launch();
     const open = async (server) => {
-      const page = await browser.newPage();
+      const page = await browser.newPage({ hasTouch: true });
       page.on("pageerror", (error) => console.error(`${name}: ${error}`));
       await page.goto(`http://127.0.0.1:${server.address().port}/`);
       await page.waitForFunction(() => globalThis.run);
@@ -94,6 +145,7 @@ for (const name of browsers) {
       worker.postMessage(how);
     }), { ...how, isMeasured: false });
     failed.push(...inWorker.failed.map((what) => `in a worker, ${what}`));
+    failed.push(...(await checkInput(page)));
     const isolated = await open(servers[1]);
     if (!(await isolated.evaluate(() => crossOriginIsolated))) failed.push("a page shares memory");
     const shared = await isolated.evaluate((how) => run(how), how);

@@ -12,7 +12,7 @@ use std::{
 
 use crate::scene::Refused;
 use crate::script::{
-    host::{close, drain, open, Host, OUTSIDE},
+    host::{close, drain, open, tell, Host, OUTSIDE},
     link::{
         Script, Sharing, FLUSH, FUEL, JOB, MAX_LANES, REFUEL, STACK as STACK_POINTER, STACK_PAGES,
         UPDATE,
@@ -434,6 +434,15 @@ impl Vm {
         let memory = unsafe { memory(self.instance) }.ok_or(ScriptError::Refused(OUTSIDE))?;
         drain(&mut self.shared.host.borrow_mut(), memory)
             .map(drop)
+            .map_err(ScriptError::Refused)
+    }
+
+    /// Puts `words` where the mailbox has input.
+    pub(crate) fn tell(&mut self, words: &[u32]) -> Result<(), ScriptError> {
+        // SAFETY: the script does not run.
+        unsafe { memory(self.instance) }
+            .ok_or(OUTSIDE)
+            .and_then(|memory| tell(memory, words))
             .map_err(ScriptError::Refused)
     }
 

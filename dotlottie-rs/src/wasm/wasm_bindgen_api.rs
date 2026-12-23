@@ -431,6 +431,51 @@ impl DotLottiePlayerWasm {
         Ok(self.player.load_script(data, width, height)?)
     }
 
+    /// Hands the script something that happened, for its next `update`, which is in the
+    /// next `tick`. Without a script that asks for input this does nothing. `false` if
+    /// it is of no kind there is, or if one of its numbers is not finite.
+    ///
+    /// - `kind`: 1 pointermove, 2 pointerdown, 3 pointerup, 4 pointerleave,
+    ///   5 pointercancel, 6 wheel, 7 keydown, 8 keyup, 9 text, 10 blur
+    /// - `modifiers`, as bits: 1 shift, 2 control, 4 alt, 8 meta, 16 the key repeats
+    /// - `pointer`: 0 for the mouse, or any other number for a finger that is down
+    /// - `code`: `event.button`, the key's number on the USB keyboard page, or the
+    ///   character's code point
+    /// - `x`, `y`, `dx`, `dy`: where, and how far it moved or scrolled, in pixels of the
+    ///   canvas, which are `devicePixelRatio` to one of the page
+    /// - `pressure`: 0 to 1
+    /// - `age`: how many seconds before the next `tick` it happened, or 0
+    #[cfg(feature = "script")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn script_input(
+        &mut self,
+        kind: u8,
+        modifiers: u8,
+        pointer: u16,
+        code: u32,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+        pressure: f32,
+        age: f32,
+    ) -> bool {
+        let event = crate::InputEvent {
+            kind,
+            modifiers,
+            pointer,
+            code,
+            x,
+            y,
+            dx,
+            dy,
+            pressure,
+            age,
+        };
+
+        self.player.script_input(&event).is_ok()
+    }
+
     /// Stops the script, if there is one, and clears what it drew.
     #[cfg(feature = "script")]
     pub fn unload_script(&mut self) {

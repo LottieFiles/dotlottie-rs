@@ -32,10 +32,16 @@
 use std::cell::Cell;
 use std::ops::Deref;
 
+pub mod input;
 mod jobs;
 mod path;
 mod random;
 
+pub use input::{
+    key_down, key_pressed, key_released, pointer, pointers, viewport, Event, Key, Pointer, ALT,
+    BLUR, CONTROL, KEY_DOWN, KEY_UP, META, POINTER_CANCEL, POINTER_DOWN, POINTER_LEAVE,
+    POINTER_MOVE, POINTER_UP, REPEAT, SHIFT, TEXT, WHEEL,
+};
 #[doc(hidden)]
 pub use jobs::job;
 pub use jobs::parallel;
@@ -91,6 +97,7 @@ macro_rules! export {
                 }
 
                 fn update(delta: f32) {
+                    $crate::input::step();
                     SCRIPT.with_borrow_mut(|script| {
                         if let Some(script) = script {
                             $crate::Script::update(script, delta);

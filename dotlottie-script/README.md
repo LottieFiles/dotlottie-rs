@@ -10,7 +10,7 @@ makes that easier:
 
 | Folder  | For        | Examples                                                       |
 | ------- | ---------- | -------------------------------------------------------------- |
-| `rust/` | Rust       | [`fire`](rust/examples/fire.rs), [`explosion`](rust/examples/explosion.rs), [`light`](rust/examples/light.rs), [`lava`](rust/examples/lava.rs) |
+| `rust/` | Rust       | [`fire`](rust/examples/fire.rs), [`explosion`](rust/examples/explosion.rs), [`light`](rust/examples/light.rs), [`lava`](rust/examples/lava.rs), [`paint`](rust/examples/paint.rs) |
 | `c/`    | C and C++  | [`snow`](c/examples/snow.c)                                    |
 
 `make script-examples` at the root of the repository compiles all of them into
@@ -48,6 +48,35 @@ With `crate-type = ["cdylib"]` in its `Cargo.toml`:
 
     RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --release --target wasm32-unknown-unknown
 
+### Input
+
+There are two ways to it, and a script may use both. What is so right now, asked for once a
+frame:
+
+```rust
+if key_down(Key::Right) { self.x += 200.0 * delta; }
+if pointer().pressed { self.jump(); }
+```
+
+And each event as it came, with where it was and how long ago:
+
+```rust
+for event in input::events() {
+    if event.kind == POINTER_MOVE {
+        self.line.line_to(event.x, event.y);
+    }
+}
+```
+
+`pointer()` is the mouse, or the first finger that is down; `pointers()` are all of them.
+Every place is on the stage, whatever the size of the canvas and wherever the stage is on
+it; `viewport()` says which part of the stage the canvas shows. `key_pressed` and
+`pressed` are true for one `update`, and also if the key went up again before it.
+
+Events are there for one `update`, and up to 254 of them. If there are more, moves are
+added up, and presses are kept. If even those are too many, all is let go: the script is
+told so by a `BLUR`, so that nothing stays held.
+
 ### Work on every core
 
 ```rust
@@ -74,6 +103,9 @@ isolated.
 
     clang --target=wasm32 -O3 -msimd128 -mbulk-memory -nostdlib -Wl,--no-entry -o snow.wasm snow.c
 
+Input is read by `dl_input_event_at`, one event after the other. What is held is for the
+script to keep.
+
 With jobs (`DL_JOB` and `dl_jobs_run`), add `-Wl,--export=__stack_pointer`.
 
 The clang that comes with Xcode makes no WebAssembly. That of Homebrew's `llvm` does.
@@ -85,10 +117,27 @@ The clang that comes with Xcode makes no WebAssembly. That of Homebrew's `llvm` 
 | `player.load_script(&wasm, 800.0, 600.0)` | `dotlottie_load_script(player, wasm, size, 800, 600)` | `player.load_script(wasm, 800, 600)` |
 | `player.unload_script()`              | `dotlottie_unload_script(player)`                    | `player.unload_script()`               |
 | `player.script_error()`               | `dotlottie_get_script_error(player, …)`              | `player.script_error()`                |
+| `player.script_input(&event)`         | `dotlottie_script_input(player, events, count)`      | `player.script_input(kind, …)`         |
 
 The two numbers are the stage: what the script is told it has, and is fitted to the canvas
 as an animation of that size would be. The player has to be built with the feature
 `script`. A script that fails or does not return is stopped, and the animation plays on.
+
+A script hears only what the app hands it with `script_input`, before the `tick` that is to
+see it. Places are pixels of the canvas, from its top left, and the player finds where on
+the stage that is. On a page, [`web/input.js`](web/input.js) does all of it:
+
+```js
+import { listen } from "./input.js";
+const input = listen(canvas, player, { keeps: true });
+
+// Each frame:
+input.send();
+player.tick(delta);
+```
+
+`keeps` is for what a script cannot say itself, as it runs later: that the page is not to
+scroll by what is done on the canvas.
 
 ## To have it fast
 

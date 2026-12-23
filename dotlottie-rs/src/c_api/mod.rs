@@ -349,6 +349,51 @@ pub unsafe extern "C" fn dotlottie_load_script(
     }
 }
 
+/// Hand the script what happened since the last `dotlottie_tick`, for its next `update`:
+/// pointers, keys, text and scrolling, in order. It may be called any number of times
+/// between two ticks. Without a script that asks for input this does nothing.
+///
+/// # Parameters
+/// - `ptr`: Pointer to the Player instance
+/// - `events`: The events, the oldest first. They are not used after this returns
+/// - `count`: How many there are
+///
+/// # Returns
+/// - `DotLottieResult::Success` on success
+/// - `DotLottieResult::InvalidParameter` if a pointer is NULL, or if an event is of no
+///   kind there is or has a number that is not finite. The others are still handed over
+/// - `DotLottieResult::FeatureNotEnabled` if built without the `script` feature
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_script_input(
+    ptr: *mut Player,
+    events: *const DotLottieInputEvent,
+    count: usize,
+) -> DotLottieResult {
+    #[cfg(not(feature = "script"))]
+    {
+        DotLottieResult::FeatureNotEnabled
+    }
+    #[cfg(feature = "script")]
+    {
+        exec_dotlottie_player_op!(ptr, |dotlottie_player| {
+            if count == 0 {
+                return DotLottieResult::Success;
+            }
+            if events.is_null() {
+                return DotLottieResult::InvalidParameter;
+            }
+            let mut result = DotLottieResult::Success;
+            for event in slice::from_raw_parts(events, count) {
+                if dotlottie_player.script_input(&(*event).into()).is_err() {
+                    result = DotLottieResult::InvalidParameter;
+                }
+            }
+            result
+        })
+    }
+}
+
 /// Stop the script, if there is one, and clear what it drew.
 ///
 /// # Returns
@@ -3731,6 +3776,64 @@ mod script_tests {
                 dotlottie_unload_script(std::ptr::null_mut()),
                 DotLottieResult::InvalidParameter
             );
+            assert_eq!(dotlottie_destroy(player), DotLottieResult::Success);
+        }
+    }
+
+    /// Fails with the code of the third event there is.
+    const LISTENER: &str = r#"(module
+        (import "dotlottie:script/input@0.1.0" "event-at" (func $event (param i32 i32)))
+        (memory (export "memory") 1)
+        (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32))
+        (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32)
+            (call $event (i32.const 2) (i32.const 0))
+            (if (i32.eq (i32.load (i32.const 8)) (i32.const 79)) (then unreachable))))"#;
+
+    #[test]
+    fn c_a_script_is_handed_input() {
+        let wasm = wat::parse_str(LISTENER).unwrap();
+        let event = |kind: DotLottieInputKind, code, x| DotLottieInputEvent {
+            kind: kind as u8,
+            modifiers: 0,
+            pointer: 0,
+            code,
+            x,
+            y: 0.0,
+            dx: 0.0,
+            dy: 0.0,
+            pressure: 0.0,
+            age: 0.0,
+        };
+        let events = [
+            event(DotLottieInputKind::PointerMove, 0, 1.0),
+            event(DotLottieInputKind::PointerMove, 0, f32::NAN),
+            event(DotLottieInputKind::PointerDown, 0, 1.0),
+            event(DotLottieInputKind::KeyDown, 79, 0.0),
+        ];
+        unsafe {
+            let player = dotlottie_new_player();
+            let mut pixels = [0_u32; 64];
+            dotlottie_set_sw_target(player, pixels.as_mut_ptr(), 8, 8, 8, ColorSpace::ABGR8888);
+            let send = |count| dotlottie_script_input(player, events.as_ptr(), count);
+            assert_eq!(send(1), DotLottieResult::Success);
+            let loaded = dotlottie_load_script(player, wasm.as_ptr(), wasm.len(), 8.0, 8.0);
+            assert_eq!(loaded, DotLottieResult::Success);
+            assert_eq!(send(0), DotLottieResult::Success);
+            dotlottie_tick(player, 16.0, std::ptr::null_mut());
+            assert_eq!(error_of(player), Err(DotLottieResult::InvalidParameter));
+
+            // The second is none, and the key comes third without it.
+            assert_eq!(send(4), DotLottieResult::InvalidParameter);
+            dotlottie_tick(player, 16.0, std::ptr::null_mut());
+            assert!(error_of(player).unwrap().starts_with("the script failed"));
+
+            for (player, events) in [
+                (std::ptr::null_mut(), events.as_ptr()),
+                (player, std::ptr::null()),
+            ] {
+                let sent = dotlottie_script_input(player, events, 1);
+                assert_eq!(sent, DotLottieResult::InvalidParameter);
+            }
             assert_eq!(dotlottie_destroy(player), DotLottieResult::Success);
         }
     }

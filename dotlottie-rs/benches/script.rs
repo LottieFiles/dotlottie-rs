@@ -117,6 +117,40 @@ fn call(c: &mut Criterion) {
     group.finish();
 }
 
+/// Frames in which there is input, with nothing drawn, and what reading it takes.
+fn input(c: &mut Criterion) {
+    const COUNT: u64 = 2_000;
+
+    let _player = player();
+    let wasm = guest(true);
+    let mut group = c.benchmark_group("input");
+    for (name, scene) in [("events", guest::EVENTS), ("held", guest::HELD)] {
+        for events in [0, 1, 8, 64] {
+            let mut bridge = None;
+            group.bench_function(BenchmarkId::new(name, events), |b| {
+                let bridge = bridge.get_or_insert_with(|| Bridge::load(wasm, scene, 1.0).unwrap());
+                b.iter(|| {
+                    bridge.move_pointer(events);
+                    bridge.update(black_box(0.01)).unwrap()
+                });
+            });
+        }
+    }
+    group.throughput(Throughput::Elements(COUNT));
+    for (name, scene) in [("event-at", guest::EVENT_AT), ("viewport", guest::VIEWPORT)] {
+        let mut bridge = None;
+        group.bench_function(BenchmarkId::from_parameter(name), |b| {
+            let load = || Bridge::load(wasm, scene, COUNT as f32).unwrap();
+            let bridge = bridge.get_or_insert_with(load);
+            b.iter(|| {
+                bridge.move_pointer(1);
+                bridge.update(black_box(0.01)).unwrap()
+            });
+        });
+    }
+    group.finish();
+}
+
 /// Arithmetic alone.
 fn math(c: &mut Criterion) {
     let _player = player();
@@ -256,6 +290,6 @@ criterion_group! {
         .warm_up_time(Duration::from_millis(300))
         .measurement_time(Duration::from_millis(1000))
         .sample_size(30);
-    targets = bridge, call, math, frame, effect, load, runaway
+    targets = bridge, call, input, math, frame, effect, load, runaway
 }
 criterion_main!(benches);

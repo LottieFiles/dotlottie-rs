@@ -3,7 +3,8 @@
 
 use std::rc::Rc;
 
-use super::{link, Script, ScriptError};
+use super::contract::{Param, FAR, FUNCTIONS};
+use super::{link, InputEvent, Script, ScriptError};
 use crate::assets::Assets;
 use crate::renderer::tvg::*;
 
@@ -19,7 +20,8 @@ pub struct Counts {
     /// How often the player did what was on the tape.
     pub tapes: u32,
     pub bytes: u32,
-    /// Of every byte, in order (FNV-1a).
+    /// Of every byte, in order (FNV-1a), but for places in the script's memory, which
+    /// are others in every build of it.
     pub hash: u32,
     /// Whether `hash` is kept: it costs more than the tape does.
     is_hashed: bool,
@@ -41,11 +43,38 @@ impl Counts {
         self.tapes += 1;
         self.bytes = self.bytes.wrapping_add(tape.len() as u32);
         if self.is_hashed {
-            for byte in tape {
-                self.hash = (self.hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193);
+            let (words, _) = tape.as_chunks::<4>();
+            let places = places(words);
+            for (nth, word) in words.iter().enumerate() {
+                let is_place = places.contains(&Some(nth));
+                for byte in if is_place { [0; 4] } else { *word } {
+                    self.hash = (self.hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+                }
             }
         }
     }
+}
+
+/// Which words of a tape are places in the script's memory. Only a call that is to be
+/// done at once has any, and that is the last.
+fn places(tape: &[[u8; 4]]) -> [Option<usize>; 8] {
+    let mut places = [None; 8];
+    for (index, function) in FUNCTIONS.iter().enumerate() {
+        let len: usize = function.params.iter().map(|param| param.flat().len()).sum();
+        let Some(call) = tape.len().checked_sub(len + 1) else {
+            continue;
+        };
+        if tape[call] != (index as u32 | FAR).to_le_bytes() {
+            continue;
+        }
+        let mut nth = call + 1;
+        for (place, param) in places.iter_mut().zip(function.params) {
+            *place = (!matches!(param, Param::I32 | Param::F32)).then_some(nth);
+            nth += param.flat().len();
+        }
+    }
+
+    places
 }
 
 /// What the scenes of the guests load: small, so that what is measured is the player.
@@ -60,7 +89,11 @@ fn asset(name: &str) -> Option<Vec<u8>> {
 }
 
 /// A script and its scene, on no canvas.
-pub struct Bridge(Script);
+pub struct Bridge {
+    script: Script,
+    /// How often the pointer was moved.
+    moves: u32,
+}
 
 impl Bridge {
     /// ThorVG must be initialized, as it is while there is a `Player`.
@@ -69,22 +102,41 @@ impl Bridge {
             user: Some(Rc::new(asset)),
             ..Assets::default()
         };
-        Script::load(wasm, [width, height], assets).map(Self)
+        let script = Script::load(wasm, [width, height], assets)?;
+
+        Ok(Self { script, moves: 0 })
     }
 
     /// Runs a frame and applies it to the scene. Whether it changed any of it.
     pub fn update(&mut self, delta: f32) -> Result<bool, ScriptError> {
-        self.0.update(delta)
+        const PLAIN: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+
+        self.script.tell(&PLAIN, self.script.size())?;
+        self.script.update(delta)
+    }
+
+    /// Hands it as many moves of the pointer, each to another place than the last.
+    pub fn move_pointer(&mut self, times: u32) {
+        for _ in 0..times {
+            self.moves = self.moves.wrapping_add(1);
+            self.script.push(&InputEvent {
+                kind: InputEvent::POINTER_MOVE,
+                x: (self.moves % 1_000) as f32,
+                y: 8.0,
+                dx: 1.0,
+                ..InputEvent::default()
+            });
+        }
     }
 
     /// What came from the script since this was last asked.
     pub fn take_counts(&mut self) -> Counts {
-        self.0.take_counts()
+        self.script.take_counts()
     }
 
     /// Runs `frames` frames, and answers the hash of all that was asked in them.
     pub fn hash(&mut self, frames: u32, delta: f32) -> Result<u32, ScriptError> {
-        self.0.vm.host(|host| {
+        self.script.vm.host(|host| {
             host.counts = Counts {
                 is_hashed: true,
                 ..Counts::default()
@@ -223,6 +275,15 @@ mod web {
 
         pub fn run(&mut self, times: u32) -> Result<(), JsError> {
             for _ in 0..times {
+                self.0.update(0.01)?;
+            }
+            Ok(())
+        }
+
+        /// With as many events in each.
+        pub fn run_with(&mut self, times: u32, events: u32) -> Result<(), JsError> {
+            for _ in 0..times {
+                self.0.move_pointer(events);
                 self.0.update(0.01)?;
             }
             Ok(())

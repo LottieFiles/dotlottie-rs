@@ -457,7 +457,7 @@ fn the_engine_runs_a_call_as_one() {
         match function.how {
             How::Tape if types.len() > function.params.len() => with_lists += 1,
             How::Tape | How::New | How::Ask => calls += 1,
-            How::Root | How::Same => {}
+            How::Peek | How::Root | How::Same => {}
         }
     }
     let wasm = script(&imports, "", &format!("{body} (i32.const 0)"));

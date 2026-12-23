@@ -64,6 +64,8 @@ pub(crate) struct Script {
     pub(crate) code: Vec<u8>,
     /// How many pages of memory it starts with and may have, if it has jobs.
     pub(crate) jobs: Option<[u32; 2]>,
+    /// Whether it asks for any of what it is told of input.
+    pub(crate) has_input: bool,
 }
 
 /// The nth of the globals a job is given as they were.
@@ -90,6 +92,8 @@ const CALL_CHARGE: u32 = 8;
 /// And one that is done at once: leaving the script takes that long. It is less than
 /// [`MAX_CHARGE`], so as not to need one of its own.
 const ASK_CHARGE: u32 = 192;
+/// And one that is read from the mailbox: about what it is made of.
+const PEEK_CHARGE: u32 = 24;
 /// And growing memory, even by nothing: a browser makes it anew.
 const GROW_CHARGE: u32 = 512;
 /// How many bytes of code a byte of the script's may become.
@@ -118,7 +122,9 @@ mod op {
     pub(super) const GLOBAL_SET: u8 = 0x24;
     pub(super) const TABLE_SET: u8 = 0x26;
     pub(super) const I32_LOAD: u8 = 0x28;
+    pub(super) const I64_LOAD: u8 = 0x29;
     pub(super) const I32_STORE: u8 = 0x36;
+    pub(super) const I64_STORE: u8 = 0x37;
     pub(super) const F32_STORE: u8 = 0x38;
     pub(super) const I64_STORE32: u8 = 0x3e;
     pub(super) const MEMORY_SIZE: u8 = 0x3f;
@@ -131,6 +137,7 @@ mod op {
     pub(super) const I32_EQ: u8 = 0x46;
     pub(super) const I32_NE: u8 = 0x47;
     pub(super) const I32_LT_S: u8 = 0x48;
+    pub(super) const I32_LT_U: u8 = 0x49;
     pub(super) const I32_GT_U: u8 = 0x4b;
     pub(super) const I32_GE_U: u8 = 0x4f;
     pub(super) const I64_GT_U: u8 = 0x56;
@@ -470,6 +477,7 @@ impl Body<'_> {
             How::Same => return,
             How::Root => return self.constant(ROOT),
             How::Ask => self.pay(ASK_CHARGE),
+            How::Peek => self.pay(PEEK_CHARGE),
             How::Tape | How::New => {}
         }
         // The first local of numbers is what `burn` and `move_address` use.
@@ -518,10 +526,63 @@ impl Body<'_> {
                     }
                 }
             }
+            How::Peek => {
+                let is_there = self.local(I32, after + 1);
+                self.peek(&args, [end, is_there]);
+            }
             _ if function.params.iter().any(|param| param.flat().len() == 2) => {
                 self.call_with_lists(flush, index, &args, end);
             }
             _ => self.record(flush, index as u32, &args, Len::Is(len), end),
+        }
+    }
+
+    /// Copies what the script was told of input to where it wants that, which is the
+    /// last of `args`: an event, if the first is its index, or else the viewport.
+    fn peek(&mut self, args: &[(u8, u32)], [from, is_there]: [u32; 2]) {
+        match *args {
+            [(_, to)] => {
+                self.op(op::LOCAL_GET, to);
+                self.check_access(mailbox::SIZE, 16, None);
+                self.op(op::LOCAL_SET, to);
+                self.constant(0);
+                self.op(op::LOCAL_SET, from);
+                self.copy([from, mailbox::VIEWPORT], [to, mailbox::SIZE], 16);
+            }
+            [(_, nth), (_, to)] => {
+                self.op(op::LOCAL_GET, nth);
+                self.constant(0);
+                self.access(op::I32_LOAD, 2, mailbox::INPUT);
+                self.emit(&[op::I32_LT_U]);
+                self.op(op::LOCAL_SET, is_there);
+                self.op(op::LOCAL_GET, nth);
+                self.constant(mailbox::EVENT_SHIFT);
+                self.emit(&[op::I32_SHL]);
+                self.op(op::LOCAL_SET, from);
+                // An `option` is whether there is any, and then what. `nth` is gone after
+                // this, as `check_access` uses it.
+                self.op(op::LOCAL_GET, to);
+                self.op(op::LOCAL_GET, is_there);
+                self.check_access(mailbox::SIZE, 4 + mailbox::EVENT_LEN, Some(I32));
+                self.access(op::I32_STORE, 2, mailbox::SIZE);
+                self.op(op::LOCAL_GET, is_there);
+                self.emit(&[op::IF, NO_RESULT]);
+                let some = mailbox::SIZE + 4;
+                self.copy([from, mailbox::EVENTS], [to, some], mailbox::EVENT_LEN);
+                self.emit(&[op::END]);
+            }
+            _ => {}
+        }
+    }
+
+    /// Copies `len` bytes, a multiple of 8. Each place is in a local, and how much is
+    /// added to it.
+    fn copy(&mut self, from: [u32; 2], to: [u32; 2], len: u32) {
+        for at in (0..len).step_by(8) {
+            self.op(op::LOCAL_GET, to[0]);
+            self.op(op::LOCAL_GET, from[0]);
+            self.access(op::I64_LOAD, 2, from[1] + at);
+            self.access(op::I64_STORE, 2, to[1] + at);
         }
     }
 
@@ -1394,6 +1455,9 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
         .map(|&ty| Ok(signature(ty)?.params.len() as u32))
         .collect::<Linked<_>>()?;
     let has_jobs = imports.contains(&(contract::Call::JobsRun as usize));
+    let has_input = imports
+        .iter()
+        .any(|&index| FUNCTIONS[index].how == How::Peek);
     let module = Module {
         globals: body(section::GLOBAL).u32()?,
         has_jobs,
@@ -1539,5 +1603,9 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
         put_section(&mut out, *id, &linked);
     }
 
-    Ok(Script { code: out, jobs })
+    Ok(Script {
+        code: out,
+        jobs,
+        has_input,
+    })
 }

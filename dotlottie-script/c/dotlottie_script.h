@@ -52,8 +52,30 @@ typedef enum {
   DL_WRAP_NONE, DL_WRAP_CHARACTER, DL_WRAP_WORD, DL_WRAP_SMART, DL_WRAP_ELLIPSIS
 } dl_wrap;
 typedef enum { DL_FILTER_SMOOTH, DL_FILTER_NEAREST } dl_filter;
+/* What a `dl_event` is of, and the bits of its modifiers. */
+enum {
+  DL_POINTER_MOVE = 1, DL_POINTER_DOWN, DL_POINTER_UP, DL_POINTER_LEAVE, DL_POINTER_CANCEL,
+  DL_WHEEL, DL_KEY_DOWN, DL_KEY_UP, DL_CHARACTER, DL_BLUR
+};
+enum { DL_SHIFT = 1, DL_CONTROL = 2, DL_ALT = 4, DL_META = 8, DL_REPEAT = 16 };
+/* One thing that happened: see `input` in `script.wit`. */
+typedef struct {
+  uint8_t kind, modifiers;
+  uint16_t pointer;
+  uint32_t code;
+  float x, y, dx, dy, pressure, age;
+} dl_event;
+typedef struct { bool is_some; dl_event event; } dl_maybe_event;
+typedef struct { float x, y, width, height; } dl_rect;
 /* What `dl_shape_set_path` takes. */
 enum { DL_CLOSE, DL_MOVE, DL_LINE, DL_CUBIC };
+
+/* input. All that happened since the last `update`:
+ *
+ *   dl_maybe_event it;
+ *   for (uint32_t nth = 0; dl_input_event_at(nth, &it), it.is_some; nth++) ... */
+DL_IMPORT("input", "event-at") void dl_input_event_at(uint32_t index, dl_maybe_event *to);
+DL_IMPORT("input", "viewport") void dl_input_viewport(dl_rect *to);
 
 /* scene */
 DL_IMPORT("scene", "[constructor]node") dl_node dl_node_new(dl_kind kind);

@@ -17,7 +17,7 @@ use crate::{
 #[cfg(feature = "script")]
 use crate::{
     renderer::{multiply_matrices, Overlay},
-    script::{Script, ScriptError},
+    script::{InputEvent, Script, ScriptError},
 };
 use crate::{ColorSpace, Renderer, Rgba};
 #[cfg(feature = "dotlottie")]
@@ -1938,7 +1938,9 @@ impl Player {
         if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
             return Err(ScriptError::Unsupported("a stage of no size"));
         }
-        let mut script = Script::load(wasm, [width, height], self.assets())?;
+        let size = [width, height];
+        let (matrix, canvas) = self.stage(size);
+        let mut script = Script::load_on(wasm, size, self.assets(), &matrix, canvas)?;
         let overlay = script.scene(|scene| Overlay(scene.paint().cast()));
         // SAFETY: the scene is `self.script`'s from here on, and is taken off
         // the renderer before that is dropped.
@@ -1972,24 +1974,52 @@ impl Player {
         }
     }
 
+    /// Hands the script something that happened, for its next `update`. Its place is in
+    /// pixels of the canvas, and the script has it on its stage. There may be any number
+    /// of them before a [`Self::tick`], and without a script that asks for input they are
+    /// ignored.
+    ///
+    /// Fails if it is of no kind there is, or if one of its numbers is not finite.
+    #[cfg(feature = "script")]
+    pub fn script_input(&mut self, event: &InputEvent) -> Result<()> {
+        if !event.is_valid() {
+            return Err(Error::InvalidParameter);
+        }
+        if let Some(script) = &mut self.script {
+            script.push(event);
+        }
+
+        Ok(())
+    }
+
+    /// How a stage of that size is on the canvas, and how large the canvas is.
+    #[cfg(feature = "script")]
+    fn stage(&self, [width, height]: [f32; 2]) -> ([f32; 9], [f32; 2]) {
+        let canvas = [self.renderer.width(), self.renderer.height()].map(|side| side as f32);
+        let layout = self
+            .layout
+            .to_transform_matrix(canvas[0], canvas[1], width, height);
+        let matrix = match self.renderer.get_transform() {
+            Ok(user) => multiply_matrices(&user, &layout),
+            Err(_) => layout,
+        };
+
+        (matrix, canvas)
+    }
+
     #[cfg(feature = "script")]
     fn run_script(&mut self, dt: f32) {
+        let Some(size) = self.script.as_ref().map(Script::size) else {
+            return;
+        };
+        let (matrix, canvas) = self.stage(size);
         let Some(script) = &mut self.script else {
             return;
         };
-        let ran = script.update(dt / 1000.0).map(|is_changed| {
-            let [width, height] = script.size();
-            let canvas = [self.renderer.width(), self.renderer.height()].map(|side| side as f32);
-            let layout = self
-                .layout
-                .to_transform_matrix(canvas[0], canvas[1], width, height);
-            let fitted = match self.renderer.get_transform() {
-                Ok(user) => multiply_matrices(&user, &layout),
-                Err(_) => layout,
-            };
-
-            script.fit(&fitted) || is_changed
-        });
+        let ran = script
+            .tell(&matrix, canvas)
+            .and_then(|()| script.update(dt / 1000.0))
+            .map(|is_changed| script.fit(&matrix) || is_changed);
         match ran {
             Ok(true) => self.renderer.invalidate(),
             Ok(false) => {}

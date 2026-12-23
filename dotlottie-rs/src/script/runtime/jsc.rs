@@ -17,7 +17,7 @@ use crate::scene::Refused;
 use crate::script::{
     host::{Answer, Host, Memory},
     link::{Script, Sharing, FLUSH, FUEL, JOB, MEMORY, PLACE, REFUEL, UPDATE},
-    mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE, TAPE_END, TAPE_LEN},
+    mailbox::{self, ANSWER, IDS, IDS_LEN, INPUT, TAPE, TAPE_END, TAPE_LEN},
     ScriptError,
 };
 
@@ -115,6 +115,10 @@ const GLUE: &str = r#"(function (code, shared, flush, at) {
         () => fuel.value < 0,
         (count) => { words.set(numbers.subarray(0, count), at.ANSWER >> 2); },
         jobs ?? take,
+        (count) => {
+            view();
+            words.set(numbers.subarray(0, count), at.INPUT >> 2);
+        },
     ];
 })"#;
 
@@ -283,6 +287,7 @@ struct Glue {
     answer: *const Value,
     /// Whether they ended before the script had used up what it may.
     jobs: *const Value,
+    tell: *const Value,
 }
 
 struct State {
@@ -504,7 +509,7 @@ impl Vm {
         };
         let places = format!(
             "({{ TAPE: {TAPE}, TAPE_END: {TAPE_END}, TAPE_LEN: {TAPE_LEN}, IDS: {IDS}, \
-             IDS_LEN: {IDS_LEN}, ANSWER: {ANSWER}, FLUSH: {:?}, FUEL: {FUEL:?}, REFUEL: {REFUEL:?}, \
+             IDS_LEN: {IDS_LEN}, ANSWER: {ANSWER}, INPUT: {INPUT}, FLUSH: {:?}, FUEL: {FUEL:?}, REFUEL: {REFUEL:?}, \
              UPDATE: {UPDATE:?}, MEMORY: {:?}, PLACE: {PLACE:?}, JOB: {JOB:?}, JOBS: {} }})",
             [FLUSH.0, FLUSH.1],
             MEMORY.1,
@@ -521,16 +526,17 @@ impl Vm {
             evaluate(&places)?,
         ];
         let made = engine.call(evaluate(GLUE)?, &args).map_err(uncompiled)?;
-        let [take, update, run, post, read, is_spent, answer, jobs] = std::array::from_fn(|nth| {
-            // SAFETY: the context is alive, and `made` is its. What is protected
-            // is so until the context is released.
-            unsafe {
-                let function =
-                    JSObjectGetPropertyAtIndex(engine.0, made, nth as c_uint, ptr::null_mut());
-                JSValueProtect(engine.0, function);
-                function
-            }
-        });
+        let [take, update, run, post, read, is_spent, answer, jobs, tell] =
+            std::array::from_fn(|nth| {
+                // SAFETY: the context is alive, and `made` is its. What is protected
+                // is so until the context is released.
+                unsafe {
+                    let function =
+                        JSObjectGetPropertyAtIndex(engine.0, made, nth as c_uint, ptr::null_mut());
+                    JSValueProtect(engine.0, function);
+                    function
+                }
+            });
 
         let glue = Glue {
             take,
@@ -541,6 +547,7 @@ impl Vm {
             is_spent,
             answer,
             jobs,
+            tell,
         };
         let state = RefCell::new(State {
             host,
@@ -574,6 +581,23 @@ impl Vm {
     pub(crate) fn drain(&mut self) -> Result<(), ScriptError> {
         self.shared
             .enter(|engine, glue| engine.call(glue.take, &[]))
+    }
+
+    /// Puts `words` where the mailbox has input.
+    pub(crate) fn tell(&mut self, words: &[u32]) -> Result<(), ScriptError> {
+        let Shared {
+            engine,
+            glue,
+            copied,
+            ..
+        } = &*self.shared;
+        for (to, word) in copied.iter().zip(words) {
+            to.set(*word);
+        }
+        let told = engine.call(glue.tell, &[engine.number(words.len() as u32)]);
+
+        told.map(drop)
+            .map_err(|thrown| ScriptError::Trap(engine.said(thrown)))
     }
 
     /// Runs what is exported as `name`, if anything is, with at most `fuel`,

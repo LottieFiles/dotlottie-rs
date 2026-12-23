@@ -36,6 +36,70 @@ pub enum DotLottieResult {
     SimdUnsupported = 12,
 }
 
+/// What a [`DotLottieInputEvent`] is of.
+///
+/// cbindgen:prefix-with-name=true
+#[repr(C)]
+pub enum DotLottieInputKind {
+    PointerMove = 1,
+    PointerDown = 2,
+    PointerUp = 3,
+    /// The mouse left the canvas.
+    PointerLeave = 4,
+    /// The system took the finger over, for a gesture of its own.
+    PointerCancel = 5,
+    Wheel = 6,
+    KeyDown = 7,
+    KeyUp = 8,
+    Text = 9,
+    /// The app lost the focus: nothing is held any more.
+    Blur = 10,
+}
+
+/// One thing that happened, for `dotlottie_script_input`. What a kind has no use for is
+/// ignored. Places and distances are in pixels of the canvas.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct DotLottieInputEvent {
+    /// A `DotLottieInputKind`.
+    pub kind: u8,
+    /// Bits: 1 shift, 2 control, 4 alt, 8 meta, 16 the key repeats.
+    pub modifiers: u8,
+    /// 0 is the mouse. Any other number is a finger, from when it is put down until it
+    /// is lifted.
+    pub pointer: u16,
+    /// Of a pointer the button: 0 left or a finger, 1 middle, 2 right. Of a key its
+    /// number on the USB keyboard page, and of a text the Unicode character.
+    pub code: u32,
+    pub x: f32,
+    pub y: f32,
+    /// How far it moved, or was scrolled.
+    pub dx: f32,
+    pub dy: f32,
+    /// 0 to 1.
+    pub pressure: f32,
+    /// How many seconds before the next `dotlottie_tick` it happened, or 0.
+    pub age: f32,
+}
+
+#[cfg(feature = "script")]
+impl From<DotLottieInputEvent> for crate::InputEvent {
+    fn from(event: DotLottieInputEvent) -> Self {
+        Self {
+            kind: event.kind,
+            modifiers: event.modifiers,
+            pointer: event.pointer,
+            code: event.code,
+            x: event.x,
+            y: event.y,
+            dx: event.dx,
+            dy: event.dy,
+            pressure: event.pressure,
+            age: event.age,
+        }
+    }
+}
+
 #[cfg(feature = "script")]
 impl From<crate::ScriptError> for DotLottieResult {
     fn from(err: crate::ScriptError) -> Self {

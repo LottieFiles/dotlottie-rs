@@ -6,6 +6,7 @@ wit_bindgen::generate!({ path: "../../../wit", world: "script" });
 use std::cell::RefCell;
 
 use dotlottie::script::{
+    input,
     paint::{Gradient, Spread},
     scene::{self, Blend, Kind, Mask, Node},
     shape::{self, Cap, FillRule, Join},
@@ -63,6 +64,14 @@ enum Scene {
     Pick(Vec<Node>),
     /// Has every node that is no shape do one thing.
     Other(Other, Vec<Node>, Vec<Gradient>),
+    /// Goes through all that happened, and puts a node where the last of it was.
+    Events(Node),
+    /// Reads the first event, as many times.
+    EventAt(usize),
+    /// Asks what the canvas shows, as many times.
+    Viewport(usize),
+    /// Has the SDK keep what is held, and moves a node by that.
+    Held(Node),
     /// All of those in turn.
     Every(Vec<Node>, Vec<Gradient>, Vec<Trio>, Vec<Vec<Node>>),
 }
@@ -373,6 +382,10 @@ impl Guest for Script {
                 }
                 Scene::Sdk(shapes)
             }
+            81 => Scene::Events(squares(1).remove(0)),
+            82 => Scene::EventAt(count),
+            83 => Scene::Viewport(count),
+            84 => Scene::Held(squares(1).remove(0)),
             9 => Scene::Endless,
             10 => Scene::Particles(Particles::new(count), squares(count)),
             11 => Scene::Recurse(Node::new(Kind::Shape)),
@@ -472,6 +485,42 @@ impl Guest for Script {
                     }
                 }
                 Scene::Idle => {}
+                Scene::Events(node) => {
+                    let mut last = None;
+                    for nth in 0.. {
+                        let Some(event) = input::event_at(nth) else {
+                            break;
+                        };
+                        last = Some([event.x, event.y]);
+                    }
+                    if let Some([x, y]) = last {
+                        node.set_position(x, y);
+                    }
+                }
+                Scene::EventAt(count) => {
+                    let mut sum = 0.0;
+                    for _ in 0..*count {
+                        sum += input::event_at(std::hint::black_box(0)).map_or(0.0, |of| of.x);
+                    }
+                    std::hint::black_box(sum);
+                }
+                Scene::Viewport(count) => {
+                    let mut sum = 0.0;
+                    for _ in 0..*count {
+                        sum += std::hint::black_box(input::viewport()).width;
+                    }
+                    std::hint::black_box(sum);
+                }
+                Scene::Held(node) => {
+                    use dotlottie_script::{key_down, pointer, Key};
+
+                    dotlottie_script::input::step();
+                    let at = pointer();
+                    let right = f32::from(u8::from(key_down(Key::Right)));
+                    if at.down {
+                        node.set_position(at.position.x + right, at.position.y);
+                    }
+                }
                 Scene::Endless => loop {
                     std::hint::black_box(time);
                 },

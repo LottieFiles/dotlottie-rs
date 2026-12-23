@@ -20,15 +20,17 @@ pub(crate) enum Param {
     Words,
     /// Where the answer goes, which is two numbers of four bytes.
     ToTwo,
-    /// The same, of five.
+    /// The same, of four, of five and of nine.
+    ToFour,
     ToFive,
+    ToNine,
 }
 
 impl Param {
     /// The numbers it crosses the boundary as.
     pub(crate) const fn flat(self) -> &'static [Num] {
         match self {
-            Self::I32 | Self::ToTwo | Self::ToFive => &[Num::I32],
+            Self::I32 | Self::ToTwo | Self::ToFour | Self::ToFive | Self::ToNine => &[Num::I32],
             Self::F32 => &[Num::F32],
             Self::Bytes | Self::Words => &[Num::I32, Num::I32],
         }
@@ -38,7 +40,9 @@ impl Param {
     pub(crate) const fn answers(self) -> usize {
         match self {
             Self::ToTwo => 2,
+            Self::ToFour => 4,
             Self::ToFive => 5,
+            Self::ToNine => 9,
             _ => 0,
         }
     }
@@ -55,6 +59,8 @@ pub(crate) enum How {
     New,
     /// Written on the tape, which is then done at once, as the host answers it.
     Ask,
+    /// Read from what the player told of input, without it.
+    Peek,
     /// Answers [`ROOT`].
     Root,
     /// Answers what it was passed.
@@ -228,6 +234,10 @@ contract! {
     }
     "jobs" {
         JobsRun Ask "run"(I32);
+    }
+    "input" {
+        InputEventAt Peek "event-at"(I32, ToNine);
+        InputViewport Peek "viewport"(ToFour);
     }
 }
 

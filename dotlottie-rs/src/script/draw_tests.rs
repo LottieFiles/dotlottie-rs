@@ -100,7 +100,7 @@ pub(super) fn script(frames: &[&str]) -> Vec<u8> {
                     Param::I32 if word.starts_with(|first: char| first.is_ascii_alphabetic()) => {
                         write!(args, "(global.get ${word})").unwrap();
                     }
-                    Param::I32 | Param::ToTwo | Param::ToFive => {
+                    Param::I32 | Param::ToTwo | Param::ToFour | Param::ToFive | Param::ToNine => {
                         write!(args, "(i32.const {word})").unwrap();
                     }
                     Param::Bytes if word.starts_with('\'') => {

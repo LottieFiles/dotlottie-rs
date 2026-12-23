@@ -5,6 +5,7 @@ const SIDE = 200;
 
 const MOVE = 1, TRANSFORM = 2, STILL = 3, MATH = 5, PATH = 6, RECT = 7, IDLE = 8;
 const ENDLESS = 9, PARTICLES = 10, RECURSE = 11, REFUSED = 12, HOARD = 13, GROW = 14, FLOOD = 15, WILD = 16, EVERY = 47;
+const EVENTS = 81, EVENT_AT = 82, VIEWPORT = 83, HELD = 84;
 
 const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
 
@@ -80,6 +81,24 @@ function check(core, scripts, effects, lottie, hashes, each) {
     expect(`${name} runs: ${alone.script_error()}`, alone.script_error() === undefined);
     expect(`${name} moves`, !same(before, drawn(alone)));
   }
+
+  const [MOVED, DOWN, UP] = [1, 2, 3];
+  for (const [scene, isHeld] of [[EVENTS, false], [HELD, true]]) {
+    alone.load_script(simd, scene, 1);
+    for (const [kind, x, y, place = [x, y]] of [
+      [MOVED, 30, 40, isHeld ? [0, 0] : undefined],
+      [DOWN, 50, 60],
+      [MOVED, 70, 20],
+      [UP, 90, 10, isHeld ? [70, 20] : undefined],
+    ]) {
+      expect("takes an event", alone.script_input(kind, 0, 0, 0, x, y, 0, 0, 0, 0));
+      alone.tick(FRAME);
+      const at = drawn(alone).findIndex((pixel) => pixel);
+      const is = [at % SIDE, Math.floor(at / SIDE)];
+      expect(`scene ${scene} follows the pointer to ${place}: ${is}`, same(is, place));
+    }
+  }
+  expect("refuses what is no event", !alone.script_input(99, 0, 0, 0, 0, 0, 0, 0, 0, 0));
 
   alone.load_script(scalar, GROW, 1);
   for (let frame = 1; frame <= 8; frame++) {
@@ -176,6 +195,18 @@ function measure(core, { scalar, simd }, effects, each) {
     native.free();
   }
   for (const [name, scene] of each) bridge(`call/${name}`, simd, scene, 2000);
+  for (const [name, scene] of [["events", EVENTS], ["held", HELD]]) {
+    const made = new core.ScriptBridge(simd, scene, 1);
+    for (const events of [0, 1, 8, 64]) {
+      results[`input/${name}/${events}`] = time((times) => made.run_with(times, events));
+    }
+    made.free();
+  }
+  for (const [name, scene] of [["event-at", EVENT_AT], ["viewport", VIEWPORT]]) {
+    const made = new core.ScriptBridge(simd, scene, 2000);
+    results[`input/${name}`] = time((times) => made.run_with(times, 1));
+    made.free();
+  }
   bridge("math/scalar", scalar, MATH, 10000);
   bridge("math/simd", simd, MATH, 10000);
   for (const count of [2000, 10000]) {
@@ -238,6 +269,21 @@ globalThis.run = async ({ hashes, each, effects: names, isMeasured }) => {
   if (isMeasured) results[globalThis.crossOriginIsolated ? "jobs/threads" : "jobs/one after another"] = jobs.took;
 
   return { failed, results, jobs: jobs.hash };
+};
+
+/** Listens to a canvas that is shown at half its size, and answers what a player is handed. */
+globalThis.listenToCanvas = async () => {
+  const { listen } = await import("/input.js");
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [SIDE, SIDE];
+  canvas.style = "position: fixed; left: 50px; top: 40px; width: 100px; height: 100px";
+  document.body.append(canvas);
+  const told = [];
+  const input = listen(canvas, { script_input: (...event) => told.push(event) }, { keeps: true });
+  globalThis.told = () => {
+    input.send();
+    return told.splice(0);
+  };
 };
 
 if (!globalThis.document) {

@@ -13,7 +13,10 @@ pub(crate) enum Format {
     Float,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// What a browser makes of each second, at least about.
+const PAGE_RATE: u32 = 48_000;
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Info {
     pub(crate) format: Format,
     pub(crate) rate: u32,
@@ -21,6 +24,9 @@ pub(crate) struct Info {
     /// How many samples there are for each channel, without those that an encoder of MP3
     /// adds at both ends. Most write down how many that are.
     pub(crate) frames: u32,
+    /// How many seconds a player may make of it that does not go by what the file says of
+    /// itself, as browsers do not. No less than there are.
+    pub(crate) most: f64,
     /// Where the samples of a WAV are.
     pub(crate) data: Range<usize>,
 }
@@ -58,6 +64,8 @@ impl Info {
             let len = len.swap_bytes() as usize;
             let start = at + 8;
             match &bytes[at..at + 4] {
+                // Which of two is meant is not the same for all.
+                b"fmt " if read.is_some() => return None,
                 b"fmt " => {
                     // One that has more to say has the kind further on.
                     let kind = match half(start)? {
@@ -82,11 +90,13 @@ impl Info {
                     // One that was written as it was recorded may say more than there is.
                     let end = start.saturating_add(len).min(bytes.len());
                     let frames = (end - start) / of_frame;
+                    let all = (bytes.len() - start) / of_frame;
                     return Some(Self {
                         format,
                         rate,
                         channels,
                         frames: u32::try_from(frames).ok()?,
+                        most: all as f64 / f64::from(rate.min(PAGE_RATE)),
                         data: start..start + frames * of_frame,
                     });
                 }
@@ -106,6 +116,7 @@ impl Info {
             let len = (0..4).fold(0, |sum, nth| sum | (len >> (8 * nth) & 0x7F) << (7 * nth));
             at = at.checked_add(10 + len as usize)?;
         }
+        let start = at;
         // Where the first two frames are that follow each other.
         let last = at + (1 << 16);
         let first = loop {
@@ -123,11 +134,14 @@ impl Info {
             at += 1;
         };
         let info = |frames: u64| {
+            let frames = u32::try_from(frames).ok()?;
+            let said = f64::from(frames) / f64::from(first.rate);
             Some(Self {
                 format: Format::Mp3,
                 rate: first.rate,
                 channels: first.channels,
-                frames: u32::try_from(frames).ok()?,
+                frames,
+                most: Frame::seconds(bytes, start).max(said),
                 data: 0..0,
             })
         };
@@ -157,6 +171,33 @@ struct Frame {
 }
 
 impl Frame {
+    /// How long all is that a player may take for a frame from `at` on, whatever is between.
+    fn seconds(bytes: &[u8], mut at: usize) -> f64 {
+        /// Of a frame of another kind, which no other is longer than: 1,152 samples at 8,000.
+        const OTHER: f64 = 0.144;
+
+        let mut seconds = 0.0;
+        while let Some(head) = number(bytes, at) {
+            if let Some(frame) = Self::at(bytes, at) {
+                seconds += f64::from(frame.samples) / f64::from(frame.rate);
+                at += frame.len;
+                continue;
+            }
+            // A version, a layer, and a rate of each kind that there are.
+            let is_other = head >> 21 == 0x7FF
+                && head >> 19 & 3 != 1
+                && head >> 17 & 3 != 0
+                && head >> 12 & 15 != 15
+                && head >> 10 & 3 != 3;
+            if is_other {
+                seconds += OTHER;
+            }
+            at += 1;
+        }
+
+        seconds
+    }
+
     fn at(bytes: &[u8], at: usize) -> Option<Self> {
         const FIRST: [u32; 14] = [
             32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,

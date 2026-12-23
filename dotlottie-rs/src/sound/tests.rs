@@ -259,6 +259,46 @@ fn files_have_a_limit_together() {
     assert!(load("vast 3").is_err());
 }
 
+/// Browsers go by the sound that they find, so that is what counts.
+#[test]
+fn a_file_that_says_less_than_it_has_counts_for_what_it_has() {
+    let most = |file: &[u8]| Info::of(file).unwrap().most;
+    let said = TWO_TONES.windows(4).position(|of| of == b"Info").unwrap();
+    let head = TWO_TONES.iter().position(|of| *of == 0xFF).unwrap();
+    // A tag, and nine frames of 1,152 samples.
+    let honest = most(TWO_TONES);
+    assert!(
+        (honest - 10.0 * 1_152.0 / 44_100.0).abs() < 1e-9,
+        "{honest}"
+    );
+
+    let mut liar = TWO_TONES.to_vec();
+    liar[said + 8..said + 12].copy_from_slice(&3_u32.to_be_bytes());
+    assert!(Info::of(&liar).unwrap().seconds() < 0.05);
+    assert_eq!(most(&liar), honest);
+    // What is no frame is passed over.
+    let twice = [&TWO_TONES[head..], &[0; 7], &TWO_TONES[head..]].concat();
+    assert!((most(&twice) - 2.0 * honest).abs() < 1e-9);
+    // One of another layer may be longer than any that is known here.
+    let other = [&TWO_TONES[head..], &[0xFF, 0xFD, 0x14, 0, 0, 0]].concat();
+    assert!(most(&other) > honest + 0.1);
+
+    // A page has 48,000 samples for each second, however few the file has.
+    let mut slow = TONE.to_vec();
+    slow[24..28].copy_from_slice(&1_u32.to_le_bytes());
+    let info = Info::of(&slow).unwrap();
+    assert!(info.most >= f64::from(info.frames));
+    let mut fast = TONE.to_vec();
+    fast[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+    let info = Info::of(&fast).unwrap();
+    assert!(info.most >= f64::from(info.frames) / 48_000.0);
+    // Two that say what it is may not be read alike.
+    let format = &TONE[12..36];
+    assert_eq!(&format[..4], b"fmt ");
+    let two = [&TONE[..36], format, &TONE[36..]].concat();
+    assert_eq!(Info::of(&two), None);
+}
+
 #[test]
 fn samples_that_are_none_are_refused() {
     let mut sounds = sounds();

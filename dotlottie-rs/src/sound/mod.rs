@@ -46,8 +46,9 @@ const MAX_SOUNDS: usize = 1 << SOUND_BITS;
 const SOUND_BITS: u32 = 10;
 /// How many samples of its own it may hold: three minutes of 44,100 in stereo.
 const MAX_SAMPLES: usize = 1 << 24;
-/// How many there may be in all of its files, which are decoded whole on the web: 12 minutes.
-const MAX_FILE_SAMPLES: u64 = 1 << 26;
+/// How long all of its files may be together. On the web they are decoded whole: a minute
+/// takes 23 MB.
+const MAX_FILE_SECONDS: f64 = 12.0 * 60.0;
 const MANY_SOUNDS: Refused = "more sounds than a script may have";
 /// The longest a frame may take for sound to go on. After that it is still until the next,
 /// as when an app no longer draws.
@@ -218,8 +219,8 @@ pub(crate) struct Sounds {
     made: u32,
     /// The samples that the script holds, and those that the output still has of it.
     samples: usize,
-    /// Those of its files.
-    file_samples: u64,
+    /// How long its files may be together.
+    file_seconds: f64,
     /// The files it asked for, and the sound of each that is one.
     files: Vec<(Box<str>, Option<u16>)>,
     /// What is told of a frame.
@@ -240,7 +241,7 @@ impl Sounds {
             sounds: Rows::new(),
             made: 0,
             samples: 0,
-            file_samples: 0,
+            file_seconds: 0.0,
             files: Vec::new(),
             told: Vec::with_capacity(MAX_PLAYING),
             gone: Vec::new(),
@@ -308,8 +309,8 @@ impl Sounds {
         spend(data.len())?;
         let mut index = None;
         if let Some(info) = file::Info::of(&data) {
-            self.file_samples += u64::from(info.frames) * u64::from(info.channels);
-            if self.file_samples > MAX_FILE_SAMPLES {
+            self.file_seconds += info.most;
+            if self.file_seconds > MAX_FILE_SECONDS {
                 return Err("longer sound files than a script may have");
             }
             let sound = self.put(info.seconds(), 0, 2)?;

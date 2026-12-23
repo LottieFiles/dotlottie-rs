@@ -549,8 +549,11 @@ are 2.67 ms:
 - `rect` in WebKit was 51 µs in the table above and is 73 now. That is no doing of sound, nor
   of any commit: the first that has scripts takes as long today, in the same WebKit. What was
   measured then is not known, so the table has what can be measured.
-- The files that a script loads are up to 2^26 samples together, 256 MB once decoded, and the
-  samples it makes up to 2^24. The latter count until the thread that has them frees them.
+- The files that a script loads are up to 12 minutes together, 276 MB once a browser has
+  decoded them, and the samples it makes up to 2^24. The latter count until the thread that
+  has them frees them. How long a file is for that is counted, and not what it says: Chromium
+  and Firefox decode all of an MP3 that says it has one frame, and all three go on after what
+  is no frame. They have 48,000 samples for each second, also of a WAV that has 100.
 - Tested on macOS, without a device and with the real one. Linux and Windows are of the same
   code, which was not run there.
 - Not measured: how long it takes from a touch to a sound, and headphones that are pulled out.

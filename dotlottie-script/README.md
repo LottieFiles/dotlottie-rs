@@ -8,10 +8,10 @@ platform. It has no access to anything else.
 what each function does. Anything that compiles to WebAssembly can call it. What is here
 makes that easier:
 
-| Folder  | For        | Examples                                                       |
-| ------- | ---------- | -------------------------------------------------------------- |
-| `rust/` | Rust       | [`fire`](rust/examples/fire.rs), [`explosion`](rust/examples/explosion.rs), [`light`](rust/examples/light.rs), [`lava`](rust/examples/lava.rs), [`paint`](rust/examples/paint.rs), [`chimes`](rust/examples/chimes.rs) |
-| `c/`    | C and C++  | [`snow`](c/examples/snow.c)                                    |
+| Folder  | For       | Examples                                                                                                                                                                                                               |
+| ------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rust/` | Rust      | [`fire`](rust/examples/fire.rs), [`explosion`](rust/examples/explosion.rs), [`light`](rust/examples/light.rs), [`lava`](rust/examples/lava.rs), [`paint`](rust/examples/paint.rs), [`chimes`](rust/examples/chimes.rs) |
+| `c/`    | C and C++ | [`snow`](c/examples/snow.c)                                                                                                                                                                                            |
 
 `make script-examples` at the root of the repository compiles all of them into
 `release/script-examples`.
@@ -96,8 +96,8 @@ gets to a volume or a speed evenly, in as many seconds as it is told, and stoppi
 out likewise. `play_in` starts one a little later, so that notes can be in time with each
 other whatever the frames are.
 
-The files that a script loads may come to some twelve minutes in stereo, and the samples that
-it makes to three. There are up to 32 playbacks at once. One more ends the oldest that does
+The files that a script loads may come to twelve minutes, and the samples that it makes to
+three, in stereo. There are up to 32 playbacks at once. One more ends the oldest that does
 not loop. Time goes on for a playback also where nobody hears it, so `position` is the same
 for everyone: what is seen can go by it.
 
@@ -156,11 +156,11 @@ fonts (`f/`) and sounds (`u/`) that they load by name:
 
 `initial` is what starts when the file is loaded:
 
-| `initial`                                   | What runs                                                         |
-| ------------------------------------------- | ----------------------------------------------------------------- |
-| `{ "script": "game" }`                      | The script alone. The animations are there for it to load         |
-| `{ "animation": "main", "script": "game" }` | The script, over the animation                                    |
-| `{ "animation": "main" }`                   | The animation. The app can start a script later                   |
+| `initial`                                   | What runs                                                 |
+| ------------------------------------------- | --------------------------------------------------------- |
+| `{ "script": "game" }`                      | The script alone. The animations are there for it to load |
+| `{ "animation": "main", "script": "game" }` | The script, over the animation                            |
+| `{ "animation": "main" }`                   | The animation. The app can start a script later           |
 
 `width` and `height` are the script's stage. Without them it is as large as the animation
 that it starts over, so a script that starts alone needs them. `animations` may be empty,
@@ -176,16 +176,16 @@ To pack one, from the folder it is in:
 
 ## In an app
 
-| Rust                                  | C                                                    | Web                                    |
-| ------------------------------------- | ---------------------------------------------------- | -------------------------------------- |
-| `player.load_dotlottie_data(&file)`   | `dotlottie_load_dotlottie_data(player, file, size)`  | `player.load_dotlottie_data(file)`     |
-| `player.set_autoplay_scripts(false)`  | `dotlottie_set_autoplay_scripts(player, false)`      | `player.set_autoplay_scripts(false)`   |
-| `player.load_script(c"game")`         | `dotlottie_load_script(player, "game")`              | `player.load_script("game")`           |
+| Rust                                           | C                                                          | Web                                       |
+| ---------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------- |
+| `player.load_dotlottie_data(&file)`            | `dotlottie_load_dotlottie_data(player, file, size)`        | `player.load_dotlottie_data(file)`        |
+| `player.set_autoplay_scripts(false)`           | `dotlottie_set_autoplay_scripts(player, false)`            | `player.set_autoplay_scripts(false)`      |
+| `player.load_script(c"game")`                  | `dotlottie_load_script(player, "game")`                    | `player.load_script("game")`              |
 | `player.load_script_data(&wasm, 800.0, 600.0)` | `dotlottie_load_script_data(player, wasm, size, 800, 600)` | `player.load_script_data(wasm, 800, 600)` |
-| `player.unload_script()`              | `dotlottie_unload_script(player)`                    | `player.unload_script()`               |
-| `player.is_script_running()`          | `dotlottie_is_script_running(player)`                | `player.is_script_running()`           |
-| `player.script_error()`               | `dotlottie_get_script_error(player, …)`              | `player.script_error()`                |
-| `player.script_input(&event)`         | `dotlottie_script_input(player, events, count)`      | `player.script_input(kind, …)`         |
+| `player.unload_script()`                       | `dotlottie_unload_script(player)`                          | `player.unload_script()`                  |
+| `player.is_script_running()`                   | `dotlottie_is_script_running(player)`                      | `player.is_script_running()`              |
+| `player.script_error()`                        | `dotlottie_get_script_error(player, …)`                    | `player.script_error()`                   |
+| `player.script_input(&event)`                  | `dotlottie_script_input(player, events, count)`            | `player.script_input(kind, …)`            |
 
 The player has to be built with the feature `script`, and to be given its canvas before a
 file is loaded. A `.lottie` then starts the script that its `initial` names. An app that

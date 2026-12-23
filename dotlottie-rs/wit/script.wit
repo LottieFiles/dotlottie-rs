@@ -258,8 +258,7 @@ interface input {
 interface audio {
   resource sound {
     // An MP3 or a WAV of the .lottie, by its name. None if there is none, or if it is
-    // another kind of file. All that a script loads may come to some twelve minutes in
-    // stereo.
+    // another kind of file. All that a script loads may come to twelve minutes.
     load: static func(asset: string) -> option<sound>;
     // One that the script made. Samples from -1 to 1, or the nearer of the two: left,
     // right, left if stereo. There are 8,000 to 96,000 of them in a second, or twice as

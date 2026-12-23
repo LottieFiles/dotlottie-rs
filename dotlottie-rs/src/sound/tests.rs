@@ -16,11 +16,12 @@ fn sounds() -> Sounds {
         "tone.wav" => Some(TONE.to_vec()),
         "two.mp3" => Some(TWO_TONES.to_vec()),
         "words" => Some(b"neither of the two".to_vec()),
-        // They say that they are 4 minutes long.
+        // Five minutes each.
         "vast 1" | "vast 2" | "vast 3" => {
-            let mut vast = TWO_TONES.to_vec();
-            let said = vast.windows(4).position(|of| of == b"Info").unwrap();
-            vast[said + 8..said + 12].copy_from_slice(&10_000_u32.to_be_bytes());
+            let mut vast = TONE[..TONE.len() / 2 * 2].to_vec();
+            let (data, rate) = (Info::of(TONE)?.data.start, Info::of(TONE)?.rate);
+            vast[data - 4..data].copy_from_slice(&u32::MAX.to_le_bytes());
+            vast.resize(data + 300 * 2 * rate as usize, 0);
             Some(vast)
         }
         _ => None,
@@ -259,12 +260,11 @@ fn files_have_a_limit_together() {
     assert!(load("vast 3").is_err());
 }
 
-/// Browsers go by the sound that they find, so that is what counts.
+/// Browsers go by the sound that they find, so that is what counts, and all they are given.
 #[test]
-fn a_file_that_says_less_than_it_has_counts_for_what_it_has() {
+fn a_file_counts_for_the_sound_it_has() {
     let most = |file: &[u8]| Info::of(file).unwrap().most;
     let said = TWO_TONES.windows(4).position(|of| of == b"Info").unwrap();
-    let head = TWO_TONES.iter().position(|of| *of == 0xFF).unwrap();
     // A tag, and nine frames of 1,152 samples.
     let honest = most(TWO_TONES);
     assert!(
@@ -276,27 +276,46 @@ fn a_file_that_says_less_than_it_has_counts_for_what_it_has() {
     liar[said + 8..said + 12].copy_from_slice(&3_u32.to_be_bytes());
     assert!(Info::of(&liar).unwrap().seconds() < 0.05);
     assert_eq!(most(&liar), honest);
-    // What is no frame is passed over.
-    let twice = [&TWO_TONES[head..], &[0; 7], &TWO_TONES[head..]].concat();
-    assert!((most(&twice) - 2.0 * honest).abs() < 1e-9);
-    // One of another layer may be longer than any that is known here.
-    let other = [&TWO_TONES[head..], &[0xFF, 0xFD, 0x14, 0, 0, 0]].concat();
-    assert!(most(&other) > honest + 0.1);
+    // It ends at what is no frame, or one of another sound, and starts at the first.
+    let other = [0xFF, 0xF3, 0x14, 0, 0, 0, 0, 0];
+    for after in [&[0; 7][..], &other, b"TAG"] {
+        let file = [&[0; 5], TWO_TONES, after, TWO_TONES].concat();
+        let info = Info::of(&file).unwrap();
+        assert_eq!((info.frames, info.most), (8_820, honest));
+        assert_eq!(info.alone(file), TWO_TONES);
+    }
+    // One that says more than it has is as long as it is.
+    let mut short = TWO_TONES[..TWO_TONES.len() / 2].to_vec();
+    short[said + 8..said + 12].copy_from_slice(&9_000_u32.to_be_bytes());
+    let info = Info::of(&short).unwrap();
+    assert!(info.seconds() <= info.most && info.most < honest);
 
-    // A page has 48,000 samples for each second, however few the file has.
-    let mut slow = TONE.to_vec();
-    slow[24..28].copy_from_slice(&1_u32.to_le_bytes());
-    let info = Info::of(&slow).unwrap();
-    assert!(info.most >= f64::from(info.frames));
-    let mut fast = TONE.to_vec();
-    fast[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
-    let info = Info::of(&fast).unwrap();
-    assert!(info.most >= f64::from(info.frames) / 48_000.0);
-    // Two that say what it is may not be read alike.
-    let format = &TONE[12..36];
-    assert_eq!(&format[..4], b"fmt ");
-    let two = [&TONE[..36], format, &TONE[36..]].concat();
-    assert_eq!(Info::of(&two), None);
+    // A WAV is written anew: of two that say what it is, the one that counts here is left.
+    let info = Info::of(TONE).unwrap();
+    let mut format = TONE[12..36].to_vec();
+    format[12..16].copy_from_slice(&8_000_u32.to_le_bytes());
+    let two = [&TONE[..12], &format, &TONE[12..]].concat();
+    let alone = Info::of(&two).unwrap().alone(two.clone());
+    let again = Info::of(&alone).unwrap();
+    assert_eq!(
+        (again.rate, again.data.clone()),
+        (info.rate, 44..alone.len())
+    );
+    assert_eq!(alone[44..], TONE[info.data.clone()]);
+    assert_eq!(again.alone(alone.clone()), alone);
+    // At a rate that none has it would take a browser more than there is, or less.
+    for (rate, is_one) in [
+        (100, false),
+        (8_000, true),
+        (192_000, true),
+        (u32::MAX, false),
+    ] {
+        let mut wav = TONE.to_vec();
+        wav[24..28].copy_from_slice(&u32::to_le_bytes(rate));
+        let info = Info::of(&wav);
+        assert_eq!(info.is_some(), is_one, "{rate}");
+        assert!(info.is_none_or(|of| of.most >= f64::from(of.frames) / 48_000.0));
+    }
 }
 
 #[test]
@@ -341,7 +360,9 @@ fn a_file_says_how_long_it_is() {
     let mut tagged = b"ID3\x04\0\0\0\0\x01\x02".to_vec();
     tagged.resize(10 + 130, 0xFF);
     tagged.extend(TWO_TONES);
-    assert_eq!(Info::of(&tagged), Info::of(TWO_TONES));
+    let (info, plain) = (Info::of(&tagged).unwrap(), Info::of(TWO_TONES).unwrap());
+    assert_eq!((info.frames, info.most), (plain.frames, plain.most));
+    assert_eq!(info.data, 140..tagged.len());
 
     // Whatever is cut or changed, it answers something.
     for file in [TONE, TWO_TONES, TONE_MP3, &tagged] {

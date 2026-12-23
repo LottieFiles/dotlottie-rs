@@ -24,10 +24,10 @@ pub(crate) struct Info {
     /// How many samples there are for each channel, without those that an encoder of MP3
     /// adds at both ends. Most write down how many that are.
     pub(crate) frames: u32,
-    /// How many seconds a player may make of it that does not go by what the file says of
-    /// itself, as browsers do not. No less than there are.
+    /// How many seconds there are at most, whatever the file says of itself: browsers do not
+    /// all go by that.
     pub(crate) most: f64,
-    /// Where the samples of a WAV are.
+    /// Where the samples of a WAV are, or the frames of an MP3: all that follow each other.
     pub(crate) data: Range<usize>,
 }
 
@@ -44,7 +44,9 @@ impl Info {
         } else {
             Self::of_mp3(bytes)
         }?;
-        let is_sound = matches!(info.channels, 1 | 2) && info.rate > 0 && info.frames > 0;
+        let is_sound = matches!(info.channels, 1 | 2)
+            && (8_000..=192_000).contains(&info.rate)
+            && info.frames > 0;
 
         is_sound.then_some(info)
     }
@@ -64,8 +66,6 @@ impl Info {
             let len = len.swap_bytes() as usize;
             let start = at + 8;
             match &bytes[at..at + 4] {
-                // Which of two is meant is not the same for all.
-                b"fmt " if read.is_some() => return None,
                 b"fmt " => {
                     // One that has more to say has the kind further on.
                     let kind = match half(start)? {
@@ -90,13 +90,12 @@ impl Info {
                     // One that was written as it was recorded may say more than there is.
                     let end = start.saturating_add(len).min(bytes.len());
                     let frames = (end - start) / of_frame;
-                    let all = (bytes.len() - start) / of_frame;
                     return Some(Self {
                         format,
                         rate,
                         channels,
                         frames: u32::try_from(frames).ok()?,
-                        most: all as f64 / f64::from(rate.min(PAGE_RATE)),
+                        most: frames as f64 / f64::from(rate.min(PAGE_RATE)),
                         data: start..start + frames * of_frame,
                     });
                 }
@@ -116,7 +115,6 @@ impl Info {
             let len = (0..4).fold(0, |sum, nth| sum | (len >> (8 * nth) & 0x7F) << (7 * nth));
             at = at.checked_add(10 + len as usize)?;
         }
-        let start = at;
         // Where the first two frames are that follow each other.
         let last = at + (1 << 16);
         let first = loop {
@@ -133,30 +131,58 @@ impl Info {
             number(bytes, at)?;
             at += 1;
         };
-        let info = |frames: u64| {
-            let frames = u32::try_from(frames).ok()?;
-            let said = f64::from(frames) / f64::from(first.rate);
-            Some(Self {
-                format: Format::Mp3,
-                rate: first.rate,
-                channels: first.channels,
-                frames,
-                most: Frame::seconds(bytes, start).max(said),
-                data: 0..0,
-            })
-        };
-        let frame = &bytes[at..bytes.len().min(at + first.len)];
-        if let Some((count, added)) = first.said(frame) {
-            let all = u64::from(count) * u64::from(first.samples);
-            return info(all.saturating_sub(u64::from(added)));
-        }
-        let mut count = 0_u64;
-        while let Some(frame) = Frame::at(bytes, at) {
-            count += u64::from(frame.samples);
+        let start = at;
+        let mut all = 0;
+        while let Some(frame) = Frame::at(bytes, at).filter(|frame| frame.is_like(&first)) {
+            all += u64::from(frame.samples);
             at += frame.len;
         }
+        let said = first.said(&bytes[start..bytes.len().min(start + first.len)]);
+        let frames = said.map_or(all, |(count, added)| {
+            let all = u64::from(count) * u64::from(first.samples);
+            all.saturating_sub(u64::from(added))
+        });
 
-        info(count)
+        Some(Self {
+            format: Format::Mp3,
+            rate: first.rate,
+            channels: first.channels,
+            frames: u32::try_from(frames.min(all)).ok()?,
+            most: all as f64 / f64::from(first.rate),
+            data: start..at.min(bytes.len()),
+        })
+    }
+
+    /// The file with nothing but its sound. A page is given that, so that there is nothing
+    /// in it for a browser to see that was not seen here.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn alone(&self, mut bytes: Vec<u8>) -> Vec<u8> {
+        let (kind, width) = match self.format {
+            Format::Mp3 => {
+                bytes.truncate(self.data.end);
+                bytes.drain(..self.data.start);
+                return bytes;
+            }
+            Format::Whole(width) => (1_u16, u16::from(width)),
+            Format::Float => (3, 4),
+        };
+        let len = self.data.len() as u32;
+        let of_frame = width * u16::from(self.channels);
+        let mut file = Vec::with_capacity(44 + self.data.len());
+        file.extend(b"RIFF");
+        file.extend(len.saturating_add(36).to_le_bytes());
+        file.extend(b"WAVEfmt \x10\0\0\0");
+        file.extend(kind.to_le_bytes());
+        file.extend(u16::from(self.channels).to_le_bytes());
+        file.extend(self.rate.to_le_bytes());
+        file.extend((self.rate * u32::from(of_frame)).to_le_bytes());
+        file.extend(of_frame.to_le_bytes());
+        file.extend((8 * width).to_le_bytes());
+        file.extend(b"data");
+        file.extend(len.to_le_bytes());
+        file.extend(&bytes[self.data.clone()]);
+
+        file
     }
 }
 
@@ -171,31 +197,9 @@ struct Frame {
 }
 
 impl Frame {
-    /// How long all is that a player may take for a frame from `at` on, whatever is between.
-    fn seconds(bytes: &[u8], mut at: usize) -> f64 {
-        /// Of a frame of another kind, which no other is longer than: 1,152 samples at 8,000.
-        const OTHER: f64 = 0.144;
-
-        let mut seconds = 0.0;
-        while let Some(head) = number(bytes, at) {
-            if let Some(frame) = Self::at(bytes, at) {
-                seconds += f64::from(frame.samples) / f64::from(frame.rate);
-                at += frame.len;
-                continue;
-            }
-            // A version, a layer, and a rate of each kind that there are.
-            let is_other = head >> 21 == 0x7FF
-                && head >> 19 & 3 != 1
-                && head >> 17 & 3 != 0
-                && head >> 12 & 15 != 15
-                && head >> 10 & 3 != 3;
-            if is_other {
-                seconds += OTHER;
-            }
-            at += 1;
-        }
-
-        seconds
+    /// Whether it may be of the same sound.
+    fn is_like(&self, other: &Self) -> bool {
+        (self.rate, self.samples) == (other.rate, other.samples)
     }
 
     fn at(bytes: &[u8], at: usize) -> Option<Self> {

@@ -24,7 +24,7 @@ has, measured here with `RUSTFLAGS="--cfg script_wamr"`.
 | Endless loop, stopped after                  | 73 ms     | 463 ms        | 13 ms    | 41 ms    | 36 ms    | stopped        |
 | Endless long paths, stopped after            | 53 ms     |               | 56 ms    | 63 ms    | 56 ms    | stopped        |
 | The three effects against native Rust        | ≤ 1.06x   |               |          |          |          | ≤ 1.2x         |
-| Added to the player                          | no engine | no engine     | 230 KB   | 230 KB   | 230 KB   | web ≤ 400 KB   |
+| Added to the player                          | no engine | no engine     | 232 KB   | 232 KB   | 232 KB   | web ≤ 400 KB   |
 
 Those in bold miss. 25 ns on web is for now.
 
@@ -553,7 +553,8 @@ are 2.67 ms:
   decoded them, and the samples it makes up to 2^24. The latter count until the thread that
   has them frees them. How long a file is for that is counted, and not what it says: Chromium
   and Firefox decode all of an MP3 that says it has one frame, and all three go on after what
-  is no frame. They have 48,000 samples for each second, also of a WAV that has 100.
+  is no frame. So a page is given the frames that were counted and nothing else, and a WAV
+  with a header that is written anew.
 - Tested on macOS, without a device and with the real one. Linux and Windows are of the same
   code, which was not run there.
 - Not measured: how long it takes from a touch to a sound, and headphones that are pulled out.
@@ -584,14 +585,14 @@ What its users download, before scripts and with them, by brotli at its highest:
 
 |                         | Before    | With scripts | And sound | More    | Brotli, more |
 | ----------------------- | --------- | ------------ | --------- | ------- | ------------ |
-| `dotlottie-player.wasm` | 1,222,184 | 1,397,299    | 1,413,705 | 191,521 | 61,689       |
+| `dotlottie-player.wasm` | 1,222,184 | 1,397,299    | 1,415,007 | 192,823 | 62,350       |
 | `index.js`              | 167,615   | 195,794      | 206,308   | 38,693  | 7,051        |
-| both                    | 1,389,799 | 1,593,093    | 1,620,013 | 230,214 | 68,740       |
+| both                    | 1,389,799 | 1,593,093    | 1,621,315 | 231,516 | 69,401       |
 
 `index.js` is the player's own JavaScript with what `wasm-bindgen` makes, which is in it twice:
 for the page and for the worker.
 
-All together 230 KB, and 400 are allowed. Without sound it was 203 KB (60 with brotli). An
+All together 232 KB, and 400 are allowed. Without sound it was 203 KB (60 with brotli). An
 animation without a script takes as long as it did:
 0.233 ms a frame before and after for `test.json` at 512 by 512 in Chromium, and 0.252 for
 `test.lottie`. A second run had both 0.7% faster. Both players were on one page and took turns.

@@ -98,9 +98,9 @@ impl Output {
         }
     }
 
-    pub(crate) fn add_file(&mut self, sound: u32, data: Vec<u8>, _: Info) {
+    pub(crate) fn add_file(&mut self, sound: u32, data: Vec<u8>, info: Info) {
         if let Some(page) = self.open() {
-            let _ = page.add_file(sound, data);
+            let _ = page.add_file(sound, info.alone(data));
         }
     }
 

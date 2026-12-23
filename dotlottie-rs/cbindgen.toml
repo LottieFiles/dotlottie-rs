@@ -15,7 +15,7 @@ typedef struct dotlottieDotLottieConfig DotLottieConfig;
 """
 
 [export]
-include = ["DotLottieInputKind", "DotLottieScriptValueKind"]
+include = ["DotLottieInputKind", "DotLottieScriptInputKind"]
 renaming_overrides_prefixing = false
 prefix = "dotlottie"
 item_types = ["globals", "enums", "structs", "unions", "typedefs", "opaque", "functions", "constants"]

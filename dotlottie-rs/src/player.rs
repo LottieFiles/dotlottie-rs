@@ -2160,7 +2160,7 @@ impl Player {
     ///
     /// Fails if it is of no kind there is, or if one of its numbers is not finite.
     #[cfg(feature = "script")]
-    pub fn script_input(&mut self, event: &InputEvent) -> Result<()> {
+    pub fn script_device_event(&mut self, event: &InputEvent) -> Result<()> {
         if !event.is_valid() {
             return Err(Error::InvalidParameter);
         }
@@ -2183,10 +2183,10 @@ impl Player {
     /// such input, or one of another kind, if it is `readonly`, or if the texts and lists
     /// of all its inputs come to more than 16 MiB.
     #[cfg(all(feature = "script", feature = "dotlottie"))]
-    pub fn set_script_value(&mut self, id: &CStr, value: InputValue<'_>) -> Result<()> {
+    pub fn set_script_input(&mut self, id: &CStr, value: InputValue<'_>) -> Result<()> {
         if self.script.is_some() {
-            let index = self.script_value_index(id);
-            return self.set_script_value_at(index.ok_or(Error::InvalidParameter)?, value);
+            let index = self.script_input_index(id);
+            return self.set_script_input_at(index.ok_or(Error::InvalidParameter)?, value);
         }
         if !value.is_valid() {
             return Err(Error::InvalidParameter);
@@ -2199,14 +2199,14 @@ impl Player {
     /// Where an input of the script that runs is in its list: to set or read many each
     /// frame without having them looked up by their ids.
     #[cfg(all(feature = "script", feature = "dotlottie"))]
-    pub fn script_value_index(&self, id: &CStr) -> Option<u32> {
+    pub fn script_input_index(&self, id: &CStr) -> Option<u32> {
         self.script.as_ref()?.inputs()?.number(id)
     }
 
-    /// The same as [`Self::set_script_value`], by the index of the input. It needs a script
+    /// The same as [`Self::set_script_input`], by the index of the input. It needs a script
     /// that runs.
     #[cfg(all(feature = "script", feature = "dotlottie"))]
-    pub fn set_script_value_at(&mut self, index: u32, value: InputValue<'_>) -> Result<()> {
+    pub fn set_script_input_at(&mut self, index: u32, value: InputValue<'_>) -> Result<()> {
         let inputs = self.script.as_mut().and_then(Script::inputs_mut);
         let inputs = inputs.ok_or(Error::InvalidParameter)?;
         if !value.is_valid() || inputs.is_readonly(index) {
@@ -2221,12 +2221,12 @@ impl Player {
     /// What an input of the script that runs is now, whoever set it. Of a trigger, how
     /// often the script fired it since that was last polled.
     #[cfg(all(feature = "script", feature = "dotlottie"))]
-    pub fn script_value(&self, id: &CStr) -> Option<InputValue<'_>> {
-        self.script_value_at(self.script_value_index(id)?)
+    pub fn script_input(&self, id: &CStr) -> Option<InputValue<'_>> {
+        self.script_input_at(self.script_input_index(id)?)
     }
 
     #[cfg(all(feature = "script", feature = "dotlottie"))]
-    pub fn script_value_at(&self, index: u32) -> Option<InputValue<'_>> {
+    pub fn script_input_at(&self, index: u32) -> Option<InputValue<'_>> {
         self.script.as_ref()?.inputs()?.value(index)
     }
 
@@ -2236,7 +2236,7 @@ impl Player {
     /// One that was set many times is answered once, and one that was set to what it was
     /// is not. Triggers come last, so that all that was set along with them is known.
     #[cfg(all(feature = "script", feature = "dotlottie"))]
-    pub fn poll_script_value(&mut self) -> Option<(&CStr, InputValue<'_>)> {
+    pub fn poll_script_input(&mut self) -> Option<(&CStr, InputValue<'_>)> {
         let inputs = self.script.as_mut()?.inputs_mut()?;
         let (index, times) = inputs.poll()?;
         let value = match inputs.value(index)? {

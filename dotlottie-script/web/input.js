@@ -133,7 +133,7 @@ export function listen(canvas, player, { keeps = false } = {}) {
   return {
     send() {
       const now = performance.now();
-      for (const [time, ...event] of waiting) player.script_input(...event, Math.max(0, now - time) / 1000);
+      for (const [time, ...event] of waiting) player.script_device_event(...event, Math.max(0, now - time) / 1000);
       waiting.length = 0;
     },
     stop: () => ending.abort(),

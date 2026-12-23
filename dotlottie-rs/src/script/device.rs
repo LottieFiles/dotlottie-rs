@@ -3,7 +3,7 @@
 
 use super::mailbox;
 
-/// One thing that happened, as an app hands it to [`crate::Player::script_input`].
+/// One thing that happened, as an app hands it to [`crate::Player::script_device_event`].
 /// Places and distances are in pixels of the canvas.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

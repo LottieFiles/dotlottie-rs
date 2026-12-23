@@ -58,7 +58,7 @@ pub enum DotLottieInputKind {
     Blur = 10,
 }
 
-/// One thing that happened, for `dotlottie_script_input`. What a kind has no use for is
+/// One thing that happened, for `dotlottie_script_device_event`. What a kind has no use for is
 /// ignored. Places and distances are in pixels of the canvas.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -102,11 +102,11 @@ impl From<DotLottieInputEvent> for crate::InputEvent {
     }
 }
 
-/// What a [`DotLottieScriptValue`] is of, and which member of its data is.
+/// What a [`DotLottieScriptInput`] is of, and which member of its data is.
 ///
 /// cbindgen:prefix-with-name=true
 #[repr(C)]
-pub enum DotLottieScriptValueKind {
+pub enum DotLottieScriptInputKind {
     Number = 0,
     Boolean = 1,
     Color = 2,
@@ -134,7 +134,7 @@ pub struct DotLottieScriptNumbers {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub union DotLottieScriptValueData {
+pub union DotLottieScriptInputData {
     pub number: f32,
     pub boolean: bool,
     /// `0xRRGGBBAA`.
@@ -150,14 +150,14 @@ pub union DotLottieScriptValueData {
 /// The value of an input of a script.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct DotLottieScriptValue {
-    /// A `DotLottieScriptValueKind`.
+pub struct DotLottieScriptInput {
+    /// A `DotLottieScriptInputKind`.
     pub kind: u32,
-    pub data: DotLottieScriptValueData,
+    pub data: DotLottieScriptInputData,
 }
 
 #[cfg(all(feature = "script", feature = "dotlottie"))]
-impl DotLottieScriptValue {
+impl DotLottieScriptInput {
     /// `None` if it is of no kind there is, or not what that has to be.
     ///
     /// # Safety
@@ -196,10 +196,10 @@ impl DotLottieScriptValue {
 }
 
 #[cfg(all(feature = "script", feature = "dotlottie"))]
-impl From<crate::InputValue<'_>> for DotLottieScriptValue {
+impl From<crate::InputValue<'_>> for DotLottieScriptInput {
     fn from(value: crate::InputValue<'_>) -> Self {
         use crate::InputValue;
-        use {DotLottieScriptValueData as Data, DotLottieScriptValueKind as Kind};
+        use {DotLottieScriptInputData as Data, DotLottieScriptInputKind as Kind};
 
         let (kind, data) = match value {
             InputValue::Number(number) => (Kind::Number, Data { number }),

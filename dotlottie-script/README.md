@@ -253,11 +253,11 @@ To pack one, from the folder it is in:
 | `player.unload_script()`                       | `dotlottie_unload_script(player)`                          | `player.unload_script()`                  |
 | `player.is_script_running()`                   | `dotlottie_is_script_running(player)`                      | `player.is_script_running()`              |
 | `player.script_error()`                        | `dotlottie_get_script_error(player, …)`                    | `player.script_error()`                   |
-| `player.script_input(&event)`                  | `dotlottie_script_input(player, events, count)`            | `player.script_input(kind, …)`            |
-| `player.set_script_value(c"speed", value)`     | `dotlottie_set_script_value(player, "speed", &value)`      | `player.set_script_number("speed", 200)`  |
-| `player.script_value(c"score")`                | `dotlottie_get_script_value(player, "score", &value)`      | `player.script_value("score")`            |
+| `player.script_device_event(&event)`           | `dotlottie_script_device_event(player, events, count)`     | `player.script_device_event(kind, …)`     |
+| `player.set_script_input(c"speed", value)`     | `dotlottie_set_script_input(player, "speed", &value)`      | `player.set_script_number("speed", 200)`  |
+| `player.script_input(c"score")`                | `dotlottie_get_script_input(player, "score", &value)`      | `player.script_input("score")`            |
 | `player.manifest()`                            | `dotlottie_get_manifest(player, …)`                        | `player.manifest_string()`                |
-| `player.poll_script_value()`                   | `dotlottie_poll_script_value(player, &id, &value)`         | `player.poll_script_value()`              |
+| `player.poll_script_input()`                   | `dotlottie_poll_script_input(player, &id, &value)`         | `player.poll_script_input()`              |
 
 The player has to be built with the feature `script`, and to be given its canvas before a
 file is loaded. A `.lottie` then starts the script that its `initial` names. An app that
@@ -290,7 +290,7 @@ in the next `tick`, and after that the app asks what the script did, until there
 player.set_script_number("speed", 250);
 player.fire_script_trigger("restart");
 player.tick(delta);
-for (let one; (one = player.poll_script_value()); ) console.log(one.id, one.value);
+for (let one; (one = player.poll_script_input()); ) console.log(one.id, one.value);
 ```
 
 - An input is heard of once, as it is by then, however often it was set. Triggers come last,
@@ -301,11 +301,11 @@ for (let one; (one = player.poll_script_value()); ) console.log(one.id, one.valu
   it before: else it is that one's inputs that are set, and those it does not have are refused.
 - On a page there is a function for each kind (`set_script_number`, `_boolean`, `_color`,
   `_choice`, `_text`, `_numbers`), and handing over an id takes longer than all the rest. For
-  hundreds of numbers a frame, take `script_value_index` once and use `set_script_number_at`,
+  hundreds of numbers a frame, take `script_input_index` once and use `set_script_number_at`,
   or make them one input that is a list.
 - One from `load_script_data` has no manifest, so it has no inputs.
 
-A script hears of the pointer and the keys only what the app hands it with `script_input`,
+A script hears of the pointer and the keys only what the app hands it with `script_device_event`,
 before the `tick` that is to see it. Places are pixels of the canvas, from its top left, and
 the player finds where on the stage that is. On a page, [`web/input.js`](web/input.js) does all of it:
 

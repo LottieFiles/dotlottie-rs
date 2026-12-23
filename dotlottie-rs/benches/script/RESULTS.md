@@ -525,7 +525,7 @@ pointer in it, from handing them to the player to the end of `update`:
 | one `viewport`                          | 1.5   | 1.6      | 2.9     | 1.4    | 3.0      | 14    |
 
 - Neither handing events over nor reading them allocates, also when there are more than fit.
-- What a page itself does with an event before it calls `script_input` is not in this.
+- What a page itself does with an event before it calls `script_device_event` is not in this.
 - The rest is as fast as before: with the same script, `idle` is up to 3.5% slower (1.8 ns on
   wasmtime), and `move`, `still`, `bounds` and `set-text` differ by less than the runs do. The
   guest of the benchmarks has grown, which alone makes its `set-text` 7% slower on macOS.

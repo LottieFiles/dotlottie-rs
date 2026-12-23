@@ -93,14 +93,14 @@ function check(core, scripts, effects, { lottie, lottieFile, chartFile }, hashes
       [MOVED, 70, 20],
       [UP, 90, 10, isHeld ? [70, 20] : undefined],
     ]) {
-      expect("takes an event", alone.script_input(kind, 0, 0, 0, x, y, 0, 0, 0, 0));
+      expect("takes an event", alone.script_device_event(kind, 0, 0, 0, x, y, 0, 0, 0, 0));
       alone.tick(FRAME);
       const at = drawn(alone).findIndex((pixel) => pixel);
       const is = [at % SIDE, Math.floor(at / SIDE)];
       expect(`scene ${scene} follows the pointer to ${place}: ${is}`, same(is, place));
     }
   }
-  expect("refuses what is no event", !alone.script_input(99, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+  expect("refuses what is no event", !alone.script_device_event(99, 0, 0, 0, 0, 0, 0, 0, 0, 0));
 
   alone.load_script_data(scalar, GROW, 1);
   for (let frame = 1; frame <= 8; frame++) {
@@ -174,11 +174,11 @@ function check(core, scripts, effects, { lottie, lottieFile, chartFile }, hashes
   const kinds = listed.map(({ id, type }) => `${id} ${type}`).join();
   expect(`lists its inputs: ${kinds}`, /^values numbers,.*seconds number,.*clicked trigger$/.test(kinds));
   expect("says what a control for one needs", listed[3].max === 2 && listed[5].readonly);
-  expect("has what was kept", file.script_value("title") === "né");
-  expect("has what the manifest says", file.script_value("color") === 0x5fa8d3ff);
+  expect("has what was kept", file.script_input("title") === "né");
+  expect("has what the manifest says", file.script_input("color") === 0x5fa8d3ff);
   const heard = () => {
     const all = [];
-    for (let one; (one = file.poll_script_value()); ) all.push(`${one.id} ${one.value}`);
+    for (let one; (one = file.poll_script_input()); ) all.push(`${one.id} ${one.value}`);
     return all.join();
   };
   expect(`hears nothing yet: ${heard()}`, heard() === "");
@@ -188,7 +188,7 @@ function check(core, scripts, effects, { lottie, lottieFile, chartFile }, hashes
     ["numbers", file.set_script_numbers("values", values)],
     ["a color", file.set_script_color("color", 0xff0000ff)],
     ["a number", file.set_script_number("seconds", 0)],
-    ["a number by its index", file.set_script_number_at(file.script_value_index("seconds"), 0.001)],
+    ["a number by its index", file.set_script_number_at(file.script_input_index("seconds"), 0.001)],
     ["a trigger", file.fire_script_trigger("replay")],
   ]) expect(`sets ${what}`, is);
   for (const [what, is] of [
@@ -197,15 +197,15 @@ function check(core, scripts, effects, { lottie, lottieFile, chartFile }, hashes
     ["what there is not", file.set_script_number("none", 1) || file.set_script_number_at(99, 1)],
     ["what is the script's", file.set_script_number("picked", 1) || file.fire_script_trigger("clicked")],
   ]) expect(`does not set ${what}`, !is);
-  for (const kind of [DOWN, UP]) file.script_input(kind, 0, 0, 0, SIDE / 2, SIDE / 2, 0, 0, 0, 0);
+  for (const kind of [DOWN, UP]) file.script_device_event(kind, 0, 0, 0, SIDE / 2, SIDE / 2, 0, 0, 0, 0);
   file.tick(FRAME);
-  const got = file.script_value("values");
+  const got = file.script_input("values");
   expect("has the numbers", got instanceof Float32Array && same(got, values));
   expect("draws them", !same(before, drawn(file)));
   const all = heard();
   expect(`hears what the script sets: ${all}`, all === "picked 50000,clicked 1");
   expect("hears it once", heard() === "");
-  expect("has none of an input there is not", file.script_value("none") === undefined);
+  expect("has none of an input there is not", file.script_input("none") === undefined);
 
   const dashboard = core.ScriptBridge.with_inputs(simd, DASHBOARD, 200);
   expect("sets what the app does not hear of", dashboard.run_with_inputs(3, 200, 0) === 0);
@@ -400,7 +400,7 @@ globalThis.listenToCanvas = async () => {
   canvas.style = "position: fixed; left: 50px; top: 40px; width: 100px; height: 100px";
   document.body.append(canvas);
   const told = [];
-  const input = listen(canvas, { script_input: (...event) => told.push(event) }, { keeps: true });
+  const input = listen(canvas, { script_device_event: (...event) => told.push(event) }, { keeps: true });
   globalThis.told = () => {
     input.send();
     return told.splice(0);

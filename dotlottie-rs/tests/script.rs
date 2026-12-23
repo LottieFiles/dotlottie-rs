@@ -176,7 +176,7 @@ fn a_script_follows_the_pointer() {
                 y,
                 ..InputEvent::default()
             };
-            player.script_input(&event).unwrap();
+            player.script_device_event(&event).unwrap();
             player.tick(FRAME).unwrap();
             assert_eq!(player.script_error(), None);
             let first = player.pixels().iter().position(|&pixel| pixel != 0);

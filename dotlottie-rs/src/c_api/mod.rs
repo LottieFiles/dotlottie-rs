@@ -468,7 +468,7 @@ pub unsafe extern "C" fn dotlottie_load_script_data(
 /// - `DotLottieResult::FeatureNotEnabled` if built without the `script` feature
 #[cfg_attr(not(feature = "script"), allow(unused_variables))]
 #[no_mangle]
-pub unsafe extern "C" fn dotlottie_script_input(
+pub unsafe extern "C" fn dotlottie_script_device_event(
     ptr: *mut Player,
     events: *const DotLottieInputEvent,
     count: usize,
@@ -488,7 +488,10 @@ pub unsafe extern "C" fn dotlottie_script_input(
             }
             let mut result = DotLottieResult::Success;
             for event in slice::from_raw_parts(events, count) {
-                if dotlottie_player.script_input(&(*event).into()).is_err() {
+                if dotlottie_player
+                    .script_device_event(&(*event).into())
+                    .is_err()
+                {
                     result = DotLottieResult::InvalidParameter;
                 }
             }
@@ -511,8 +514,8 @@ pub unsafe extern "C" fn dotlottie_script_input(
 ///
 /// # Example
 /// ```c
-/// DotLottieScriptValue value = { .kind = DotLottieScriptValueKind_Number, .data.number = 200 };
-/// dotlottie_set_script_value(player, "speed", &value);
+/// DotLottieScriptInput value = { .kind = DotLottieScriptInputKind_Number, .data.number = 200 };
+/// dotlottie_set_script_input(player, "speed", &value);
 /// ```
 ///
 /// # Returns
@@ -526,10 +529,10 @@ pub unsafe extern "C" fn dotlottie_script_input(
     allow(unused_variables)
 )]
 #[no_mangle]
-pub unsafe extern "C" fn dotlottie_set_script_value(
+pub unsafe extern "C" fn dotlottie_set_script_input(
     ptr: *mut Player,
     id: *const c_char,
-    value: *const DotLottieScriptValue,
+    value: *const DotLottieScriptInput,
 ) -> DotLottieResult {
     #[cfg(not(all(feature = "script", feature = "dotlottie")))]
     {
@@ -543,7 +546,7 @@ pub unsafe extern "C" fn dotlottie_set_script_value(
                 return DotLottieResult::InvalidParameter;
             };
             dotlottie_player
-                .set_script_value(CStr::from_ptr(id), value)
+                .set_script_input(CStr::from_ptr(id), value)
                 .map_or_else(DotLottieResult::from, |()| DotLottieResult::Success)
         })
     }
@@ -566,7 +569,7 @@ pub unsafe extern "C" fn dotlottie_set_script_value(
     allow(unused_variables)
 )]
 #[no_mangle]
-pub unsafe extern "C" fn dotlottie_get_script_value_index(
+pub unsafe extern "C" fn dotlottie_get_script_input_index(
     ptr: *mut Player,
     id: *const c_char,
     index: *mut u32,
@@ -581,7 +584,7 @@ pub unsafe extern "C" fn dotlottie_get_script_value_index(
             if id.is_null() || index.is_null() {
                 return DotLottieResult::InvalidParameter;
             }
-            match dotlottie_player.script_value_index(CStr::from_ptr(id)) {
+            match dotlottie_player.script_input_index(CStr::from_ptr(id)) {
                 Some(found) => {
                     *index = found;
                     DotLottieResult::Success
@@ -592,17 +595,17 @@ pub unsafe extern "C" fn dotlottie_get_script_value_index(
     }
 }
 
-/// The same as `dotlottie_set_script_value`, by the index of the input. It needs a script that
+/// The same as `dotlottie_set_script_input`, by the index of the input. It needs a script that
 /// runs.
 #[cfg_attr(
     not(all(feature = "script", feature = "dotlottie")),
     allow(unused_variables)
 )]
 #[no_mangle]
-pub unsafe extern "C" fn dotlottie_set_script_value_at(
+pub unsafe extern "C" fn dotlottie_set_script_input_at(
     ptr: *mut Player,
     index: u32,
-    value: *const DotLottieScriptValue,
+    value: *const DotLottieScriptInput,
 ) -> DotLottieResult {
     #[cfg(not(all(feature = "script", feature = "dotlottie")))]
     {
@@ -613,7 +616,7 @@ pub unsafe extern "C" fn dotlottie_set_script_value_at(
         exec_dotlottie_player_op!(ptr, |dotlottie_player| {
             match value.as_ref().and_then(|value| value.read()) {
                 Some(value) => dotlottie_player
-                    .set_script_value_at(index, value)
+                    .set_script_input_at(index, value)
                     .map_or_else(DotLottieResult::from, |()| DotLottieResult::Success),
                 None => DotLottieResult::InvalidParameter,
             }
@@ -639,10 +642,10 @@ pub unsafe extern "C" fn dotlottie_set_script_value_at(
     allow(unused_variables)
 )]
 #[no_mangle]
-pub unsafe extern "C" fn dotlottie_get_script_value(
+pub unsafe extern "C" fn dotlottie_get_script_input(
     ptr: *mut Player,
     id: *const c_char,
-    value: *mut DotLottieScriptValue,
+    value: *mut DotLottieScriptInput,
 ) -> DotLottieResult {
     #[cfg(not(all(feature = "script", feature = "dotlottie")))]
     {
@@ -654,7 +657,7 @@ pub unsafe extern "C" fn dotlottie_get_script_value(
             if id.is_null() || value.is_null() {
                 return DotLottieResult::InvalidParameter;
             }
-            match dotlottie_player.script_value(CStr::from_ptr(id)) {
+            match dotlottie_player.script_input(CStr::from_ptr(id)) {
                 Some(found) => {
                     value.write(found.into());
                     DotLottieResult::Success
@@ -686,10 +689,10 @@ pub unsafe extern "C" fn dotlottie_get_script_value(
     allow(unused_variables)
 )]
 #[no_mangle]
-pub unsafe extern "C" fn dotlottie_poll_script_value(
+pub unsafe extern "C" fn dotlottie_poll_script_input(
     ptr: *mut Player,
     id: *mut *const c_char,
-    value: *mut DotLottieScriptValue,
+    value: *mut DotLottieScriptInput,
 ) -> i32 {
     #[cfg(not(all(feature = "script", feature = "dotlottie")))]
     {
@@ -703,7 +706,7 @@ pub unsafe extern "C" fn dotlottie_poll_script_value(
         if id.is_null() || value.is_null() {
             return -1;
         }
-        match player.poll_script_value() {
+        match player.poll_script_input() {
             Some((of, found)) => {
                 id.write(of.as_ptr());
                 value.write(found.into());
@@ -4206,7 +4209,7 @@ mod script_tests {
             let player = dotlottie_new_player();
             let mut pixels = [0_u32; 64];
             dotlottie_set_sw_target(player, pixels.as_mut_ptr(), 8, 8, 8, ColorSpace::ABGR8888);
-            let send = |count| dotlottie_script_input(player, events.as_ptr(), count);
+            let send = |count| dotlottie_script_device_event(player, events.as_ptr(), count);
             assert_eq!(send(1), DotLottieResult::Success);
             let loaded = dotlottie_load_script_data(player, wasm.as_ptr(), wasm.len(), 8.0, 8.0);
             assert_eq!(loaded, DotLottieResult::Success);
@@ -4223,7 +4226,7 @@ mod script_tests {
                 (std::ptr::null_mut(), events.as_ptr()),
                 (player, std::ptr::null()),
             ] {
-                let sent = dotlottie_script_input(player, events, 1);
+                let sent = dotlottie_script_device_event(player, events, 1);
                 assert_eq!(sent, DotLottieResult::InvalidParameter);
             }
             assert_eq!(dotlottie_destroy(player), DotLottieResult::Success);
@@ -4257,12 +4260,12 @@ mod script_tests {
             ("manifest.json", manifest, true),
             ("w/s.wasm", &wasm, true),
         ]);
-        let value = |of: crate::InputValue<'_>| DotLottieScriptValue::from(of);
+        let value = |of: crate::InputValue<'_>| DotLottieScriptInput::from(of);
         use crate::InputValue as Of;
 
         unsafe {
             let player = dotlottie_new_player();
-            let set = |id: &CStr, of| dotlottie_set_script_value(player, id.as_ptr(), &value(of));
+            let set = |id: &CStr, of| dotlottie_set_script_input(player, id.as_ptr(), &value(of));
             let mut pixels = [0_u32; 64];
             dotlottie_set_sw_target(player, pixels.as_mut_ptr(), 8, 8, 8, ColorSpace::ABGR8888);
             // Kept until there is a script.
@@ -4273,7 +4276,7 @@ mod script_tests {
 
             let (mut id, mut got) = (std::ptr::null(), value(Of::Number(0.0)));
             let mut poll = || {
-                let is_there = dotlottie_poll_script_value(player, &mut id, &mut got);
+                let is_there = dotlottie_poll_script_input(player, &mut id, &mut got);
                 (is_there == 1).then(|| (CStr::from_ptr(id), got.read().unwrap()))
             };
             assert_eq!(poll(), Some((c"out", Of::Text("né"))));
@@ -4295,7 +4298,7 @@ mod script_tests {
             assert_eq!(set(c"list", Of::Numbers(&[1.0, 2.0])), Success);
             assert_eq!(set(c"is", Of::Boolean(true)), Success);
             let mut of = |id: &CStr| {
-                let found = dotlottie_get_script_value(player, id.as_ptr(), &mut got);
+                let found = dotlottie_get_script_input(player, id.as_ptr(), &mut got);
                 (found == Success).then(|| got.read().unwrap())
             };
             assert_eq!(of(c"list"), Some(Of::Numbers(&[1.0, 2.0])));
@@ -4303,10 +4306,10 @@ mod script_tests {
             assert_eq!(of(c"none"), None);
 
             let mut index = 9;
-            let found = dotlottie_get_script_value_index(player, c"is".as_ptr(), &mut index);
+            let found = dotlottie_get_script_input_index(player, c"is".as_ptr(), &mut index);
             assert_eq!((found, index), (Success, 4));
             let no = value(Of::Boolean(false));
-            assert_eq!(dotlottie_set_script_value_at(player, index, &no), Success);
+            assert_eq!(dotlottie_set_script_input_at(player, index, &no), Success);
             assert_eq!(of(c"is"), Some(Of::Boolean(false)));
 
             let mut wrong = value(Of::Text("a"));
@@ -4322,22 +4325,22 @@ mod script_tests {
                 std::ptr::null(),
             ] {
                 for id in [c"text", c"list"] {
-                    let set = dotlottie_set_script_value(player, id.as_ptr(), value);
+                    let set = dotlottie_set_script_input(player, id.as_ptr(), value);
                     assert_eq!(set, InvalidParameter);
                 }
             }
             assert_eq!(set(c"out", Of::Text("a")), InvalidParameter);
             let null = std::ptr::null_mut();
             let refused = [
-                dotlottie_set_script_value(null, c"is".as_ptr(), &no),
-                dotlottie_set_script_value(player, std::ptr::null(), &no),
-                dotlottie_set_script_value_at(player, 5, &no),
-                dotlottie_get_script_value(player, std::ptr::null(), &mut got),
-                dotlottie_get_script_value(player, c"is".as_ptr(), std::ptr::null_mut()),
-                dotlottie_get_script_value_index(player, c"none".as_ptr(), &mut index),
+                dotlottie_set_script_input(null, c"is".as_ptr(), &no),
+                dotlottie_set_script_input(player, std::ptr::null(), &no),
+                dotlottie_set_script_input_at(player, 5, &no),
+                dotlottie_get_script_input(player, std::ptr::null(), &mut got),
+                dotlottie_get_script_input(player, c"is".as_ptr(), std::ptr::null_mut()),
+                dotlottie_get_script_input_index(player, c"none".as_ptr(), &mut index),
             ];
             assert_eq!(refused, [InvalidParameter; 6]);
-            assert_eq!(dotlottie_poll_script_value(null, &mut id, &mut got), -1);
+            assert_eq!(dotlottie_poll_script_input(null, &mut id, &mut got), -1);
             assert_eq!(dotlottie_destroy(player), Success);
         }
     }

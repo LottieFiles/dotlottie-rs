@@ -274,7 +274,7 @@ fn a_player_hands_input_to_its_script() {
     player.load_script_data(&wasm, 32.0, 32.0).unwrap();
     let mut reds = |x: f32, y: f32| {
         player
-            .script_input(&InputEvent {
+            .script_device_event(&InputEvent {
                 pointer: 0,
                 x,
                 y,
@@ -293,11 +293,11 @@ fn a_player_hands_input_to_its_script() {
     assert_eq!(reds(2.0, 0.0), (16 * 16, (2, 0)));
 
     assert!(player
-        .script_input(&InputEvent {
+        .script_device_event(&InputEvent {
             x: f32::NAN,
             ..EVENT
         })
         .is_err());
     player.unload_script();
-    player.script_input(&EVENT).unwrap();
+    player.script_device_event(&EVENT).unwrap();
 }

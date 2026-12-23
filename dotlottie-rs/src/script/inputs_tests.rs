@@ -585,7 +585,7 @@ mod of_a_file {
     const STARTS: &str = r#""script":"game""#;
 
     fn number(player: &Player, id: &CStr) -> f32 {
-        match player.script_value(id) {
+        match player.script_input(id) {
             Some(InputValue::Number(number)) => number,
             other => panic!("{other:?}"),
         }
@@ -594,35 +594,35 @@ mod of_a_file {
     #[test]
     fn an_app_goes_by_the_ids() {
         let mut player = player();
-        assert_eq!(player.script_value(c"number"), None);
-        assert_eq!(player.poll_script_value(), None);
+        assert_eq!(player.script_input(c"number"), None);
+        assert_eq!(player.poll_script_input(), None);
         player.load_dotlottie_data(&file(STARTS)).unwrap();
         assert_eq!(player.script_error(), None);
         // What it did in `init` is heard before the first frame.
         let score = Some((c"score", InputValue::Number(15.0)));
-        assert_eq!(player.poll_script_value(), score);
-        assert_eq!(player.poll_script_value(), None);
-        assert_eq!(player.script_value(c"choice"), Some(InputValue::Choice(2)));
+        assert_eq!(player.poll_script_input(), score);
+        assert_eq!(player.poll_script_input(), None);
+        assert_eq!(player.script_input(c"choice"), Some(InputValue::Choice(2)));
 
         player
-            .set_script_value(c"number", InputValue::Number(1.0))
+            .set_script_input(c"number", InputValue::Number(1.0))
             .unwrap();
         player
-            .set_script_value(c"trigger", InputValue::Trigger(2))
+            .set_script_input(c"trigger", InputValue::Trigger(2))
             .unwrap();
         assert_eq!(number(&player, c"number"), 1.0);
         player.tick(16.0).unwrap();
         let score = Some((c"score", InputValue::Number(16.0)));
-        assert_eq!(player.poll_script_value(), score);
+        assert_eq!(player.poll_script_input(), score);
         let fired = Some((c"trigger", InputValue::Trigger(1)));
-        assert_eq!(player.poll_script_value(), fired);
-        assert_eq!(player.poll_script_value(), None);
+        assert_eq!(player.poll_script_input(), fired);
+        assert_eq!(player.poll_script_input(), None);
 
-        let index = player.script_value_index(c"number").unwrap();
+        let index = player.script_input_index(c"number").unwrap();
         player
-            .set_script_value_at(index, InputValue::Number(2.0))
+            .set_script_input_at(index, InputValue::Number(2.0))
             .unwrap();
-        assert_eq!(player.script_value_at(index), Some(InputValue::Number(2.0)));
+        assert_eq!(player.script_input_at(index), Some(InputValue::Number(2.0)));
 
         for (id, value) in [
             (c"none", InputValue::Number(1.0)),
@@ -634,18 +634,18 @@ mod of_a_file {
             (c"score", InputValue::Number(1.0)),
         ] {
             assert!(
-                player.set_script_value(id, value).is_err(),
+                player.set_script_input(id, value).is_err(),
                 "{id:?} {value:?}"
             );
         }
         assert!(player
-            .set_script_value_at(99, InputValue::Number(1.0))
+            .set_script_input_at(99, InputValue::Number(1.0))
             .is_err());
         assert_eq!(number(&player, c"score"), 16.0);
 
         player.unload_script();
-        assert_eq!(player.script_value(c"number"), None);
-        assert_eq!(player.script_value_index(c"number"), None);
+        assert_eq!(player.script_input(c"number"), None);
+        assert_eq!(player.script_input_index(c"number"), None);
     }
 
     /// A game goes on from where it was, whether it starts with the file or later.
@@ -653,7 +653,7 @@ mod of_a_file {
     fn what_is_set_before_a_script_starts_is_there_in_its_init() {
         for starts in [STARTS, ""] {
             let mut player = player();
-            let set = |player: &mut Player, id, value| player.set_script_value(id, value).unwrap();
+            let set = |player: &mut Player, id, value| player.set_script_input(id, value).unwrap();
             if starts.is_empty() {
                 player.load_dotlottie_data(&file(starts)).unwrap();
             }
@@ -664,7 +664,7 @@ mod of_a_file {
             set(&mut player, c"text", InputValue::Boolean(true));
             set(&mut player, c"trigger", InputValue::Trigger(1));
             assert!(player
-                .set_script_value(c"number", InputValue::Number(f32::NAN))
+                .set_script_input(c"number", InputValue::Number(f32::NAN))
                 .is_err());
             if starts.is_empty() {
                 player.load_script(c"game").unwrap();
@@ -672,12 +672,12 @@ mod of_a_file {
                 player.load_dotlottie_data(&file(starts)).unwrap();
             }
             assert_eq!(number(&player, c"score"), 103.0);
-            assert_eq!(player.script_value(c"text"), Some(InputValue::Text("")));
+            assert_eq!(player.script_input(c"text"), Some(InputValue::Text("")));
             player.tick(16.0).unwrap();
             assert_eq!(number(&player, c"score"), 106.0);
-            player.poll_script_value();
+            player.poll_script_input();
             let fired = Some((c"trigger", InputValue::Trigger(1)));
-            assert_eq!(player.poll_script_value(), fired);
+            assert_eq!(player.poll_script_input(), fired);
 
             // One that does not start leaves what is kept to the next, that does.
             player.unload_script();
@@ -698,18 +698,18 @@ mod of_a_file {
         let mut player = player();
         player.load_dotlottie_data(&file(STARTS)).unwrap();
         player.load_script(c"other").unwrap();
-        assert_eq!(player.script_value(c"number"), Some(InputValue::Text("")));
-        assert_eq!(player.script_value(c"score"), None);
+        assert_eq!(player.script_input(c"number"), Some(InputValue::Text("")));
+        assert_eq!(player.script_input(c"score"), None);
         // One from bytes has none that are listed.
         player
             .load_script_data(&wasm(REALLOC, "", ""), 8.0, 8.0)
             .unwrap();
-        assert_eq!(player.script_value(c"number"), None);
+        assert_eq!(player.script_input(c"number"), None);
 
         // Without a canvas none starts, so it is kept.
         let mut player = Player::new();
         player
-            .set_script_value(c"score", InputValue::Number(1.0))
+            .set_script_input(c"score", InputValue::Number(1.0))
             .unwrap();
         player.load_dotlottie_data(&file(STARTS)).unwrap();
         assert_eq!(player.script_error(), Some(&ScriptError::NoTarget));

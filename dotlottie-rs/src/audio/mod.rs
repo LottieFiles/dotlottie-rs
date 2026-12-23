@@ -291,10 +291,6 @@ impl<C: AudioClip> AudioManager<C> {
         }
     }
 
-    pub fn volume(&self) -> f32 {
-        self.global.volume
-    }
-
     fn audible(&self) -> bool {
         self.playing && self.forward
     }

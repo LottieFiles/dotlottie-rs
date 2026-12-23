@@ -239,6 +239,21 @@ contract! {
         InputEventAt Peek "event-at"(I32, ToNine);
         InputViewport Peek "viewport"(ToFour);
     }
+    "audio" {
+        SoundLoad Ask "[static]sound.load"(Bytes, ToTwo);
+        SoundFromSamples Ask "[static]sound.from-samples"(I32, I32, Words) -> I32;
+        SoundSeconds Ask "[method]sound.seconds"(I32) -> F32;
+        SoundPlay New "[method]sound.play"(I32, F32) -> I32;
+        SoundDrop Tape "[resource-drop]sound"(I32);
+        PlaybackSetLooping Tape "[method]playback.set-looping"(I32, I32);
+        PlaybackSetVolume Tape "[method]playback.set-volume"(I32, F32, F32);
+        PlaybackSetSpeed Tape "[method]playback.set-speed"(I32, F32, F32);
+        PlaybackPause Tape "[method]playback.pause"(I32);
+        PlaybackResume Tape "[method]playback.resume"(I32);
+        PlaybackStop Tape "[method]playback.stop"(I32, F32);
+        PlaybackPosition Ask "[method]playback.position"(I32, ToTwo);
+        PlaybackDrop Tape "[resource-drop]playback"(I32);
+    }
 }
 
 /// The function a module imports as `name` of `module`, whichever version of

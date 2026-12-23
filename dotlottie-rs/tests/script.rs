@@ -491,6 +491,15 @@ fn a_frame_costs_what_it_did() {
         (guest::HELD, "held", 1, (1, 0, 0)),
         (guest::EVENT_AT, "event-at", 500, (1, 0, 0)),
         (guest::VIEWPORT, "viewport", 500, (1, 0, 0)),
+        (guest::SOUND_PLAY, "sound-play", 500, (1, 500 * (16 + 8), 0)),
+        (guest::SOUND_VOLUME, "sound-volume", 500, (1, 500 * 16, 0)),
+        (
+            guest::SOUND_POSITION,
+            "sound-position",
+            500,
+            (501, 500 * 12, 0),
+        ),
+        (guest::SOUNDING, "sounding", 32, (1, 0, 0)),
         (
             guest::CHURN,
             "churn",

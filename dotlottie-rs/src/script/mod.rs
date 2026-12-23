@@ -25,6 +25,7 @@ mod tests;
 
 use crate::assets::Assets;
 use crate::scene::Scene;
+use crate::sound::{Output, Sounds};
 use host::Host;
 use input::Input;
 pub use input::InputEvent;
@@ -80,23 +81,26 @@ impl Script {
     pub(crate) fn load(wasm: &[u8], size: [f32; 2], assets: Assets) -> Result<Self, ScriptError> {
         const PLAIN: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
-        Self::load_on(wasm, size, assets, &PLAIN, size)
+        Self::load_on(wasm, size, assets, Output::new(0.0), &PLAIN, size)
     }
 
     /// Checks, links and starts `wasm`, whose stage is `size` and is on the canvas as
-    /// `matrix` says. Its pictures, fonts and animations are of `assets`.
+    /// `matrix` says. Its pictures, fonts, animations and sounds are of `assets`, and
+    /// `output` plays the last.
     pub(crate) fn load_on(
         wasm: &[u8],
         size: [f32; 2],
         assets: Assets,
+        output: Output,
         matrix: &[f32; 9],
         canvas: [f32; 2],
     ) -> Result<Self, ScriptError> {
         check::check(wasm)?;
         let linked = link::link_for(wasm, runtime::sharing())?;
+        let sounds = Sounds::new(assets.clone(), output);
         let scene = Scene::new(assets).map_err(ScriptError::Refused)?;
         let mut script = Self {
-            vm: Vm::new(&linked, Host::new(scene))?,
+            vm: Vm::new(&linked, Host::new(scene, sounds))?,
             input: linked.has_input.then(Input::new),
             size,
             fitted: [0.0; 9],
@@ -141,16 +145,23 @@ impl Script {
     /// Runs a frame of the script, `delta` seconds after the last. Whether
     /// there is anything to draw anew.
     pub(crate) fn update(&mut self, delta: f32) -> Result<bool, ScriptError> {
-        self.vm.host(|host| host.scene.go_on(delta));
+        self.vm.host(|host| {
+            host.scene.go_on(delta);
+            host.sounds.go_on(delta);
+        });
         self.vm.update(delta, FRAME_FUEL)?;
 
         self.flush()
     }
 
-    /// Hands ThorVG what is left to the end of a call. Whether there is any.
+    /// Hands ThorVG, and what plays its sounds, what is left to the end of a call. Whether
+    /// there is any for the first.
     fn flush(&mut self) -> Result<bool, ScriptError> {
         self.vm
-            .host(|host| host.scene.flush())
+            .host(|host| {
+                host.sounds.flush();
+                host.scene.flush()
+            })
             .map_err(ScriptError::Refused)
     }
 
@@ -163,6 +174,11 @@ impl Script {
         self.vm.host(|host| host.scene.fit(matrix));
 
         true
+    }
+
+    #[cfg(feature = "audio")]
+    pub(crate) fn sounds<R>(&mut self, with: impl FnOnce(&mut Sounds) -> R) -> R {
+        self.vm.host(|host| with(&mut host.sounds))
     }
 
     #[cfg(feature = "script-bench")]

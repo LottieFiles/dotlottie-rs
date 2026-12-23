@@ -28,10 +28,16 @@ typedef uint32_t dl_rgba;
 /* Each is to be dropped once it is not used here any more. A node that was added stays. */
 typedef uint32_t dl_node;
 typedef uint32_t dl_gradient;
+/* What plays goes on without either. */
+typedef uint32_t dl_sound;
+typedef uint32_t dl_playback;
 
 typedef struct { float width, height; } dl_size;
 typedef struct { bool is_some; float x, y, width, height; } dl_maybe_rect;
 typedef struct { bool is_some; float frames, seconds, width, height; } dl_maybe_info;
+
+typedef struct { bool is_some; dl_sound sound; } dl_maybe_sound;
+typedef struct { bool is_some; float seconds; } dl_maybe_seconds;
 
 typedef enum { DL_GROUP, DL_SHAPE, DL_TEXT, DL_PICTURE, DL_ANIMATION } dl_kind;
 typedef enum {
@@ -199,6 +205,27 @@ DL_IMPORT("effects", "tint")
 void dl_effects_tint(dl_node n, dl_rgba black, dl_rgba white, float intensity);
 DL_IMPORT("effects", "tritone")
 void dl_effects_tritone(dl_node n, dl_rgba shadow, dl_rgba midtone, dl_rgba highlight, float blend);
+
+/* sounds and music */
+DL_IMPORT("audio", "[static]sound.load")
+void dl_sound_load(const char *asset, uint32_t len, dl_maybe_sound *to);
+DL_IMPORT("audio", "[static]sound.from-samples")
+dl_sound dl_sound_from_samples(uint32_t rate, bool stereo, const float *samples, uint32_t count);
+DL_IMPORT("audio", "[method]sound.seconds") float dl_sound_seconds(dl_sound s);
+DL_IMPORT("audio", "[method]sound.play") dl_playback dl_sound_play(dl_sound s, float delay);
+DL_IMPORT("audio", "[resource-drop]sound") void dl_sound_drop(dl_sound s);
+DL_IMPORT("audio", "[method]playback.set-looping")
+void dl_playback_set_looping(dl_playback p, bool looping);
+DL_IMPORT("audio", "[method]playback.set-volume")
+void dl_playback_set_volume(dl_playback p, float volume, float seconds);
+DL_IMPORT("audio", "[method]playback.set-speed")
+void dl_playback_set_speed(dl_playback p, float speed, float seconds);
+DL_IMPORT("audio", "[method]playback.pause") void dl_playback_pause(dl_playback p);
+DL_IMPORT("audio", "[method]playback.resume") void dl_playback_resume(dl_playback p);
+DL_IMPORT("audio", "[method]playback.stop") void dl_playback_stop(dl_playback p, float seconds);
+DL_IMPORT("audio", "[method]playback.position")
+void dl_playback_position(dl_playback p, dl_maybe_seconds *to);
+DL_IMPORT("audio", "[resource-drop]playback") void dl_playback_drop(dl_playback p);
 
 #ifdef __cplusplus
 }

@@ -36,6 +36,7 @@ pub mod input;
 mod jobs;
 mod path;
 mod random;
+mod sound;
 
 pub use input::{
     key_down, key_pressed, key_released, pointer, pointers, viewport, Event, Key, Pointer, ALT,
@@ -47,6 +48,7 @@ pub use jobs::job;
 pub use jobs::parallel;
 pub use path::Path;
 pub use random::Random;
+pub use sound::{Playback, Sound};
 
 /// What `script.wit` has, as it is.
 #[doc(hidden)]

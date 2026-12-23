@@ -4,7 +4,8 @@ use super::contract::{Call, FAR};
 #[cfg(not(target_arch = "wasm32"))]
 use super::mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE_END, TAPE_LEN};
 use super::mailbox::{MAX_ANSWER, MAX_IDS};
-use crate::scene::{Along, Effect, Kind, Refused, Scene, TOO_MANY};
+use crate::scene::{finite, Along, Effect, Kind, Refused, Scene, TOO_MANY};
+use crate::sound::Sounds;
 
 pub(crate) const OUTSIDE: Refused = "an address outside the script's memory";
 const CUT: Refused = "a tape that ends early";
@@ -38,6 +39,7 @@ pub(crate) struct Far {
 
 pub(crate) struct Host {
     pub(crate) scene: Scene,
+    pub(crate) sounds: Sounds,
     /// The ids in the mailbox, in its order, and after how many of them are
     /// left: the tape says which were taken.
     ids: Vec<u32>,
@@ -107,9 +109,10 @@ fn sized([w, h]: [f32; 2]) -> [u32; MAX_ANSWER] {
 }
 
 impl Host {
-    pub(crate) fn new(scene: Scene) -> Self {
+    pub(crate) fn new(scene: Scene, sounds: Sounds) -> Self {
         Self {
             scene,
+            sounds,
             ids: Vec::new(),
             scratch: Default::default(),
             #[cfg(feature = "script-bench")]
@@ -439,6 +442,57 @@ impl Host {
                     let [id, ends @ ..] = take::<3>(&mut tape)?;
                     self.scene.set_segment(id, ends.map(f32::from_bits))?;
                 }
+                Call::SoundPlay => {
+                    let [sound, delay, id] = take(&mut tape)?;
+                    self.given(id)?;
+                    let sound = self.scene.lent(sound, Kind::Sound)?;
+                    let [delay] = finite([f32::from_bits(delay)])?;
+                    let tag = self.sounds.play(sound as u16, delay);
+                    self.scene.lend(id, Kind::Playback, tag)?;
+                }
+                Call::SoundDrop => {
+                    let [id] = take(&mut tape)?;
+                    let sound = self.scene.take_back(id, Kind::Sound)?;
+                    self.sounds.release(sound as u16);
+                }
+                Call::PlaybackSetLooping => {
+                    let [id, is_looping] = take(&mut tape)?;
+                    let tag = self.scene.lent(id, Kind::Playback)?;
+                    self.sounds.set_looping(tag, is_looping != 0);
+                }
+                Call::PlaybackSetVolume => {
+                    let [id, by @ ..] = take::<3>(&mut tape)?;
+                    let tag = self.scene.lent(id, Kind::Playback)?;
+                    let [volume, seconds] = finite(by.map(f32::from_bits))?;
+                    self.sounds.set_volume(tag, volume, seconds);
+                }
+                Call::PlaybackSetSpeed => {
+                    let [id, by @ ..] = take::<3>(&mut tape)?;
+                    let tag = self.scene.lent(id, Kind::Playback)?;
+                    let [speed, seconds] = finite(by.map(f32::from_bits))?;
+                    self.sounds.set_speed(tag, speed, seconds);
+                }
+                Call::PlaybackPause => {
+                    let [id] = take(&mut tape)?;
+                    let tag = self.scene.lent(id, Kind::Playback)?;
+                    self.sounds.set_paused(tag, true);
+                }
+                Call::PlaybackResume => {
+                    let [id] = take(&mut tape)?;
+                    let tag = self.scene.lent(id, Kind::Playback)?;
+                    self.sounds.set_paused(tag, false);
+                }
+                Call::PlaybackStop => {
+                    let [id, seconds] = take(&mut tape)?;
+                    let tag = self.scene.lent(id, Kind::Playback)?;
+                    let [seconds] = finite([f32::from_bits(seconds)])?;
+                    self.sounds.stop(tag, seconds);
+                }
+                Call::PlaybackDrop => {
+                    let [id] = take(&mut tape)?;
+                    // It plays on.
+                    self.scene.take_back(id, Kind::Playback)?;
+                }
                 Call::NodeId
                 | Call::Root
                 | Call::NodeBounds
@@ -453,7 +507,11 @@ impl Host {
                 | Call::AnimationIsComplete
                 | Call::InputEventAt
                 | Call::InputViewport
-                | Call::JobsRun => return Err("a call that is not for the tape"),
+                | Call::JobsRun
+                | Call::SoundLoad
+                | Call::SoundFromSamples
+                | Call::SoundSeconds
+                | Call::PlaybackPosition => return Err("a call that is not for the tape"),
             }
         }
 
@@ -533,6 +591,30 @@ impl Host {
             }
             Call::JobsRun if a > MAX_JOBS => return Err("more than 65,535 jobs"),
             Call::JobsRun => answer.jobs = a,
+            Call::SoundLoad => {
+                let name = memory.read(a, named(b)?, first).ok_or(OUTSIDE)?;
+                let name = std::str::from_utf8(name).map_err(|_| "a name that is not UTF-8")?;
+                let sound = self.sounds.load(name, |steps| self.scene.spend(steps))?;
+                let id = sound.map(|sound| self.scene.lend_next(Kind::Sound, sound.into()));
+                let id = id.transpose()?;
+                answer.words = Some([id.is_some().into(), id.unwrap_or_default(), 0, 0, 0]);
+            }
+            Call::SoundFromSamples => {
+                self.scene.spend(d as usize)?;
+                let samples = memory.read(c, bytes(d)?, first).ok_or(OUTSIDE)?;
+                let sound = self.sounds.make(a, b != 0, floats(samples)?)?;
+                answer.number = self.scene.lend_next(Kind::Sound, sound.into())?;
+            }
+            Call::SoundSeconds => {
+                let sound = self.scene.lent(a, Kind::Sound)?;
+                answer.number = self.sounds.seconds(sound as u16).to_bits();
+            }
+            Call::PlaybackPosition => {
+                let tag = self.scene.lent(a, Kind::Playback)?;
+                let position = self.sounds.position(tag);
+                let is_some = position.is_some().into();
+                answer.words = Some([is_some, position.unwrap_or_default().to_bits(), 0, 0, 0]);
+            }
             Call::AnimationFrame => answer.number = self.scene.frame(a)?.to_bits(),
             Call::AnimationIsComplete => answer.number = self.scene.is_complete(a)?.into(),
             _ => return Err("a call that is for the tape"),

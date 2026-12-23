@@ -24,7 +24,7 @@ has, measured here with `RUSTFLAGS="--cfg script_wamr"`.
 | Endless loop, stopped after                  | 73 ms     | 463 ms        | 13 ms    | 41 ms    | 36 ms    | stopped        |
 | Endless long paths, stopped after            | 53 ms     |               | 56 ms    | 63 ms    | 56 ms    | stopped        |
 | The three effects against native Rust        | ≤ 1.06x   |               |          |          |          | ≤ 1.2x         |
-| Added to the player                          | no engine | no engine     | 182 KB   | 182 KB   | 182 KB   | web ≤ 220 KB   |
+| Added to the player                          | no engine | no engine     | 230 KB   | 230 KB   | 230 KB   | web ≤ 400 KB   |
 
 Those in bold miss. 25 ns on web is for now.
 
@@ -42,9 +42,9 @@ Those in bold miss. 25 ns on web is for now.
   is about 8,000 KB on Android and misses. WAMR is 200 KB. All that scripts add to an arm64
   iOS library, stripped, is 346 KB, or 117 KB with xz.
 - No slower than Rive on web: not measured, see below.
-- Added to the web player: 182 KB of WebAssembly (57 KB with brotli) and 19 KB of
-  JavaScript (3 KB), with all eight interfaces, jobs, input and scripts of a file. Without
-  those of a file it was 177 KB (56) and 18 KB (3), without input 172 KB
+- Added to the web player: see dotlottie-web below for all of it, with sound. Before that it
+  was 182 KB of WebAssembly (57 KB with brotli) and 19 KB of JavaScript (3 KB), with all
+  eight interfaces, jobs, input and scripts of a file. Without those of a file it was 177 KB (56) and 18 KB (3), without input 172 KB
   (55) and 17 KB (2.5), and without jobs either 151 KB (47) and 9 KB (1.4). The player here is the build without
   SIMD, the scripts are with it. It was 184 KB until the small functions that write a
   linked module were kept as one of each, and not copied to wherever they are called.
@@ -505,6 +505,46 @@ pointer in it, from handing them to the player to the end of `update`:
   wasmtime), and `move`, `still`, `bounds` and `set-text` differ by less than the runs do. The
   guest of the benchmarks has grown, which alone makes its `set-text` 7% slower on macOS.
 
+## Sound
+
+The player's own work for sound, on wasmtime and in browsers. On web that is without what a
+page does then: nothing is heard there.
+
+| `sound/`   | What                                                  | macOS   | Chromium | Firefox | WebKit |
+| ---------- | ----------------------------------------------------- | ------- | -------- | ------- | ------ |
+| `sounding` | A frame of a script in which 32 sounds play on        | 162 ns  | 380 ns   | 300 ns  | 290 ns |
+| `volume`   | One `set-volume`                                      | 7.8 ns  | 7.4 ns   | 9.4 ns  | 8.1 ns |
+| `play`     | One `play`, which ends the oldest of 32, and its drop | 48 ns   | 51 ns    | 55 ns   | 53 ns  |
+| `position` | One `position`, which the script waits for            | 28 ns   | 815 ns   | 797 ns  | 750 ns |
+
+What the thread of the audio device does, for each 128 frames of 48,000 in a second, which
+are 2.67 ms:
+
+| Sounds that play | Mono    | Stereo  | Of a core |
+| ---------------- | ------- | ------- | --------- |
+| 0                | 0.29 µs | 0.29 µs | 0.01%     |
+| 1                | 0.58 µs | 0.58 µs | 0.02%     |
+| 32               | 9.6 µs  | 9.5 µs  | 0.36%     |
+
+- Targets: ≤ 15 ns to set something, 25 on web, and ≤ 2% of a core for 32 sounds, which are
+  met. A `play` was to take as little, and **misses**: it is two calls and 2,000 of them in a
+  frame, of which all but 32 end another. A game starts a few.
+- Nothing is allocated in a frame, also when sounds start. The thread of the device is made
+  not to either, which is not counted.
+- To find the oldest sound took 283 ns in one build and 41 in another of the same source: the
+  search kept a place and a voice, and branched at each. Now it is the least of the tags,
+  which end with the place, and takes the same in any.
+- Chromium, Firefox and WebKit play what is asked, as loud as asked, go round an MP3
+  without a gap, and are silent on a page nobody touched. What played by then is heard from
+  where it is. That is in the normal player and in the one in a worker.
+- An MP3 without the tag that encoders write is not cut to its sound in any of them, as
+  nothing says where that starts.
+- On web a sound is decoded whole, some 21 MB for a minute of stereo. Natively one of more
+  than 10 seconds is decoded as it plays.
+- `rect` in WebKit takes 70 to 74 µs by now, also with the player from before sound: that is
+  another WebKit than the one in the tables above. `idle` and `move` are as they were.
+- Not measured: how long it takes from a touch to a sound, and headphones that are pulled out.
+
 ## Scripts of a .lottie
 
 Microseconds to load a small animation and to start a script of 52 KB that does nothing. The
@@ -529,12 +569,17 @@ best of three runs on macOS and of two on WAMR, which differ by up to a tenth:
 
 What its users download, before scripts and with them, by brotli at its highest:
 
-|                              | Before    | With scripts | More    | Brotli, more |
-| ---------------------------- | --------- | ------------ | ------- | ------------ |
-| `dotlottie-player.wasm`      | 1,222,184 | 1,397,299    | 175,115 | 55,525       |
-| what `wasm-bindgen` makes    | 55,580    | 75,010       | 19,430  | 3,188        |
+|                         | Before    | With scripts | And sound | More    | Brotli, more |
+| ----------------------- | --------- | ------------ | --------- | ------- | ------------ |
+| `dotlottie-player.wasm` | 1,222,184 | 1,397,299    | 1,413,501 | 191,317 | 61,649       |
+| `index.js`              | 167,615   | 195,794      | 206,308   | 38,693  | 7,051        |
+| both                    | 1,389,799 | 1,593,093    | 1,619,809 | 230,010 | 68,700       |
 
-195 KB together, and 220 are allowed. An animation without a script takes as long as it did:
+`index.js` is the player's own JavaScript with what `wasm-bindgen` makes, which is in it twice:
+for the page and for the worker.
+
+All together 230 KB, and 400 are allowed. Without sound it was 203 KB (60 with brotli). An
+animation without a script takes as long as it did:
 0.233 ms a frame before and after for `test.json` at 512 by 512 in Chromium, and 0.252 for
 `test.lottie`. A second run had both 0.7% faster. Both players were on one page and took turns.
 

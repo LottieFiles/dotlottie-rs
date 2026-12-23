@@ -222,6 +222,8 @@ pub struct Player {
     /// First, to be dropped while the renderer still is.
     #[cfg(feature = "script")]
     script: Option<Script>,
+    #[cfg(all(feature = "script", target_arch = "wasm32"))]
+    script_audio: Option<crate::sound::ScriptAudio>,
     #[cfg(feature = "script")]
     script_error: Option<ScriptError>,
     /// Whether that script, or the one that failed, goes when the file does.
@@ -240,6 +242,8 @@ pub struct Player {
     dotlottie_manager: Option<DotLottieManager>,
     #[cfg(feature = "audio")]
     audio: Option<Rc<RefCell<AudioManager>>>,
+    #[cfg(feature = "audio")]
+    volume: f32,
     asset_resolver: Option<UserAssetResolver>,
     direction: Direction,
     active_marker: Option<CString>,
@@ -318,6 +322,8 @@ impl Player {
         Player {
             #[cfg(feature = "script")]
             script: None,
+            #[cfg(all(feature = "script", target_arch = "wasm32"))]
+            script_audio: None,
             #[cfg(feature = "script")]
             script_error: None,
             #[cfg(all(feature = "script", feature = "dotlottie"))]
@@ -346,6 +352,8 @@ impl Player {
             dotlottie_manager: None,
             #[cfg(feature = "audio")]
             audio: None,
+            #[cfg(feature = "audio")]
+            volume: 1.0,
             asset_resolver: None,
             direction: Direction::Forward,
             active_marker: None,
@@ -364,20 +372,24 @@ impl Player {
     /// Applied on top of per-layer volume; takes effect immediately.
     #[cfg(feature = "audio")]
     pub fn set_audio_volume(&mut self, volume: f32) {
+        self.volume = if volume > 0.0 { volume.min(1.0) } else { 0.0 };
         if let Some(am) = &self.audio {
-            am.borrow_mut().set_volume(volume);
+            am.borrow_mut().set_volume(self.volume);
+        }
+        #[cfg(feature = "script")]
+        if let Some(script) = &mut self.script {
+            script.sounds(|sounds| sounds.output().set_volume(self.volume));
         }
     }
 
     #[cfg(feature = "audio")]
     pub fn audio_volume(&self) -> f32 {
-        self.audio.as_ref().map_or(1.0, |am| am.borrow().volume())
+        self.volume
     }
 
     /// Create the audio manager and attach the renderer's audio resolver.
     #[cfg(feature = "audio")]
     fn setup_audio(&mut self) {
-        let volume = self.audio_volume();
         let lookup = self.build_audio_lookup();
         self.audio = Some(Rc::new(RefCell::new(AudioManager::new(lookup))));
         self.attach_audio_resolver();
@@ -385,7 +397,7 @@ impl Player {
             let mut am = am.borrow_mut();
             am.set_rate(self.speed);
             am.set_direction(self.direction == Direction::Forward);
-            am.set_volume(volume);
+            am.set_volume(self.volume);
         }
         // Anchor at the loaded frame (end_frame for reverse modes), not 0.
         self.audio_set_playhead(self.current_frame());
@@ -2042,7 +2054,8 @@ impl Player {
         }
         let size = [width, height];
         let (matrix, canvas) = self.stage(size);
-        let mut script = Script::load_on(wasm, size, self.assets(), &matrix, canvas)?;
+        let (assets, output) = (self.assets(), self.sound_output());
+        let mut script = Script::load_on(wasm, size, assets, output, &matrix, canvas)?;
         let overlay = script.scene(|scene| Overlay(scene.paint().cast()));
         // SAFETY: the scene is `self.script`'s from here on, and is taken off
         // the renderer before that is dropped.
@@ -2050,6 +2063,26 @@ impl Player {
         self.script = Some(script);
 
         Ok(())
+    }
+
+    /// What plays the sounds of the next script.
+    #[cfg(feature = "script")]
+    fn sound_output(&self) -> crate::sound::Output {
+        #[cfg(feature = "audio")]
+        let volume = self.volume;
+        #[cfg(not(feature = "audio"))]
+        let volume = 1.0;
+        #[cfg(target_arch = "wasm32")]
+        return crate::sound::Output::on(self.script_audio.clone(), volume);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::sound::Output::new(volume)
+    }
+
+    /// Has the scripts that are loaded from now on play their sounds by `page`. Without it
+    /// they are not heard.
+    #[cfg(all(feature = "script", target_arch = "wasm32"))]
+    pub fn set_script_audio(&mut self, page: Option<crate::sound::ScriptAudio>) {
+        self.script_audio = page;
     }
 
     /// Stops the script, if there is one, and clears what it drew.

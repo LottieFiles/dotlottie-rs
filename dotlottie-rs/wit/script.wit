@@ -249,6 +249,41 @@ interface input {
   viewport: func() -> rect;
 }
 
+// Sounds and music. A `sound` is what can be played, and a `playback` is one time that it
+// is played: ten coins at once are one sound and ten playbacks.
+//
+// Time goes on for a playback whether or not anybody hears it: muted, on a page that was
+// not touched yet, or in a player without sound. It stops while the script does. Dropping
+// a sound or a playback does not stop what is playing.
+interface audio {
+  resource sound {
+    // An MP3 or a WAV of the .lottie, by its name. None if there is none, or if it is
+    // another kind of file.
+    load: static func(asset: string) -> option<sound>;
+    // One that the script made. Samples from -1 to 1, or the nearer of the two: left,
+    // right, left if stereo. There are 8,000 to 96,000 of them in a second, or twice as
+    // many. A script may hold some three minutes of such sounds.
+    from-samples: static func(rate: u32, stereo: bool, samples: list<f32>) -> sound;
+    seconds: func() -> f32;                       // how long it is
+    // From its start, in `delay` seconds. All that is played in one `update` counts from
+    // the same moment. Up to 32 at once: then the oldest that does not loop ends.
+    play: func(delay: f32) -> playback;
+  }
+
+  // What is set before it starts counts from its start.
+  resource playback {
+    set-looping: func(looping: bool);             // false to start with
+    // These two get there evenly in so many seconds, or at once with 0. To start with,
+    // both are 1.
+    set-volume: func(volume: f32, seconds: f32);  // 0 to 1, or the nearer of the two
+    set-speed: func(speed: f32, seconds: f32);    // 0.25 to 4; 2 is an octave higher
+    pause: func();
+    resume: func();
+    stop: func(seconds: f32);                     // fades out for so long, and is over
+    position: func() -> option<f32>;              // in seconds; none once it is over
+  }
+}
+
 interface lifecycle {
   use types.{size};
   init: func(stage: size);
@@ -272,7 +307,7 @@ interface work {
 world script {
   import types; import scene; import paint; import shape;
   import text; import picture; import animation; import effects;
-  import input;
+  import input; import audio;
   export lifecycle;
 }
 

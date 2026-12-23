@@ -10,7 +10,7 @@ makes that easier:
 
 | Folder  | For        | Examples                                                       |
 | ------- | ---------- | -------------------------------------------------------------- |
-| `rust/` | Rust       | [`fire`](rust/examples/fire.rs), [`explosion`](rust/examples/explosion.rs), [`light`](rust/examples/light.rs), [`lava`](rust/examples/lava.rs), [`paint`](rust/examples/paint.rs) |
+| `rust/` | Rust       | [`fire`](rust/examples/fire.rs), [`explosion`](rust/examples/explosion.rs), [`light`](rust/examples/light.rs), [`lava`](rust/examples/lava.rs), [`paint`](rust/examples/paint.rs), [`chimes`](rust/examples/chimes.rs) |
 | `c/`    | C and C++  | [`snow`](c/examples/snow.c)                                    |
 
 `make script-examples` at the root of the repository compiles all of them into
@@ -77,6 +77,29 @@ Events are there for one `update`, and up to 254 of them. If there are more, mov
 added up, and presses are kept. If even those are too many, all is let go: the script is
 told so by a `BLUR`, so that nothing stays held.
 
+### Sounds and music
+
+```rust
+let coin = Sound::load("coin.mp3").unwrap();
+let music = Sound::load("theme.mp3").unwrap().play();
+music.set_looping(true).set_volume(0.0, 0.0).set_volume(0.6, 2.0);
+
+// Later:
+coin.play().set_speed(1.2, 0.0);
+music.stop(1.0);
+```
+
+A `Sound` is an MP3 or a WAV of the `.lottie`, or samples that the script makes
+(`Sound::from_samples`, as [`chimes`](rust/examples/chimes.rs) does). Each `play` is a
+`Playback` of its own, which need not be kept: what plays goes on without it. A playback
+gets to a volume or a speed evenly, in as many seconds as it is told, and stopping fades it
+out likewise. `play_in` starts one a little later, so that notes can be in time with each
+other whatever the frames are.
+
+There are up to 32 playbacks at once. One more ends the oldest that does not loop. Time goes
+on for a playback also where nobody hears it, so `position` is the same for everyone: what
+is seen can go by it.
+
 ### Work on every core
 
 ```rust
@@ -112,12 +135,13 @@ The clang that comes with Xcode makes no WebAssembly. That of Homebrew's `llvm` 
 
 ## In a .lottie
 
-A `.lottie` is a ZIP. Its scripts are in `w/`, beside the animations (`a/`), pictures (`i/`)
-and fonts (`f/`) that they load by name:
+A `.lottie` is a ZIP. Its scripts are in `w/`, beside the animations (`a/`), pictures (`i/`),
+fonts (`f/`) and sounds (`u/`) that they load by name:
 
     game.lottie
     ├── manifest.json
     ├── a/coin.json
+    ├── u/coin.mp3
     └── w/game.wasm
 
 ```json
@@ -145,7 +169,7 @@ load a file that has none.
 
 To pack one, from the folder it is in:
 
-    zip -X -D -r ../game.lottie manifest.json a w
+    zip -X -D -r ../game.lottie manifest.json a u w
 
 `dotlottie-js` does not know of scripts yet: it leaves them out of a file that it saves.
 
@@ -176,6 +200,13 @@ is no error: ask for `script_error`.
 
 A script draws in `tick`, also when no animation plays, or there is none. So go on calling
 that while `is_script_running`.
+
+Its sounds are heard if the player is built with the feature `audio` too: on the device that
+the system has as its default, as loud as `set_audio_volume` says. Without that feature a
+script runs all the same, and is silent. They stop while the app does not call `tick`.
+Pausing the animation pauses neither the script nor its sounds. On the web a player has to be
+given what plays them (`player.set_script_audio`), which `dotlottie-web` does, and a page
+makes no sound before somebody touches it.
 
 A script hears only what the app hands it with `script_input`, before the `tick` that is to
 see it. Places are pixels of the canvas, from its top left, and the player finds where on

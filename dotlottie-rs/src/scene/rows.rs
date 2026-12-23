@@ -5,13 +5,13 @@ use std::ops::{Index, IndexMut};
 use super::Refused;
 
 /// Rows of one kind, next to each other. One that ended is the next one's.
-pub(super) struct Rows<T> {
+pub(crate) struct Rows<T> {
     rows: Vec<T>,
     free: Vec<u16>,
 }
 
 impl<T> Rows<T> {
-    pub(super) const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             rows: Vec::new(),
             free: Vec::new(),
@@ -19,7 +19,7 @@ impl<T> Rows<T> {
     }
 
     /// Where it is from now on. `many` is why there may be no more.
-    pub(super) fn put(&mut self, row: T, many: Refused) -> Result<u16, Refused> {
+    pub(crate) fn put(&mut self, row: T, many: Refused) -> Result<u16, Refused> {
         if let Some(index) = self.free.pop() {
             self.rows[usize::from(index)] = row;
             return Ok(index);
@@ -31,7 +31,7 @@ impl<T> Rows<T> {
     }
 
     /// Has the place be another's. What is there stays until then.
-    pub(super) fn end(&mut self, index: u16) {
+    pub(crate) fn end(&mut self, index: u16) {
         self.free.push(index);
     }
 

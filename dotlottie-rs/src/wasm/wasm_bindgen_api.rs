@@ -449,6 +449,13 @@ impl DotLottiePlayerWasm {
         Ok(self.player.load_script_data(data, width, height)?)
     }
 
+    /// Has the scripts that are started from now on play their sounds by `audio`. Without it
+    /// they are not heard.
+    #[cfg(feature = "script")]
+    pub fn set_script_audio(&mut self, audio: Option<crate::sound::ScriptAudio>) {
+        self.player.set_script_audio(audio);
+    }
+
     /// Whether a .lottie that is loaded from now on starts the script that its manifest
     /// says starts with it, which it does unless told not to.
     #[cfg(all(feature = "script", feature = "dotlottie"))]

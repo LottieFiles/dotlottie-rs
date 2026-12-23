@@ -6,6 +6,7 @@ const SIDE = 200;
 const MOVE = 1, TRANSFORM = 2, STILL = 3, MATH = 5, PATH = 6, RECT = 7, IDLE = 8;
 const ENDLESS = 9, PARTICLES = 10, RECURSE = 11, REFUSED = 12, HOARD = 13, GROW = 14, FLOOD = 15, WILD = 16, EVERY = 47;
 const EVENTS = 81, EVENT_AT = 82, VIEWPORT = 83, HELD = 84;
+const SOUND_PLAY = 85, SOUND_VOLUME = 86, SOUND_POSITION = 87, SOUNDING = 88;
 
 const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
 
@@ -229,6 +230,11 @@ function measure(core, { scalar, simd }, effects, each) {
     results[`input/${name}`] = time((times) => made.run_with(times, 1));
     made.free();
   }
+  // Nothing is heard: this is what the player does, and not the page.
+  bridge("sound/sounding", simd, SOUNDING, 32);
+  bridge("sound/play", simd, SOUND_PLAY, 2000);
+  bridge("sound/volume", simd, SOUND_VOLUME, 2000);
+  bridge("sound/position", simd, SOUND_POSITION, 2000);
   bridge("math/scalar", scalar, MATH, 10000);
   bridge("math/simd", simd, MATH, 10000);
   for (const count of [2000, 10000]) {

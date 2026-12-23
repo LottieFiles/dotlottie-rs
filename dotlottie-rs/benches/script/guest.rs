@@ -30,6 +30,14 @@ pub const EVENT_AT: f32 = 82.0;
 pub const VIEWPORT: f32 = 83.0;
 /// Moves a node with the pointer, by what the SDK keeps of it.
 pub const HELD: f32 = 84.0;
+/// Plays a sound that many times.
+pub const SOUND_PLAY: f32 = 85.0;
+/// Has 32 sounds play, and one after the other get another volume, that many times.
+pub const SOUND_VOLUME: f32 = 86.0;
+/// The same, and asks how far they are.
+pub const SOUND_POSITION: f32 = 87.0;
+/// Has that many play on, and does nothing else.
+pub const SOUNDING: f32 = 88.0;
 /// What has every node do one thing, by its name and its scene. `pick` is asked once
 /// for all of them, and from `blur` on the nodes are no shapes.
 pub const EACH: [(&str, f32); 61] = [

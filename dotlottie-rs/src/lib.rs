@@ -14,6 +14,8 @@ mod scene;
 /// cbindgen:ignore
 #[cfg(feature = "script")]
 mod script;
+#[cfg(feature = "script")]
+mod sound;
 #[cfg(feature = "script-bench")]
 #[doc(hidden)]
 pub use script::bench as script_bench;

@@ -1,6 +1,8 @@
 //! What the benches and tests measure apart: a script without the drawing, and
 //! ThorVG without a script.
 
+#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+pub use crate::sound::Mixing;
 use std::rc::Rc;
 
 use super::contract::{Param, FAR, FUNCTIONS};

@@ -6,6 +6,7 @@ wit_bindgen::generate!({ path: "../../../wit", world: "script" });
 use std::cell::RefCell;
 
 use dotlottie::script::{
+    audio::{Playback, Sound},
     input,
     paint::{Gradient, Spread},
     scene::{self, Blend, Kind, Mask, Node},
@@ -72,6 +73,14 @@ enum Scene {
     Viewport(usize),
     /// Has the SDK keep what is held, and moves a node by that.
     Held(Node),
+    /// Plays a sound as many times.
+    Play(Sound, usize),
+    /// Sets the volume of what plays, one after the other, as many times.
+    Volume(Vec<Playback>, usize),
+    /// Asks how far it is, as many times.
+    Position(Vec<Playback>, usize),
+    /// Has as many sounds play on.
+    Sounding,
     /// All of those in turn.
     Every(Vec<Node>, Vec<Gradient>, Vec<Trio>, Vec<Vec<Node>>),
 }
@@ -321,6 +330,23 @@ fn squares(count: usize) -> Vec<Node> {
         .collect()
 }
 
+/// A second of a sound.
+fn wave() -> Sound {
+    let samples: Vec<f32> = (0..44_100).map(|nth| (nth as f32 * 0.06).sin()).collect();
+    Sound::from_samples(44_100, false, &samples)
+}
+
+fn looping(count: usize) -> Vec<Playback> {
+    let sound = wave();
+    let playbacks = (0..count).map(|nth| {
+        let playback = sound.play(0.0);
+        playback.set_looping(true);
+        playback.set_speed(1.0 + nth as f32 / 64.0, 0.0);
+        playback
+    });
+    playbacks.collect()
+}
+
 fn trios(count: usize) -> Vec<Trio> {
     let root = scene::root();
     let mut nodes = squares(3 * count).into_iter();
@@ -386,6 +412,13 @@ impl Guest for Script {
             82 => Scene::EventAt(count),
             83 => Scene::Viewport(count),
             84 => Scene::Held(squares(1).remove(0)),
+            85 => Scene::Play(wave(), count),
+            86 => Scene::Volume(looping(32), count),
+            87 => Scene::Position(looping(32), count),
+            88 => {
+                looping(count);
+                Scene::Sounding
+            }
             9 => Scene::Endless,
             10 => Scene::Particles(Particles::new(count), squares(count)),
             11 => Scene::Recurse(Node::new(Kind::Shape)),
@@ -511,6 +544,22 @@ impl Guest for Script {
                     }
                     std::hint::black_box(sum);
                 }
+                Scene::Play(sound, count) => {
+                    for _ in 0..*count {
+                        sound.play(0.0);
+                    }
+                }
+                Scene::Volume(playing, count) => {
+                    let volume = time % 1.0;
+                    for playback in playing.iter().cycle().take(*count) {
+                        playback.set_volume(volume, 0.1);
+                    }
+                }
+                Scene::Position(playing, count) => {
+                    let all = playing.iter().cycle().take(*count);
+                    std::hint::black_box(all.filter_map(Playback::position).sum::<f32>());
+                }
+                Scene::Sounding => {}
                 Scene::Held(node) => {
                     use dotlottie_script::{key_down, pointer, Key};
 

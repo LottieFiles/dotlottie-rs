@@ -12,6 +12,7 @@ mod compose;
 mod copy;
 mod effects;
 mod gradient;
+mod lent;
 mod picture;
 mod probe;
 mod rows;
@@ -25,7 +26,7 @@ pub(crate) use gradient::Along;
 use gradient::Gradient;
 use picture::{File, Picture};
 use probe::{Extent, Place, Spot, NOWHERE};
-use rows::Rows;
+pub(crate) use rows::Rows;
 use shape::Look;
 use sprite::{Lottie, Sprite};
 use text::{Font, Text};
@@ -86,6 +87,9 @@ pub(crate) enum Kind {
     Animation(u16),
     /// Not a node, though it is in a slot as they are.
     Gradient(u16),
+    /// Nor are these, which are not the scene's: see [`Scene::lend`].
+    Sound,
+    Playback,
 }
 
 impl Kind {
@@ -320,7 +324,7 @@ fn within<const N: usize>(numbers: [f32; N], most: f32, why: Refused) -> Result<
 }
 
 #[inline(always)]
-fn finite<const N: usize>(numbers: [f32; N]) -> Result<[f32; N], Refused> {
+pub(crate) fn finite<const N: usize>(numbers: [f32; N]) -> Result<[f32; N], Refused> {
     within(numbers, f32::MAX, NOT_FINITE)
 }
 
@@ -553,7 +557,7 @@ impl Scene {
     /// Ends what a node had for its kind. Its paint is gone by now.
     fn end_row(&mut self, kind: Kind) {
         match kind {
-            Kind::Group | Kind::Shape | Kind::Gradient(_) => {}
+            Kind::Group | Kind::Shape | Kind::Gradient(_) | Kind::Sound | Kind::Playback => {}
             Kind::Filtered(index) => self.effects.end(index),
             Kind::Text(index) => {
                 self.texts[index] = Text::START;
@@ -572,7 +576,7 @@ impl Scene {
     }
 
     /// Has the script pay for `steps` that its call takes.
-    fn spend(&mut self, steps: usize) -> Result<(), Refused> {
+    pub(crate) fn spend(&mut self, steps: usize) -> Result<(), Refused> {
         self.work = self.work.checked_sub(steps).ok_or(TOO_MUCH)?;
         Ok(())
     }

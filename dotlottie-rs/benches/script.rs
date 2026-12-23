@@ -153,6 +153,45 @@ fn input(c: &mut Criterion) {
     group.finish();
 }
 
+/// What a script's thread does for sound: 2,000 calls of a kind, and frames in which 32 play
+/// and nothing is new. What is heard is made on another thread, and is not in this.
+fn sound(c: &mut Criterion) {
+    const COUNT: u64 = 2_000;
+
+    let _player = player();
+    let wasm = guest(true);
+    let mut group = c.benchmark_group("sound");
+    let id = BenchmarkId::from_parameter;
+    frames(&mut group, id("sounding"), wasm, guest::SOUNDING, 32);
+    group.throughput(Throughput::Elements(COUNT));
+    for (name, scene) in [
+        ("play", guest::SOUND_PLAY),
+        ("volume", guest::SOUND_VOLUME),
+        ("position", guest::SOUND_POSITION),
+    ] {
+        frames(&mut group, id(name), wasm, scene, COUNT);
+    }
+    #[cfg(feature = "audio")]
+    mixing(&mut group);
+    group.finish();
+}
+
+/// What the thread of the audio device does, for each frame of its own.
+#[cfg(feature = "audio")]
+fn mixing(group: &mut BenchmarkGroup<WallTime>) {
+    use dotlottie_rs::script_bench::Mixing;
+
+    group.throughput(Throughput::Elements(Mixing::FRAMES as u64));
+    for (name, is_stereo) in [("mono", false), ("stereo", true)] {
+        for count in [0, 1, 32] {
+            let mut mixing = Mixing::new(count, is_stereo);
+            group.bench_function(BenchmarkId::new(name, count), |b| {
+                b.iter(|| mixing.render())
+            });
+        }
+    }
+}
+
 /// Arithmetic alone.
 fn math(c: &mut Criterion) {
     let _player = player();
@@ -328,6 +367,6 @@ criterion_group! {
         .warm_up_time(Duration::from_millis(300))
         .measurement_time(Duration::from_millis(1000))
         .sample_size(30);
-    targets = bridge, call, input, math, frame, effect, load, file, runaway
+    targets = bridge, call, input, sound, math, frame, effect, load, file, runaway
 }
 criterion_main!(benches);

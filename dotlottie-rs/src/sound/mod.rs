@@ -13,6 +13,7 @@ mod device;
 mod file;
 #[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
 mod mixer;
+/// cbindgen:ignore
 #[cfg(target_arch = "wasm32")]
 mod page;
 #[cfg(not(target_arch = "wasm32"))]

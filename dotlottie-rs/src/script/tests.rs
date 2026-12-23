@@ -760,13 +760,18 @@ fn a_script_without_stack_is_stopped() {
         "(f64.const 1) ".repeat(count),
     );
     let _player = player();
-    let mut script = Script::load(
-        &script(&imports, &deep, &body),
-        [1.0, 1.0],
-        Assets::default(),
-    )
-    .unwrap();
-    // With as much as there may be to spend, it is the stack that ends.
-    let ran = script.vm.update(0.0, i32::MAX);
-    assert!(matches!(ran, Err(ScriptError::Trap(_))), "{ran:?}");
+    let wasm = script(&imports, &deep, &body);
+    let run = || {
+        let mut script = Script::load(&wasm, [1.0, 1.0], Assets::default()).unwrap();
+        // With as much as there may be to spend, it is the stack that ends.
+        let ran = script.vm.update(0.0, i32::MAX);
+        assert!(matches!(ran, Err(ScriptError::Trap(_))), "{ran:?}");
+    };
+    run();
+    // As much as a thread has on macOS and iOS that is not the first. An app that draws
+    // on one is not to end with the script.
+    std::thread::scope(|scope| {
+        let small = std::thread::Builder::new().stack_size(512 << 10);
+        small.spawn_scoped(scope, run).unwrap().join().unwrap();
+    });
 }

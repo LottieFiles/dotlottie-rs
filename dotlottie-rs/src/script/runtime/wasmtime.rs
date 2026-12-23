@@ -24,6 +24,11 @@ use lanes::{Lanes, Round};
 /// does.
 pub(crate) const CHECKS_ACCESS: bool = false;
 
+/// Bytes of the stack a script's calls have. That of a thread is 512 KB on macOS, but for
+/// the first, and what the player does for the script is to fit too: 256 groups in each
+/// other take ThorVG some 90 KB. One that takes more is stopped, and not the app.
+const MAX_STACK: usize = 256 << 10;
+
 pub(crate) fn sharing() -> Sharing {
     Sharing::Imported { is_shared: true }
 }
@@ -228,6 +233,7 @@ impl Vm {
         config
             .signals_based_traps(false)
             .macos_use_mach_ports(false)
+            .max_wasm_stack(MAX_STACK)
             .shared_memory(linked.jobs.is_some());
         let engine = Engine::new(&config).map_err(uncompiled)?;
         let module = Module::new(&engine, &linked.code).map_err(uncompiled)?;

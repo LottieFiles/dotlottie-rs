@@ -52,9 +52,10 @@ pub(super) fn script(frames: &[&str]) -> Vec<u8> {
     let (mut imports, mut data) = (String::new(), String::new());
     let mut names = BTreeSet::from(["n"]);
     let mut at = 1024;
-    // Those with jobs are in `job_tests`.
+    // Those with jobs are in `job_tests`, and with inputs in `inputs_tests`.
     let drawn = FUNCTIONS.iter().enumerate();
-    for (nth, function) in drawn.filter(|(_, function)| function.interface != "jobs") {
+    let is_drawn = |of: &str| of != "jobs" && of != "inputs";
+    for (nth, function) in drawn.filter(|(_, function)| is_drawn(function.interface)) {
         let num = |num: &Num| if *num == Num::I32 { "i32" } else { "f32" };
         let params: Vec<_> = function
             .params

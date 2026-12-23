@@ -102,6 +102,134 @@ impl From<DotLottieInputEvent> for crate::InputEvent {
     }
 }
 
+/// What a [`DotLottieScriptValue`] is of, and which member of its data is.
+///
+/// cbindgen:prefix-with-name=true
+#[repr(C)]
+pub enum DotLottieScriptValueKind {
+    Number = 0,
+    Boolean = 1,
+    Color = 2,
+    Choice = 3,
+    Text = 4,
+    Trigger = 5,
+    Numbers = 6,
+}
+
+/// Characters in UTF-8, without a null terminator.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DotLottieScriptText {
+    pub data: *const c_char,
+    /// In bytes.
+    pub len: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DotLottieScriptNumbers {
+    pub data: *const f32,
+    pub len: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union DotLottieScriptValueData {
+    pub number: f32,
+    pub boolean: bool,
+    /// `0xRRGGBBAA`.
+    pub color: u32,
+    /// The `value` of one of the options.
+    pub choice: u32,
+    pub text: DotLottieScriptText,
+    /// How many times it is fired, or was.
+    pub trigger: u32,
+    pub numbers: DotLottieScriptNumbers,
+}
+
+/// The value of an input of a script.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DotLottieScriptValue {
+    /// A `DotLottieScriptValueKind`.
+    pub kind: u32,
+    pub data: DotLottieScriptValueData,
+}
+
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+impl DotLottieScriptValue {
+    /// `None` if it is of no kind there is, or not what that has to be.
+    ///
+    /// # Safety
+    /// The member that `kind` names is set, and what it points to outlives the answer.
+    pub(crate) unsafe fn read<'a>(&self) -> Option<crate::InputValue<'a>> {
+        use crate::InputValue;
+
+        // SAFETY: what is behind the pointer is as the caller says.
+        unsafe fn list<'a, T>(data: *const T, len: usize) -> Option<&'a [T]> {
+            if len == 0 {
+                return Some(&[]);
+            }
+            let is_there = !data.is_null() && data.is_aligned();
+            // SAFETY: see above.
+            is_there.then(|| unsafe { std::slice::from_raw_parts(data, len) })
+        }
+
+        // SAFETY: as the caller says. A `bool` is read as the byte it is, as in C it could
+        // be any.
+        unsafe {
+            Some(match self.kind {
+                0 => InputValue::Number(self.data.number),
+                1 => InputValue::Boolean((&raw const self.data.boolean).cast::<u8>().read() != 0),
+                2 => InputValue::Color(self.data.color),
+                3 => InputValue::Choice(self.data.choice),
+                4 => {
+                    let text = list(self.data.text.data.cast::<u8>(), self.data.text.len)?;
+                    InputValue::Text(std::str::from_utf8(text).ok()?)
+                }
+                5 => InputValue::Trigger(self.data.trigger),
+                6 => InputValue::Numbers(list(self.data.numbers.data, self.data.numbers.len)?),
+                _ => return None,
+            })
+        }
+    }
+}
+
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+impl From<crate::InputValue<'_>> for DotLottieScriptValue {
+    fn from(value: crate::InputValue<'_>) -> Self {
+        use crate::InputValue;
+        use {DotLottieScriptValueData as Data, DotLottieScriptValueKind as Kind};
+
+        let (kind, data) = match value {
+            InputValue::Number(number) => (Kind::Number, Data { number }),
+            InputValue::Boolean(boolean) => (Kind::Boolean, Data { boolean }),
+            InputValue::Color(color) => (Kind::Color, Data { color }),
+            InputValue::Choice(choice) => (Kind::Choice, Data { choice }),
+            InputValue::Text(text) => {
+                let text = DotLottieScriptText {
+                    data: text.as_ptr().cast(),
+                    len: text.len(),
+                };
+                (Kind::Text, Data { text })
+            }
+            InputValue::Trigger(trigger) => (Kind::Trigger, Data { trigger }),
+            InputValue::Numbers(numbers) => {
+                let numbers = DotLottieScriptNumbers {
+                    data: numbers.as_ptr(),
+                    len: numbers.len(),
+                };
+                (Kind::Numbers, Data { numbers })
+            }
+        };
+
+        Self {
+            kind: kind as u32,
+            data,
+        }
+    }
+}
+
 #[cfg(feature = "script")]
 impl From<crate::ScriptError> for DotLottieResult {
     fn from(err: crate::ScriptError) -> Self {

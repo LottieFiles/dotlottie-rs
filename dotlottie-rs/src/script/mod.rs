@@ -13,6 +13,11 @@ mod draw_tests;
 #[cfg(all(test, feature = "dotlottie", not(target_arch = "wasm32")))]
 mod file_tests;
 mod host;
+// Only a file lists any. Without those there is nothing to set.
+#[cfg_attr(not(feature = "dotlottie"), allow(dead_code))]
+mod inputs;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod inputs_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod job_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -29,6 +34,10 @@ use crate::sound::{Output, Sounds};
 use device::Device;
 pub use device::InputEvent;
 use host::Host;
+pub use inputs::InputValue;
+pub(crate) use inputs::Inputs;
+#[cfg(feature = "dotlottie")]
+pub(crate) use inputs::Kept;
 use runtime::Vm;
 
 /// What a script may spend as it starts: about as many instructions.
@@ -70,6 +79,10 @@ pub(crate) struct Script {
     vm: Vm,
     /// What it is told next, if it asks for the device.
     device: Option<Device>,
+    /// What it shares with the app. The host has them while it runs.
+    inputs: Option<Box<Inputs>>,
+    /// Whether it has anything to do with them.
+    has_inputs: bool,
     size: [f32; 2],
     /// How its scene was last fitted to the canvas.
     fitted: [f32; 9],
@@ -81,17 +94,19 @@ impl Script {
     pub(crate) fn load(wasm: &[u8], size: [f32; 2], assets: Assets) -> Result<Self, ScriptError> {
         const PLAIN: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
-        Self::load_on(wasm, size, assets, Output::new(0.0), &PLAIN, size)
+        let (output, inputs) = (Output::new(0.0), Box::default());
+        Self::load_on(wasm, size, assets, output, inputs, &PLAIN, size)
     }
 
     /// Checks, links and starts `wasm`, whose stage is `size` and is on the canvas as
     /// `matrix` says. Its pictures, fonts, animations and sounds are of `assets`, and
-    /// `output` plays the last.
+    /// `output` plays the last. `inputs` are what an app is to set.
     pub(crate) fn load_on(
         wasm: &[u8],
         size: [f32; 2],
         assets: Assets,
         output: Output,
+        inputs: Box<Inputs>,
         matrix: &[f32; 9],
         canvas: [f32; 2],
     ) -> Result<Self, ScriptError> {
@@ -102,18 +117,26 @@ impl Script {
         let mut script = Self {
             vm: Vm::new(&linked, Host::new(scene, sounds))?,
             device: linked.has_device.then(Device::new),
+            inputs: Some(inputs),
+            has_inputs: linked.has_inputs,
             size,
             fitted: [0.0; 9],
         };
         // Gives it its first ids.
         script.vm.drain()?;
-        script.tell(matrix, canvas)?;
+        if script.has_inputs {
+            let Self { vm, inputs, .. } = &mut script;
+            let inputs = inputs.as_mut();
+            let told = inputs.and_then(|of| of.start(|at, words| vm.tell(at, words)));
+            told.transpose()?;
+        }
+        script.tell_device(matrix, canvas)?;
 
         // What the script's language runs of itself comes before its `init`.
         for name in [link::START, link::INITIALIZE] {
-            script.vm.run(name, &[], START_FUEL)?;
+            script.run(|vm| vm.run(name, &[], START_FUEL))?;
         }
-        script.vm.run(link::INIT, &size, START_FUEL)?;
+        script.run(|vm| vm.run(link::INIT, &size, START_FUEL))?;
         // It may be drawn before its first `update`.
         script.flush()?;
 
@@ -127,13 +150,47 @@ impl Script {
         }
     }
 
-    /// Tells the script of the events since this was last called, and what of its stage
-    /// a canvas of that size shows, on which it is as `matrix` says.
+    /// Tells the script of what the app set and of the events since this was last called,
+    /// and what of its stage a canvas of that size shows, on which it is as `matrix` says.
     pub(crate) fn tell(&mut self, matrix: &[f32; 9], canvas: [f32; 2]) -> Result<(), ScriptError> {
+        let Self { vm, inputs, .. } = self;
+        let due = inputs.as_mut().filter(|inputs| inputs.is_due());
+        if let Some(inputs) = due.filter(|_| self.has_inputs) {
+            inputs.tell(|at, words| vm.tell(at, words))?;
+        }
+
+        self.tell_device(matrix, canvas)
+    }
+
+    /// Runs the script, with its inputs lent to the host meanwhile.
+    fn run<R>(&mut self, run: impl FnOnce(&mut Vm) -> R) -> R {
+        if !self.has_inputs {
+            return run(&mut self.vm);
+        }
+        let Self { vm, inputs, .. } = self;
+        vm.host(|host| host.inputs = inputs.take());
+        let ran = run(vm);
+        *inputs = vm.host(|host| host.inputs.take());
+
+        ran
+    }
+
+    /// What it shares with the app.
+    #[cfg_attr(not(feature = "dotlottie"), allow(dead_code))]
+    pub(crate) fn inputs(&self) -> Option<&Inputs> {
+        self.inputs.as_deref()
+    }
+
+    #[cfg_attr(not(feature = "dotlottie"), allow(dead_code))]
+    pub(crate) fn inputs_mut(&mut self) -> Option<&mut Inputs> {
+        self.inputs.as_deref_mut()
+    }
+
+    fn tell_device(&mut self, matrix: &[f32; 9], canvas: [f32; 2]) -> Result<(), ScriptError> {
         let Self { vm, device, .. } = self;
-        let told = device
-            .as_mut()
-            .and_then(|device| device.tell(matrix, canvas, |words| vm.tell(words)));
+        let told = device.as_mut().and_then(|device| {
+            device.tell(matrix, canvas, |words| vm.tell(mailbox::DEVICE, words))
+        });
 
         told.unwrap_or(Ok(()))
     }
@@ -151,7 +208,7 @@ impl Script {
                 host.sounds.go_on(delta);
             }
         });
-        self.vm.update(delta, FRAME_FUEL)?;
+        self.run(|vm| vm.update(delta, FRAME_FUEL))?;
 
         self.flush()
     }

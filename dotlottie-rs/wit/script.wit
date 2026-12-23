@@ -249,6 +249,47 @@ interface device {
   viewport: func() -> rect;
 }
 
+// What the app and the script share: the `inputs` that the manifest lists for the script,
+// up to 256. An app can show them to people as controls. Both sides read and set them.
+//
+// What the app sets is there from the next `update` on, and what it set before the script
+// started is there in `init`. What the script sets it has itself at once, and the app once
+// the `init` or `update` is over. To set one to what it is already is no news to anybody.
+interface inputs {
+  use types.{rgba};
+
+  enum kind { number, boolean, color, choice, text, trigger, numbers }
+
+  // Which input it is. It is the same for as long as the script runs, so look them up in
+  // `init`. Only one that `find` gave as that kind is good for the functions of a kind.
+  type input-id = u32;
+  find: func(id: string, kind: kind) -> option<input-id>;  // none, or of another kind
+
+  // Whether the app set it since the last `update`. Not for what is there in `init`.
+  changed: func(of: input-id) -> bool;
+
+  // These cost no more than reading a variable, but for the last two: they are copies, so
+  // ask for one when it has `changed`.
+  number: func(of: input-id) -> f32;
+  boolean: func(of: input-id) -> bool;
+  color: func(of: input-id) -> rgba;
+  choice: func(of: input-id) -> u32;            // the `value` of the option
+  text: func(of: input-id) -> string;
+  numbers: func(of: input-id) -> list<f32>;
+
+  set-number: func(of: input-id, value: f32);
+  set-boolean: func(of: input-id, value: bool);
+  set-color: func(of: input-id, value: rgba);
+  set-choice: func(of: input-id, value: u32);
+  // All the texts and numbers of a script may come to 16 MiB.
+  set-text: func(of: input-id, value: string);
+  set-numbers: func(of: input-id, value: list<f32>);
+
+  // A trigger has no value: something happens, and may do so more than once.
+  fired: func(of: input-id) -> u32;             // how often the app did since the last `update`
+  fire: func(of: input-id);                     // the app hears of it after what was set
+}
+
 // Sounds and music. A `sound` is what can be played, and a `playback` is one time that it
 // is played: ten coins at once are one sound and ten playbacks.
 //
@@ -308,7 +349,7 @@ interface work {
 world script {
   import types; import scene; import paint; import shape;
   import text; import picture; import animation; import effects;
-  import device; import audio;
+  import device; import inputs; import audio;
   export lifecycle;
 }
 

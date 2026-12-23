@@ -6,6 +6,7 @@ const SIDE = 200;
 const MOVE = 1, TRANSFORM = 2, STILL = 3, MATH = 5, PATH = 6, RECT = 7, IDLE = 8;
 const ENDLESS = 9, PARTICLES = 10, RECURSE = 11, REFUSED = 12, HOARD = 13, GROW = 14, FLOOD = 15, WILD = 16, EVERY = 47;
 const EVENTS = 81, EVENT_AT = 82, VIEWPORT = 83, HELD = 84;
+const INPUT_GET = 90, INPUT_OWN = 91, INPUT_SET = 92, DASHBOARD = 93, CHARTS = 94, CHARTS_OWN = 95;
 const SOUND_PLAY = 85, SOUND_VOLUME = 86, SOUND_POSITION = 87, SOUNDING = 88;
 
 const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
@@ -27,7 +28,7 @@ function time(run) {
   return (median(Array.from({ length: 7 }, () => once(times))) / times) * 1000;
 }
 
-function check(core, scripts, effects, { lottie, lottieFile }, hashes, each) {
+function check(core, scripts, effects, { lottie, lottieFile, chartFile }, hashes, each) {
   const failed = [];
   const expect = (name, is) => is || failed.push(name);
   const player = (side = SIDE) => {
@@ -161,6 +162,54 @@ function check(core, scripts, effects, { lottie, lottieFile }, hashes, each) {
   file.tick(FRAME);
   expect("starts it by its id", drawn(file).some((pixel) => pixel));
 
+  // `chart.rs`, whose manifest lists its inputs. What is set first is there from its start.
+  file.set_autoplay_scripts(true);
+  expect("does not set what the script that runs has not", !file.set_script_text("title", "né"));
+  file.unload_script();
+  expect("keeps what is set before there is a script", file.set_script_text("title", "né"));
+  expect("loads a .lottie with inputs", file.load_dotlottie_data(chartFile));
+  file.tick(FRAME);
+  expect(`runs with inputs: ${file.script_error()}`, file.script_error() === undefined);
+  expect("has what was kept", file.script_value("title") === "né");
+  expect("has what the manifest says", file.script_value("color") === 0x5fa8d3ff);
+  const heard = () => {
+    const all = [];
+    for (let one; (one = file.poll_script_value()); ) all.push(`${one.id} ${one.value}`);
+    return all.join();
+  };
+  expect(`hears nothing yet: ${heard()}`, heard() === "");
+  const values = new Float32Array(100_000).map((_, nth) => nth % 7);
+  const before = drawn(file);
+  for (const [what, is] of [
+    ["numbers", file.set_script_numbers("values", values)],
+    ["a color", file.set_script_color("color", 0xff0000ff)],
+    ["a number", file.set_script_number("seconds", 0)],
+    ["a number by its index", file.set_script_number_at(file.script_value_index("seconds"), 0.001)],
+    ["a trigger", file.fire_script_trigger("replay")],
+  ]) expect(`sets ${what}`, is);
+  for (const [what, is] of [
+    ["another kind", file.set_script_boolean("seconds", true) || file.set_script_choice("seconds", 1)],
+    ["what is no number", file.set_script_number("seconds", NaN)],
+    ["what there is not", file.set_script_number("none", 1) || file.set_script_number_at(99, 1)],
+    ["what is the script's", file.set_script_number("picked", 1) || file.fire_script_trigger("clicked")],
+  ]) expect(`does not set ${what}`, !is);
+  for (const kind of [DOWN, UP]) file.script_input(kind, 0, 0, 0, SIDE / 2, SIDE / 2, 0, 0, 0, 0);
+  file.tick(FRAME);
+  const got = file.script_value("values");
+  expect("has the numbers", got instanceof Float32Array && same(got, values));
+  expect("draws them", !same(before, drawn(file)));
+  const all = heard();
+  expect(`hears what the script sets: ${all}`, all === "picked 50000,clicked 1");
+  expect("hears it once", heard() === "");
+  expect("has none of an input there is not", file.script_value("none") === undefined);
+
+  const dashboard = core.ScriptBridge.with_inputs(simd, DASHBOARD, 256);
+  expect("sets what the app does not hear of", dashboard.run_with_inputs(3, 256, 0) === 0);
+  dashboard.free();
+  const sets = core.ScriptBridge.with_inputs(simd, INPUT_SET, 256);
+  expect("hears of all", sets.run_with_inputs(3, 0, 0) === 3 * 256);
+  sets.free();
+
   file.free();
   over.free();
   alone.free();
@@ -230,6 +279,19 @@ function measure(core, { scalar, simd }, effects, each) {
     results[`input/${name}`] = time((times) => made.run_with(times, 1));
     made.free();
   }
+  for (const [name, scene, count, numbers, points] of [
+    ["get", INPUT_GET, 2000, 0, 0],
+    ["own", INPUT_OWN, 2000, 0, 0],
+    ["set", INPUT_SET, 2000, 0, 0],
+    ["app-sets/256", IDLE, 1, 256, 0],
+    ["dashboard", DASHBOARD, 256, 256, 0],
+    ["charts/10000", CHARTS, 10000, 0, 10000],
+    ["charts-own/10000", CHARTS_OWN, 10000, 0, 0],
+  ]) {
+    const made = core.ScriptBridge.with_inputs(simd, scene, count);
+    results[`inputs/${name}`] = time((times) => made.run_with_inputs(times, numbers, points));
+    made.free();
+  }
   // Nothing is heard: this is what the player does, and not the page.
   bridge("sound/sounding", simd, SOUNDING, 32);
   bridge("sound/play", simd, SOUND_PLAY, 2000);
@@ -289,9 +351,10 @@ globalThis.run = async ({ hashes, each, effects: names, isMeasured }) => {
   const [scalar, simd] = await Promise.all([bytes("/scalar.wasm"), bytes("/simd.wasm")]);
   const lottie = await (await fetch("/lottie.json")).text();
   const lottieFile = await bytes("/script.lottie");
+  const chartFile = await bytes("/chart.lottie");
   const effects = {};
   for (const name of names) effects[name] = await bytes(`/${name}.wasm`);
-  const failed = check(core, { scalar, simd }, effects, { lottie, lottieFile }, hashes, each);
+  const failed = check(core, { scalar, simd }, effects, { lottie, lottieFile, chartFile }, hashes, each);
   const jobs = await checkJobs(core, effects.lava, isMeasured);
   if (jobs.why !== undefined) failed.push(`jobs run: ${jobs.why}`);
   const results = isMeasured && !globalThis.crossOriginIsolated ? measure(core, { scalar, simd }, effects, each) : {};

@@ -7,6 +7,8 @@ use wasm_bindgen::prelude::*;
 
 #[cfg(not(any(feature = "webgl", feature = "webgpu")))]
 use crate::ColorSpace;
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+use crate::InputValue;
 use crate::{Fit, Layout, Mode as PlayerMode, Player, Rgba, Segment};
 
 // ─── Renderer mode ───────────────────────────────────────────────────────────
@@ -162,6 +164,24 @@ impl From<crate::Status> for Status {
 }
 
 // ─── JS object helpers ────────────────────────────────────────────────────────
+
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+#[wasm_bindgen(typescript_custom_section)]
+const SCRIPT_VALUE: &str =
+    "/** What an input of a script is. */\nexport type ScriptValue = number | boolean | string | Float32Array;";
+
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+fn script_value_to_js(value: InputValue<'_>) -> JsValue {
+    match value {
+        InputValue::Number(number) => number.into(),
+        InputValue::Boolean(is) => is.into(),
+        InputValue::Color(bits) | InputValue::Choice(bits) | InputValue::Trigger(bits) => {
+            bits.into()
+        }
+        InputValue::Text(text) => text.into(),
+        InputValue::Numbers(numbers) => js_sys::Float32Array::from(numbers).into(),
+    }
+}
 
 fn js_obj_with_type(type_name: &str) -> Object {
     let obj = Object::new();
@@ -511,6 +531,99 @@ impl DotLottiePlayerWasm {
         };
 
         self.player.script_input(&event).is_ok()
+    }
+
+    // The inputs of a script, which the manifest lists. The script has what is set in its
+    // next `update`. Without a script it is kept for the next that starts, which has it from
+    // its start on. `false` if a number is not finite, and while a script runs also if that
+    // has no such input, or one of another kind, or one that only it sets.
+
+    /// Sets an input of the script that is a number.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_number(&mut self, id: &str, value: f32) -> bool {
+        self.set_script_value(id, InputValue::Number(value))
+    }
+
+    /// Sets one that is a boolean.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_boolean(&mut self, id: &str, value: bool) -> bool {
+        self.set_script_value(id, InputValue::Boolean(value))
+    }
+
+    /// Sets one that is a color, `0xRRGGBBAA`.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_color(&mut self, id: &str, value: u32) -> bool {
+        self.set_script_value(id, InputValue::Color(value))
+    }
+
+    /// Sets one that is a choice, to the `value` of one of its options.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_choice(&mut self, id: &str, value: u32) -> bool {
+        self.set_script_value(id, InputValue::Choice(value))
+    }
+
+    /// Sets one that is a text.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_text(&mut self, id: &str, value: &str) -> bool {
+        self.set_script_value(id, InputValue::Text(value))
+    }
+
+    /// Sets one that is a list of numbers.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_numbers(&mut self, id: &str, value: &[f32]) -> bool {
+        self.set_script_value(id, InputValue::Numbers(value))
+    }
+
+    /// Fires one that is a trigger.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn fire_script_trigger(&mut self, id: &str) -> bool {
+        self.set_script_value(id, InputValue::Trigger(1))
+    }
+
+    /// Where an input of the script that runs is in its list, for
+    /// [`Self::set_script_number_at`].
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn script_value_index(&self, id: &str) -> Option<u32> {
+        self.player.script_value_index(&CString::new(id).ok()?)
+    }
+
+    /// Sets a number by the index of the input: to set hundreds of them each frame that is
+    /// several times as fast, as no id is handed over and looked up. A list of numbers is
+    /// faster still.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_number_at(&mut self, index: u32, value: f32) -> bool {
+        let value = InputValue::Number(value);
+        self.player.set_script_value_at(index, value).is_ok()
+    }
+
+    /// What an input of the script that runs is now, whoever set it: a number, a boolean, a
+    /// string or a `Float32Array`. Of a trigger, how often the script fired it since that was
+    /// last polled.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    #[wasm_bindgen(unchecked_return_type = "ScriptValue | undefined")]
+    pub fn script_value(&self, id: &str) -> JsValue {
+        let value = CString::new(id).ok();
+        let value = value.and_then(|id| self.player.script_value(&id));
+
+        value.map_or(JsValue::UNDEFINED, script_value_to_js)
+    }
+
+    /// The next input that the script has set or fired, and what it is now. Call this after
+    /// each `tick` until it answers `null`. Triggers come last, so that all that was set along
+    /// with them is known; their value is how often they were fired.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    #[wasm_bindgen(unchecked_return_type = "{ id: string; value: ScriptValue } | null")]
+    pub fn poll_script_value(&mut self) -> JsValue {
+        let Some((id, value)) = self.player.poll_script_value() else {
+            return JsValue::NULL;
+        };
+        let answer = js_sys::Object::new();
+        let id = JsValue::from(&*id.to_string_lossy());
+        // It is a plain object, so this does not fail.
+        let _ = js_sys::Reflect::set(&answer, &"id".into(), &id);
+        let _ = js_sys::Reflect::set(&answer, &"value".into(), &script_value_to_js(value));
+
+        answer.into()
     }
 
     /// Stops the script, if there is one, and clears what it drew.
@@ -1717,4 +1830,11 @@ impl Default for DotLottiePlayerWasm {
 #[cfg(feature = "tvg")]
 pub fn register_font(name: &str, data: &[u8]) -> bool {
     Player::load_font(name, data).is_ok()
+}
+
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+impl DotLottiePlayerWasm {
+    fn set_script_value(&mut self, id: &str, value: InputValue<'_>) -> bool {
+        CString::new(id).is_ok_and(|id| self.player.set_script_value(&id, value).is_ok())
+    }
 }

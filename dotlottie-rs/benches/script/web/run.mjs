@@ -6,9 +6,10 @@
 // Needs Playwright: installed here, or PLAYWRIGHT=<folder that has it>.
 
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const here = import.meta.dirname;
@@ -35,6 +36,21 @@ const guest = (name, flags) => {
 const effects = ["fire", "explosion", "light", "snow", "lava"];
 const wiring = resolve(crate, "../dotlottie-script/web/input.js");
 const examples = resolve(crate, "../release/script-examples");
+/** The example that has inputs, with the manifest it asks for. */
+const chart = async () => {
+  const folder = await mkdtemp(join(tmpdir(), "chart-"));
+  const source = await readFile(resolve(crate, "../dotlottie-script/rust/examples/chart.rs"), "utf8");
+  const inputs = /"inputs": (\[[^]*?\n\/\/! \])/.exec(source)[1].replaceAll("//!", "");
+  const script = { id: "chart", width: 200, height: 200, inputs: JSON.parse(inputs) };
+  const manifest = { version: "2", animations: [], scripts: [script], initial: { script: "chart" } };
+  await writeFile(join(folder, "manifest.json"), JSON.stringify(manifest));
+  await mkdir(join(folder, "w"));
+  await cp(join(examples, "chart.wasm"), join(folder, "w/chart.wasm"));
+  execFileSync("zip", ["-q", "-X", "-D", "-r", "chart.lottie", "manifest.json", "w"], { cwd: folder });
+  const file = await readFile(join(folder, "chart.lottie"));
+  await rm(folder, { recursive: true });
+  return file;
+};
 const files = {
   "/": Buffer.from('<!doctype html><script type="module" src="/page.js"></script>'),
   "/page.js": await readFile(join(here, "page.js")),
@@ -43,6 +59,7 @@ const files = {
   "/core/dotlottie_rs_bg.wasm": await readFile(join(core, "dotlottie_rs_bg.wasm")),
   "/lottie.json": await readFile(join(crate, "assets/animations/lottie/test.json")),
   "/script.lottie": await readFile(join(crate, "assets/animations/dotlottie/v2/script.lottie")),
+  "/chart.lottie": await chart(),
   "/scalar.wasm": await guest("scalar", ""),
   "/simd.wasm": await guest("simd", "-Ctarget-feature=+simd128"),
 };

@@ -61,6 +61,13 @@ pub(crate) enum How {
     Ask,
     /// Read from what the player told of the device, without it.
     Peek,
+    /// Read from the table of inputs: what one is, or whether the app has set it.
+    Get,
+    Changed,
+    /// Written there, and on the tape. Of a list, that is how long it is.
+    Set,
+    /// Copied to where the script's own `cabi_realloc` has room for it.
+    Copy,
     /// Answers [`ROOT`].
     Root,
     /// Answers what it was passed.
@@ -238,6 +245,24 @@ contract! {
     "device" {
         DeviceEventAt Peek "event-at"(I32, ToNine);
         DeviceViewport Peek "viewport"(ToFour);
+    }
+    "inputs" {
+        InputsFind Ask "find"(Bytes, I32, ToTwo);
+        InputsChanged Changed "changed"(I32) -> I32;
+        InputsNumber Get "number"(I32) -> F32;
+        InputsBoolean Get "boolean"(I32) -> I32;
+        InputsColor Get "color"(I32) -> I32;
+        InputsChoice Get "choice"(I32) -> I32;
+        InputsText Copy "text"(I32, ToTwo);
+        InputsNumbers Copy "numbers"(I32, ToTwo);
+        InputsFired Get "fired"(I32) -> I32;
+        InputsSetNumber Set "set-number"(I32, F32);
+        InputsSetBoolean Set "set-boolean"(I32, I32);
+        InputsSetColor Set "set-color"(I32, I32);
+        InputsSetChoice Set "set-choice"(I32, I32);
+        InputsSetText Set "set-text"(I32, Bytes);
+        InputsSetNumbers Set "set-numbers"(I32, Words);
+        InputsFire Tape "fire"(I32);
     }
     "audio" {
         SoundLoad Ask "[static]sound.load"(Bytes, ToTwo);

@@ -153,6 +153,50 @@ fn input(c: &mut Criterion) {
     group.finish();
 }
 
+/// What an app and a script share: a call of a kind, 2,000 times, and frames in which the app
+/// sets some, beside those in which the script has as much of its own.
+fn inputs(c: &mut Criterion) {
+    const COUNT: u64 = 2_000;
+
+    let _player = player();
+    let wasm = guest(true);
+    let load = |scene, count: u32| Bridge::load_with_inputs(wasm, scene, count as f32).unwrap();
+    let mut group = c.benchmark_group("inputs");
+    let mut frames = |name: &str, scene, count, set: &dyn Fn(&mut Bridge)| {
+        let mut bridge = None;
+        group.bench_function(BenchmarkId::from_parameter(name), |b| {
+            let bridge = bridge.get_or_insert_with(|| load(scene, count));
+            b.iter(|| {
+                set(bridge);
+                bridge.update(black_box(0.01)).unwrap();
+                bridge.poll()
+            });
+        });
+    };
+    for (name, scene) in [
+        ("get", guest::INPUT_GET),
+        ("own", guest::INPUT_OWN),
+        ("set", guest::INPUT_SET),
+    ] {
+        frames(name, scene, COUNT as u32, &|_| {});
+    }
+    for count in [0, 1, 8, 64, 256] {
+        let name = format!("app-sets/{count}");
+        frames(&name, guest::IDLE, 1, &|bridge| bridge.set_numbers(count));
+    }
+    frames("dashboard", guest::DASHBOARD, 256, &|bridge| {
+        bridge.set_numbers(256);
+    });
+    for count in [1_000, 10_000, 100_000] {
+        let name = |of| format!("{of}/{count}");
+        frames(&name("charts"), guest::CHARTS, count, &|bridge| {
+            bridge.set_lists(count);
+        });
+        frames(&name("charts-own"), guest::CHARTS_OWN, count, &|_| {});
+    }
+    group.finish();
+}
+
 /// What a script's thread does for sound: 2,000 calls of a kind, and frames in which 32 play
 /// and nothing is new. What is heard is made on another thread, and is not in this.
 fn sound(c: &mut Criterion) {
@@ -367,6 +411,6 @@ criterion_group! {
         .warm_up_time(Duration::from_millis(300))
         .measurement_time(Duration::from_millis(1000))
         .sample_size(30);
-    targets = bridge, call, input, sound, math, frame, effect, load, file, runaway
+    targets = bridge, call, input, inputs, sound, math, frame, effect, load, file, runaway
 }
 criterion_main!(benches);

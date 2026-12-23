@@ -1,6 +1,7 @@
 //! What a script's calls do: reads its tape and has the scene do it.
 
 use super::contract::{Call, FAR};
+use super::inputs::{InputValue, Inputs, Kind as Of};
 #[cfg(not(target_arch = "wasm32"))]
 use super::mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE_END, TAPE_LEN};
 use super::mailbox::{MAX_ANSWER, MAX_IDS};
@@ -8,6 +9,7 @@ use crate::scene::{finite, Along, Effect, Kind, Refused, Scene, TOO_MANY};
 use crate::sound::Sounds;
 
 pub(crate) const OUTSIDE: Refused = "an address outside the script's memory";
+const NO_INPUTS: Refused = "an input, and has none";
 const CUT: Refused = "a tape that ends early";
 /// The most bytes of a name, of a call that costs the script the same for any.
 const MAX_NAME: u32 = 1024;
@@ -28,6 +30,18 @@ pub(crate) struct Answer {
     pub(crate) words: Option<[u32; MAX_ANSWER]>,
     /// How many jobs the script is to have run before it goes on.
     pub(crate) jobs: u32,
+    /// The input that the script made room for, and where.
+    pub(crate) copy: Option<Copied>,
+}
+
+/// A text or a list on its way to a script's memory.
+#[derive(Clone, Copy)]
+pub(crate) struct Copied {
+    input: u32,
+    of: Of,
+    count: u32,
+    /// By the addresses the script knows.
+    pub(crate) at: u32,
 }
 
 /// A call that is to be done at once, as it was read from the tape: one whose lists
@@ -40,6 +54,8 @@ pub(crate) struct Far {
 pub(crate) struct Host {
     pub(crate) scene: Scene,
     pub(crate) sounds: Sounds,
+    /// The script's, while it runs.
+    pub(crate) inputs: Option<Box<Inputs>>,
     /// The ids in the mailbox, in its order, and after how many of them are
     /// left: the tape says which were taken.
     ids: Vec<u32>,
@@ -108,11 +124,23 @@ fn sized([w, h]: [f32; 2]) -> [u32; MAX_ANSWER] {
     [w.to_bits(), h.to_bits(), 0, 0, 0]
 }
 
+fn lent(inputs: &mut Option<Box<Inputs>>) -> Result<&mut Inputs, Refused> {
+    inputs.as_deref_mut().ok_or(NO_INPUTS)
+}
+
+#[inline(never)]
+fn set_text(inputs: &mut Inputs, input: u32, text: &[u8]) -> Result<(), Refused> {
+    let text = std::str::from_utf8(text).map_err(|_| "a text that is not UTF-8")?;
+
+    inputs.set_by_script(input, InputValue::Text(text))
+}
+
 impl Host {
     pub(crate) fn new(scene: Scene, sounds: Sounds) -> Self {
         Self {
             scene,
             sounds,
+            inputs: None,
             ids: Vec::new(),
             scratch: Default::default(),
             #[cfg(feature = "script-bench")]
@@ -151,6 +179,38 @@ impl Host {
                         4 => self.scene.create_animation(id)?,
                         _ => return Err("a kind of node there is not"),
                     }
+                }
+                Call::InputsSetNumber => {
+                    let [id, number] = take(&mut tape)?;
+                    let value = InputValue::Number(f32::from_bits(number));
+                    lent(&mut self.inputs)?.set_by_script(id, value)?;
+                }
+                Call::InputsSetBoolean => {
+                    let [id, is] = take(&mut tape)?;
+                    let value = InputValue::Boolean(is != 0);
+                    lent(&mut self.inputs)?.set_by_script(id, value)?;
+                }
+                Call::InputsSetColor => {
+                    let [id, color] = take(&mut tape)?;
+                    lent(&mut self.inputs)?.set_by_script(id, InputValue::Color(color))?;
+                }
+                Call::InputsSetChoice => {
+                    let [id, choice] = take(&mut tape)?;
+                    lent(&mut self.inputs)?.set_by_script(id, InputValue::Choice(choice))?;
+                }
+                Call::InputsSetText => {
+                    let [id, len] = take(&mut tape)?;
+                    let text = take_bytes(&mut tape, len)?;
+                    set_text(lent(&mut self.inputs)?, id, text)?;
+                }
+                Call::InputsSetNumbers => {
+                    let [id, len] = take(&mut tape)?;
+                    let numbers = InputValue::Numbers(floats(take_words(&mut tape, len)?)?);
+                    lent(&mut self.inputs)?.set_by_script(id, numbers)?;
+                }
+                Call::InputsFire => {
+                    let [id] = take(&mut tape)?;
+                    lent(&mut self.inputs)?.fire_by_script(id)?;
                 }
                 Call::NodeDrop => {
                     let [id] = take(&mut tape)?;
@@ -507,6 +567,15 @@ impl Host {
                 | Call::AnimationIsComplete
                 | Call::DeviceEventAt
                 | Call::DeviceViewport
+                | Call::InputsFind
+                | Call::InputsChanged
+                | Call::InputsNumber
+                | Call::InputsBoolean
+                | Call::InputsColor
+                | Call::InputsChoice
+                | Call::InputsText
+                | Call::InputsNumbers
+                | Call::InputsFired
                 | Call::JobsRun
                 | Call::SoundLoad
                 | Call::SoundFromSamples
@@ -516,6 +585,13 @@ impl Host {
         }
 
         Ok(None)
+    }
+
+    /// The bytes that go where the script made room for them.
+    pub(crate) fn copied(&self, of: &Copied) -> Result<&[u8], Refused> {
+        let inputs = self.inputs.as_ref().ok_or(NO_INPUTS)?;
+
+        inputs.bytes(of.input, of.of, of.count)
     }
 
     /// Refuses an id other than the one the script was to take.
@@ -588,6 +664,30 @@ impl Host {
                 let [frames, seconds] = [info.frames, info.seconds].map(f32::to_bits);
                 let [w, h] = info.size.map(f32::to_bits);
                 answer.words = Some([is_some, frames, seconds, w, h]);
+            }
+            Call::InputsFind => {
+                let id = memory.read(a, named(b)?, first).ok_or(OUTSIDE)?;
+                let input = self.inputs.as_ref().and_then(|inputs| inputs.find(id, c));
+                let is_some = input.is_some().into();
+                answer.words = Some([is_some, input.unwrap_or_default(), 0, 0, 0]);
+            }
+            Call::InputsText | Call::InputsNumbers => {
+                let is_text = far.call == Call::InputsText;
+                answer.copy = Some(Copied {
+                    input: a,
+                    of: if is_text { Of::Text } else { Of::Numbers },
+                    count: c,
+                    at: b,
+                });
+            }
+            Call::InputsSetText => {
+                let text = memory.read(b, c, first).ok_or(OUTSIDE)?;
+                set_text(lent(&mut self.inputs)?, a, text)?;
+            }
+            Call::InputsSetNumbers => {
+                let numbers = memory.read(b, bytes(c)?, first).ok_or(OUTSIDE)?;
+                let numbers = InputValue::Numbers(floats(numbers)?);
+                lent(&mut self.inputs)?.set_by_script(a, numbers)?;
             }
             Call::JobsRun if a > MAX_JOBS => return Err("more than 65,535 jobs"),
             Call::JobsRun => answer.jobs = a,
@@ -684,12 +784,12 @@ pub(crate) fn open(memory: &mut [u8], left: [u8; 4]) {
     memory[ids..ids + 4].copy_from_slice(&left);
 }
 
-/// Puts what the script is told of the device in its mailbox: `memory` is all of its memory.
+/// Puts what the script is told in its mailbox: `memory` is all of its memory.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(script_jsc, allow(dead_code))]
-pub(crate) fn tell(memory: &mut [u8], words: &[u32]) -> Result<(), Refused> {
+pub(crate) fn tell(memory: &mut [u8], at: u32, words: &[u32]) -> Result<(), Refused> {
     let slots = memory
-        .get_mut(mailbox::DEVICE as usize..IDS as usize)
+        .get_mut(at as usize..mailbox::SIZE as usize)
         .ok_or(OUTSIDE)?;
     for (slot, word) in slots.as_chunks_mut().0.iter_mut().zip(words) {
         *slot = word.to_le_bytes();
@@ -739,6 +839,13 @@ pub(crate) fn drain(host: &mut Host, memory: &mut [u8]) -> Result<Drained, Refus
         Some(far) => host.far(&far, &Own(own))?,
         None => Answer::default(),
     };
+    if let Some(copy) = &answer.copy {
+        let bytes = host.copied(copy)?;
+        own.get_mut(copy.at as usize..)
+            .and_then(|own| own.get_mut(..bytes.len()))
+            .ok_or(OUTSIDE)?
+            .copy_from_slice(bytes);
+    }
     if let Some(words) = answer.words {
         let slots = ids[ANSWER as usize..].as_chunks_mut::<4>().0.iter_mut();
         for (slot, number) in slots.zip(words) {

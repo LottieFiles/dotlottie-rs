@@ -331,16 +331,16 @@ impl Vm {
             .map_err(ScriptError::Refused)
     }
 
-    /// Puts `words` where the mailbox has the device.
-    pub(crate) fn tell(&mut self, words: &[u32]) -> Result<(), ScriptError> {
+    /// Puts `words` at `at` of the mailbox.
+    pub(crate) fn tell(&mut self, at: u32, words: &[u32]) -> Result<(), ScriptError> {
         let told = match &self.store.data().memory {
             None => Err(OUTSIDE),
             Some(Bytes::Own(memory)) => {
                 let memory = *memory;
-                tell(memory.data_mut(&mut self.store), words)
+                tell(memory.data_mut(&mut self.store), at, words)
             }
             // SAFETY: no job runs.
-            Some(Bytes::Shared(memory)) => tell(unsafe { all(&mut memory.clone()) }, words),
+            Some(Bytes::Shared(memory)) => tell(unsafe { all(&mut memory.clone()) }, at, words),
         };
 
         told.map_err(ScriptError::Refused)

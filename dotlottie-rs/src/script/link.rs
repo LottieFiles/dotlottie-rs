@@ -66,6 +66,8 @@ pub(crate) struct Script {
     pub(crate) jobs: Option<[u32; 2]>,
     /// Whether it asks for any of what it is told of the device.
     pub(crate) has_device: bool,
+    /// Whether it has anything to do with its inputs.
+    pub(crate) has_inputs: bool,
 }
 
 /// The nth of the globals a job is given as they were.
@@ -75,6 +77,9 @@ pub(crate) fn kept(nth: usize) -> String {
 /// Takes the delta and what to set the counter to, and runs the script's
 /// `update`: a frame is one call.
 pub(crate) const UPDATE: &str = "dotlottie:update";
+
+/// What the Component Model has a script export for the texts and lists it is given.
+const REALLOC: &str = "cabi_realloc";
 
 /// The most memory a script may grow to.
 const MAX_PAGES: u32 = 4096;
@@ -123,6 +128,7 @@ mod op {
     pub(super) const TABLE_SET: u8 = 0x26;
     pub(super) const I32_LOAD: u8 = 0x28;
     pub(super) const I64_LOAD: u8 = 0x29;
+    pub(super) const F32_LOAD: u8 = 0x2a;
     pub(super) const I32_STORE: u8 = 0x36;
     pub(super) const I64_STORE: u8 = 0x37;
     pub(super) const F32_STORE: u8 = 0x38;
@@ -260,6 +266,8 @@ struct Module {
     /// How many numbers each function of its own takes.
     params: Vec<u32>,
     has_jobs: bool,
+    /// Its `cabi_realloc`, which makes room for what it is given.
+    realloc: Option<u32>,
 }
 
 /// How much of the tape a call takes.
@@ -476,9 +484,9 @@ impl Body<'_> {
         match function.how {
             How::Same => return,
             How::Root => return self.constant(ROOT),
-            How::Ask => self.pay(ASK_CHARGE),
+            How::Ask | How::Copy => self.pay(ASK_CHARGE),
             How::Peek => self.pay(PEEK_CHARGE),
-            How::Tape | How::New => {}
+            How::Tape | How::New | How::Get | How::Changed | How::Set => {}
         }
         // The first local of numbers is what `burn` and `move_address` use.
         let args: Vec<(u8, u32)> = (1..)
@@ -494,6 +502,13 @@ impl Body<'_> {
             self.op(op::LOCAL_SET, *arg);
         }
         let len = function.record_len() as u32;
+        if function.how == How::Set {
+            // It has it at once. What is last is the value, or how long that is.
+            let (store, value) = args[args.len() - 1];
+            self.input_at(args[0].1);
+            self.op(op::LOCAL_GET, value);
+            self.access(store, 2, mailbox::TABLE);
+        }
 
         match function.how {
             How::New => {
@@ -530,10 +545,86 @@ impl Body<'_> {
                 let is_there = self.local(I32, after + 1);
                 self.peek(&args, [end, is_there]);
             }
+            How::Get => {
+                let is_float = function.result == Some(Num::F32);
+                self.input_at(args[0].1);
+                let load = if is_float { op::F32_LOAD } else { op::I32_LOAD };
+                self.access(load, 2, mailbox::TABLE);
+            }
+            How::Changed => {
+                self.input_at(args[0].1);
+                self.access(op::I32_LOAD, 2, mailbox::TABLE + 4);
+            }
+            How::Copy => self.copy_input(flush, index, &args, end),
             _ if function.params.iter().any(|param| param.flat().len() == 2) => {
                 self.call_with_lists(flush, index, &args, end);
             }
             _ => self.record(flush, index as u32, &args, Len::Is(len), end),
+        }
+    }
+
+    /// Puts on the stack where an input is, past the start of the table: of a number that
+    /// is none, somewhere in that.
+    fn input_at(&mut self, input: u32) {
+        self.op(op::LOCAL_GET, input);
+        self.constant(mailbox::MAX_INPUTS - 1);
+        self.emit(&[op::I32_AND]);
+        self.constant(mailbox::INPUT_LEN.ilog2());
+        self.emit(&[op::I32_SHL]);
+    }
+
+    /// Has the script make room for the text or the list that an input is, the host copy
+    /// it there, and where that is and how long put where the script wants it.
+    ///
+    /// `args` are the input and that place. After them the locals are free.
+    fn copy_input(&mut self, flush: u32, index: usize, args: &[(u8, u32)], end: u32) {
+        let after = args.len() as u32 + 2;
+        let [at, count, to] = [0, 1, 2].map(|nth| self.local(I32, after + nth));
+        let shift = if FUNCTIONS[index].name == "numbers" {
+            2
+        } else {
+            0
+        };
+        if self.module.has_jobs {
+            self.refuse_in_jobs();
+        }
+        self.input_at(args[0].1);
+        self.access(op::I32_LOAD, 2, mailbox::TABLE);
+        self.op(op::LOCAL_TEE, count);
+        self.constant(shift);
+        self.emit(&[op::I32_SHL]);
+        self.constant(BYTES_PAID.ilog2());
+        self.emit(&[op::I32_SHR_U]);
+        self.burn();
+        // Of nothing that was there, aligned as it has to be, as many bytes.
+        self.constant(0);
+        self.constant(0);
+        self.constant(1 << shift);
+        self.op(op::LOCAL_GET, count);
+        self.constant(shift);
+        self.emit(&[op::I32_SHL]);
+        match self.module.realloc {
+            Some(realloc) => self.op(op::CALL, realloc),
+            None => self.emit(&[op::UNREACHABLE]),
+        }
+        self.op(op::LOCAL_SET, at);
+
+        let passed = [args[0].1, at, count, args[1].1].map(|arg| (op::I32_STORE, arg));
+        let len = 4 * (1 + passed.len() as u32);
+        self.record(flush, index as u32 | FAR, &passed, Len::Is(len), end);
+        self.op(op::CALL, flush);
+        self.emit(&[op::DROP]);
+        // See `record` for why they are read from there.
+        for (nth, local) in (2..).zip([at, count, to]) {
+            self.op(op::LOCAL_GET, end);
+            self.access(op::I32_LOAD, 2, mailbox::TAPE + 4 * nth);
+            self.op(op::LOCAL_SET, local);
+        }
+        for (offset, local) in [(0, at), (4, count)] {
+            self.op(op::LOCAL_GET, to);
+            self.op(op::LOCAL_GET, local);
+            self.check_access(mailbox::SIZE + offset, 4, Some(I32));
+            self.access(op::I32_STORE, 2, mailbox::SIZE + offset);
         }
     }
 
@@ -1458,7 +1549,28 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
     let has_device = imports
         .iter()
         .any(|&index| FUNCTIONS[index].how == How::Peek);
+    let has_inputs = imports
+        .iter()
+        .any(|&index| FUNCTIONS[index].interface == "inputs");
+    let mut realloc = None;
+    if imports
+        .iter()
+        .any(|&index| FUNCTIONS[index].how == How::Copy)
+    {
+        let mut exported = body(section::EXPORT);
+        for _ in 0..exported.u32()? {
+            let (name, kind) = (exported.name()?, exported.byte()?);
+            let index = exported.u32()?;
+            if (name, kind) == (REALLOC, check::FUNC) {
+                realloc = Some(index);
+            }
+        }
+        if realloc.is_none() {
+            return Err(ScriptError::MissingExport(REALLOC));
+        }
+    }
     let module = Module {
+        realloc,
         globals: body(section::GLOBAL).u32()?,
         has_jobs,
         imports,
@@ -1471,6 +1583,9 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
             .and_then(|own| signature(*function_types.get(own)?).ok())
             .is_some_and(|signature| signature.is(params, result))
     };
+    if realloc.is_some_and(|realloc| !is(realloc, &[Num::I32; 4], Some(Num::I32))) {
+        return refused("a `cabi_realloc` of another type than the Component Model's");
+    }
     let start = sections.iter().find(|(id, _)| *id == section::START);
     let start = start.map(|(_, body)| Reader(body).u32()).transpose()?;
     let functions = (module.imports.len() + module.params.len()) as u32;
@@ -1607,5 +1722,6 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
         code: out,
         jobs,
         has_device,
+        has_inputs,
     })
 }

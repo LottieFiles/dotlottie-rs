@@ -38,6 +38,17 @@ pub const SOUND_VOLUME: f32 = 86.0;
 pub const SOUND_POSITION: f32 = 87.0;
 /// Has that many play on, and does nothing else.
 pub const SOUNDING: f32 = 88.0;
+/// Reads a number that the app may set, that many times.
+pub const INPUT_GET: f32 = 90.0;
+/// The same of a list of its own.
+pub const INPUT_OWN: f32 = 91.0;
+pub const INPUT_SET: f32 = 92.0;
+/// Moves a node by each of 256 numbers that the app sets.
+pub const DASHBOARD: f32 = 93.0;
+/// Draws ten lines through as many points, of lists that the app sets.
+pub const CHARTS: f32 = 94.0;
+/// The same of lists of its own.
+pub const CHARTS_OWN: f32 = 95.0;
 /// What has every node do one thing, by its name and its scene. `pick` is asked once
 /// for all of them, and from `blur` on the nodes are no shapes.
 pub const EACH: [(&str, f32); 61] = [

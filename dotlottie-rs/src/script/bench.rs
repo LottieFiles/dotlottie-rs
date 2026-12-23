@@ -6,7 +6,7 @@ pub use crate::sound::Mixing;
 use std::rc::Rc;
 
 use super::contract::{Param, FAR, FUNCTIONS};
-use super::{link, InputEvent, Script, ScriptError};
+use super::{link, InputEvent, InputValue, Script, ScriptError};
 use crate::assets::Assets;
 use crate::renderer::tvg::*;
 
@@ -90,11 +90,15 @@ fn asset(name: &str) -> Option<Vec<u8>> {
     Some(bytes.to_vec())
 }
 
+const PLAIN: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+
 /// A script and its scene, on no canvas.
 pub struct Bridge {
     script: Script,
     /// How often the pointer was moved.
     moves: u32,
+    /// What the lists of its inputs were last set to.
+    lists: Vec<f32>,
 }
 
 impl Bridge {
@@ -106,13 +110,81 @@ impl Bridge {
         };
         let script = Script::load(wasm, [width, height], assets)?;
 
-        Ok(Self { script, moves: 0 })
+        Ok(Self {
+            script,
+            moves: 0,
+            lists: Vec::new(),
+        })
+    }
+
+    /// With [`Self::NUMBERS`] inputs that are numbers, by the name `n0` and on, and then
+    /// [`Self::LISTS`] that are lists, by `l0`.
+    pub fn load_with_inputs(wasm: &[u8], width: f32, height: f32) -> Result<Self, ScriptError> {
+        let mut inputs = Box::<super::Inputs>::default();
+        for nth in 0..Self::NUMBERS + Self::LISTS {
+            let (id, value) = match nth.checked_sub(Self::NUMBERS) {
+                None => (format!("n{nth}"), InputValue::Number(0.0)),
+                Some(nth) => (format!("l{nth}"), InputValue::Numbers(&[])),
+            };
+            let id = std::ffi::CString::new(id).unwrap_or_default();
+            inputs.add(&id, value, false);
+        }
+        let (assets, output) = (Assets::default(), crate::sound::Output::new(0.0));
+        let size = [width, height];
+        let script = Script::load_on(wasm, size, assets, output, inputs, &PLAIN, size)?;
+
+        Ok(Self {
+            script,
+            moves: 0,
+            lists: Vec::new(),
+        })
+    }
+
+    pub const NUMBERS: u32 = 256;
+    pub const LISTS: u32 = 10;
+
+    /// Sets the first `count` numbers as an app does, each to another than it was.
+    pub fn set_numbers(&mut self, count: u32) {
+        self.moves = self.moves.wrapping_add(1);
+        let to = (self.moves % 500) as f32;
+        for nth in 0..count {
+            self.set(nth, InputValue::Number(to + nth as f32));
+        }
+    }
+
+    /// Sets all lists, which have `count` numbers together, and of each another first one.
+    pub fn set_lists(&mut self, count: u32) {
+        self.moves = self.moves.wrapping_add(1);
+        let len = (count / Self::LISTS) as usize;
+        let mut lists = std::mem::take(&mut self.lists);
+        if lists.len() != len {
+            lists = (0..len).map(|nth| (nth as f32 * 0.1).sin()).collect();
+        }
+        lists[0] = (self.moves % 100) as f32 * 0.01;
+        for nth in 0..Self::LISTS {
+            self.set(Self::NUMBERS + nth, InputValue::Numbers(&lists));
+        }
+        self.lists = lists;
+    }
+
+    fn set(&mut self, nth: u32, value: InputValue<'_>) {
+        let set = self
+            .script
+            .inputs_mut()
+            .map(|inputs| inputs.set(nth, value));
+        debug_assert!(matches!(set, Some(Ok(()))));
+    }
+
+    /// Hears of all that the script set, and answers how many that were.
+    pub fn poll(&mut self) -> u32 {
+        let inputs = self.script.inputs_mut();
+        inputs.map_or(0, |inputs| {
+            std::iter::from_fn(|| inputs.poll()).count() as u32
+        })
     }
 
     /// Runs a frame and applies it to the scene. Whether it changed any of it.
     pub fn update(&mut self, delta: f32) -> Result<bool, ScriptError> {
-        const PLAIN: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-
         self.script.tell(&PLAIN, self.script.size())?;
         self.script.update(delta)
     }
@@ -280,6 +352,29 @@ mod web {
                 self.0.update(0.01)?;
             }
             Ok(())
+        }
+
+        pub fn with_inputs(wasm: &[u8], width: f32, height: f32) -> Result<Self, JsError> {
+            Ok(Self(Bridge::load_with_inputs(wasm, width, height)?))
+        }
+
+        /// With as many inputs set before each: numbers, and points of its lists.
+        pub fn run_with_inputs(
+            &mut self,
+            times: u32,
+            numbers: u32,
+            points: u32,
+        ) -> Result<u32, JsError> {
+            let mut heard = 0;
+            for _ in 0..times {
+                self.0.set_numbers(numbers);
+                if points > 0 {
+                    self.0.set_lists(points);
+                }
+                self.0.update(0.01)?;
+                heard += self.0.poll();
+            }
+            Ok(heard)
         }
 
         /// With as many events in each.

@@ -15,9 +15,9 @@ use std::{
 
 use crate::scene::Refused;
 use crate::script::{
-    host::{Answer, Host, Memory},
+    host::{Answer, Host, Memory, OUTSIDE},
     link::{Script, Sharing, FLUSH, FUEL, JOB, MEMORY, PLACE, REFUEL, UPDATE},
-    mailbox::{self, ANSWER, DEVICE, IDS, IDS_LEN, TAPE, TAPE_END, TAPE_LEN},
+    mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE, TAPE_END, TAPE_LEN},
     ScriptError,
 };
 
@@ -115,9 +115,11 @@ const GLUE: &str = r#"(function (code, shared, flush, at) {
         () => fuel.value < 0,
         (count) => { words.set(numbers.subarray(0, count), at.ANSWER >> 2); },
         jobs ?? take,
-        (count) => {
+        (to, len) => {
             view();
-            words.set(numbers.subarray(0, count), at.DEVICE >> 2);
+            if (to + len > all.length) return false;
+            all.set(copied.subarray(0, len), to);
+            return true;
         },
     ];
 })"#;
@@ -349,6 +351,23 @@ impl Shared {
         None
     }
 
+    /// Writes bytes, of which there are no more than `copied` has, at `at` of all the memory.
+    fn write(&self, at: u32, bytes: &[u8]) -> Result<(), Refused> {
+        for (to, bytes) in self.copied.iter().zip(bytes.chunks(4)) {
+            let mut word = [0; 4];
+            word[..bytes.len()].copy_from_slice(bytes);
+            to.set(u32::from_ne_bytes(word));
+        }
+        let args = [at, bytes.len() as u32].map(|arg| self.engine.number(arg));
+        let is_written = self.call_back(self.glue.tell, &args).ok_or(OUTSIDE)?;
+        // SAFETY: the context is alive, and the value is its.
+        if unsafe { JSValueToBoolean(self.engine.0, is_written) } {
+            Ok(())
+        } else {
+            Err(OUTSIDE)
+        }
+    }
+
     /// Why a script is stopped of which a call was refused.
     fn stopped(&self, why: Refused) -> ScriptError {
         let thrown = self.thrown.replace(ptr::null());
@@ -378,6 +397,17 @@ impl Shared {
             }
             let count = self.engine.number(ids.len() as u32);
             self.call_back(self.glue.post, &[count]).ok_or(NO_IDS)?;
+        }
+        if let Some(copy) = &answer.copy {
+            let bytes = host.copied(copy)?;
+            let at = copy.at.checked_add(mailbox::SIZE).ok_or(OUTSIDE)?;
+            if at.checked_add(bytes.len() as u32).is_none() {
+                return Err(OUTSIDE);
+            }
+            let most = size_of_val(self.copied.as_slice());
+            for (at, bytes) in (at..).step_by(most).zip(bytes.chunks(most)) {
+                self.write(at, bytes)?;
+            }
         }
         if let Some(words) = answer.words {
             for (to, number) in self.copied.iter().zip(words) {
@@ -509,7 +539,7 @@ impl Vm {
         };
         let places = format!(
             "({{ TAPE: {TAPE}, TAPE_END: {TAPE_END}, TAPE_LEN: {TAPE_LEN}, IDS: {IDS}, \
-             IDS_LEN: {IDS_LEN}, ANSWER: {ANSWER}, DEVICE: {DEVICE}, FLUSH: {:?}, FUEL: {FUEL:?}, REFUEL: {REFUEL:?}, \
+             IDS_LEN: {IDS_LEN}, ANSWER: {ANSWER}, FLUSH: {:?}, FUEL: {FUEL:?}, REFUEL: {REFUEL:?}, \
              UPDATE: {UPDATE:?}, MEMORY: {:?}, PLACE: {PLACE:?}, JOB: {JOB:?}, JOBS: {} }})",
             [FLUSH.0, FLUSH.1],
             MEMORY.1,
@@ -583,8 +613,8 @@ impl Vm {
             .enter(|engine, glue| engine.call(glue.take, &[]))
     }
 
-    /// Puts `words` where the mailbox has the device.
-    pub(crate) fn tell(&mut self, words: &[u32]) -> Result<(), ScriptError> {
+    /// Puts `words` at `at` of the mailbox.
+    pub(crate) fn tell(&mut self, at: u32, words: &[u32]) -> Result<(), ScriptError> {
         let Shared {
             engine,
             glue,
@@ -594,7 +624,8 @@ impl Vm {
         for (to, word) in copied.iter().zip(words) {
             to.set(*word);
         }
-        let told = engine.call(glue.tell, &[engine.number(words.len() as u32)]);
+        let args = [at, size_of_val(words) as u32].map(|arg| engine.number(arg));
+        let told = engine.call(glue.tell, &args);
 
         told.map(drop)
             .map_err(|thrown| ScriptError::Trap(engine.said(thrown)))

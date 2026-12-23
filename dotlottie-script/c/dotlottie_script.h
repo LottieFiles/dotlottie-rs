@@ -19,6 +19,18 @@ extern "C" {
 /* And what `dl_jobs_run` has called: `DL_JOB void job(uint32_t index)`. */
 #define DL_JOB __attribute__((export_name("dotlottie:script/work@0.1.0#job")))
 
+/* Room for what `dl_inputs_text` and `dl_inputs_numbers` give, which need it: once, outside
+ * of all functions, `DL_ROOM(4096)`. Each of the two writes over what the last gave. The
+ * script is stopped if one is longer than that. */
+#define DL_ROOM(bytes)                                                           \
+  __attribute__((export_name("cabi_realloc"))) void *dl_room(                    \
+      void *old, uint32_t old_len, uint32_t align, uint32_t len) {               \
+    static uint8_t room[bytes] __attribute__((aligned(8)));                      \
+    (void)old, (void)old_len, (void)align;                                       \
+    if (len > sizeof room) __builtin_trap();                                     \
+    return room;                                                                 \
+  }
+
 #define DL_IMPORT(interface, name)                                              \
   __attribute__((import_module("dotlottie:script/" interface "@0.1.0"),         \
                  import_name(name))) extern
@@ -73,6 +85,16 @@ typedef struct {
 } dl_event;
 typedef struct { bool is_some; dl_event event; } dl_maybe_event;
 typedef struct { float x, y, width, height; } dl_rect;
+/* Which input it is. It is the same for as long as the script runs. */
+typedef uint32_t dl_input;
+typedef struct { bool is_some; dl_input input; } dl_maybe_input;
+typedef enum {
+  DL_INPUT_NUMBER, DL_INPUT_BOOLEAN, DL_INPUT_COLOR, DL_INPUT_CHOICE, DL_INPUT_TEXT,
+  DL_INPUT_TRIGGER, DL_INPUT_NUMBERS
+} dl_input_kind;
+/* Without a null at its end. */
+typedef struct { const char *data; uint32_t len; } dl_string;
+typedef struct { const float *data; uint32_t count; } dl_floats;
 /* What `dl_shape_set_path` takes. */
 enum { DL_CLOSE, DL_MOVE, DL_LINE, DL_CUBIC };
 
@@ -82,6 +104,29 @@ enum { DL_CLOSE, DL_MOVE, DL_LINE, DL_CUBIC };
  *   for (uint32_t nth = 0; dl_device_event_at(nth, &it), it.is_some; nth++) ... */
 DL_IMPORT("device", "event-at") void dl_device_event_at(uint32_t index, dl_maybe_event *to);
 DL_IMPORT("device", "viewport") void dl_device_viewport(dl_rect *to);
+
+/* inputs. What the app and the script share, as the manifest lists it: both read it and
+ * both set it. Look them up in `init`. */
+DL_IMPORT("inputs", "find")
+void dl_inputs_find(const char *id, uint32_t len, dl_input_kind kind, dl_maybe_input *to);
+DL_IMPORT("inputs", "changed") bool dl_inputs_changed(dl_input i);
+DL_IMPORT("inputs", "number") float dl_inputs_number(dl_input i);
+DL_IMPORT("inputs", "boolean") bool dl_inputs_boolean(dl_input i);
+DL_IMPORT("inputs", "color") dl_rgba dl_inputs_color(dl_input i);
+DL_IMPORT("inputs", "choice") uint32_t dl_inputs_choice(dl_input i);
+/* These two need a `DL_ROOM`. */
+DL_IMPORT("inputs", "text") void dl_inputs_text(dl_input i, dl_string *to);
+DL_IMPORT("inputs", "numbers") void dl_inputs_numbers(dl_input i, dl_floats *to);
+DL_IMPORT("inputs", "set-number") void dl_inputs_set_number(dl_input i, float value);
+DL_IMPORT("inputs", "set-boolean") void dl_inputs_set_boolean(dl_input i, bool value);
+DL_IMPORT("inputs", "set-color") void dl_inputs_set_color(dl_input i, dl_rgba value);
+DL_IMPORT("inputs", "set-choice") void dl_inputs_set_choice(dl_input i, uint32_t value);
+DL_IMPORT("inputs", "set-text")
+void dl_inputs_set_text(dl_input i, const char *text, uint32_t len);
+DL_IMPORT("inputs", "set-numbers")
+void dl_inputs_set_numbers(dl_input i, const float *numbers, uint32_t count);
+DL_IMPORT("inputs", "fired") uint32_t dl_inputs_fired(dl_input i);
+DL_IMPORT("inputs", "fire") void dl_inputs_fire(dl_input i);
 
 /* scene */
 DL_IMPORT("scene", "[constructor]node") dl_node dl_node_new(dl_kind kind);

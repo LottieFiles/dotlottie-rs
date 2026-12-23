@@ -8,7 +8,7 @@ description = "Scripts for dotLottie, in Rust"
 publish = false
 
 [dependencies]
-wit-bindgen = { version = "0.64", default-features = false, features = ["macros"] }
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc"] }
 
 [[example]]
 name = "fire"
@@ -32,6 +32,10 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "chimes"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "chart"
 crate-type = ["cdylib"]
 
 [profile.release]

@@ -17,7 +17,12 @@ use crate::{
 #[cfg(feature = "script")]
 use crate::{
     renderer::{multiply_matrices, Overlay},
-    script::{InputEvent, Script, ScriptError},
+    script::{InputEvent, Inputs, Script, ScriptError},
+};
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+use crate::{
+    script::{InputValue, Kept},
+    ManifestInputValue,
 };
 use crate::{ColorSpace, Renderer, Rgba};
 #[cfg(feature = "dotlottie")]
@@ -231,6 +236,9 @@ pub struct Player {
     is_script_of_file: bool,
     #[cfg(all(feature = "script", feature = "dotlottie"))]
     autoplay_scripts: bool,
+    /// What inputs were set while no script ran.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    kept_inputs: Kept,
     pub(crate) renderer: Box<dyn LottieRenderer>,
     pixels: Option<Pixels>,
     retired_pixels: Vec<Pixels>,
@@ -330,6 +338,8 @@ impl Player {
             is_script_of_file: false,
             #[cfg(all(feature = "script", feature = "dotlottie"))]
             autoplay_scripts: true,
+            #[cfg(all(feature = "script", feature = "dotlottie"))]
+            kept_inputs: Kept::default(),
             pixels: None,
             retired_pixels: Vec::new(),
             renderer: <dyn LottieRenderer>::new(renderer),
@@ -1973,14 +1983,28 @@ impl Player {
         let not_found = || ScriptError::NotFound(id.to_owned());
         let manager = self.dotlottie_manager.as_ref().ok_or_else(not_found)?;
         let mut listed = manager.manifest().scripts.iter().flatten();
-        let size = listed
-            .find(|script| script.id == id)
-            .and_then(|script| script.size);
+        let listed = listed.find(|script| script.id == id);
+        let size = listed.and_then(|script| script.size);
+        let mut inputs = Box::<Inputs>::default();
+        for input in listed.into_iter().flat_map(|script| &script.inputs) {
+            let value = match &input.value {
+                ManifestInputValue::Number(number) => InputValue::Number(*number),
+                ManifestInputValue::Boolean(is) => InputValue::Boolean(*is),
+                ManifestInputValue::Color(color) => InputValue::Color(*color),
+                ManifestInputValue::Choice(choice) => InputValue::Choice(*choice),
+                ManifestInputValue::Text(text) => InputValue::Text(text),
+                ManifestInputValue::Trigger => InputValue::Trigger(0),
+                ManifestInputValue::Numbers(numbers) => InputValue::Numbers(numbers),
+            };
+            if let Ok(id) = CString::new(&*input.id) {
+                inputs.add(&id, value, input.readonly);
+            }
+        }
         let (width, height) = size.map_or_else(|| self.animation_size(), Into::into);
         let store = manager.assets();
         let wasm = store.script(id).ok_or_else(not_found)?;
 
-        self.start_script(&wasm, width, height)
+        self.start_script(&wasm, width, height, inputs)
     }
 
     /// The script that the manifest says starts with the file. If it fails the file is
@@ -2024,7 +2048,8 @@ impl Player {
     /// runs until it is unloaded.
     ///
     /// A render target must be set. Why one was not loaded is also what
-    /// [`Self::script_error`] then answers.
+    /// [`Self::script_error`] then answers. It has no inputs, as those are what the
+    /// manifest of a .lottie lists.
     #[cfg(feature = "script")]
     pub fn load_script_data(
         &mut self,
@@ -2033,7 +2058,7 @@ impl Player {
         height: f32,
     ) -> std::result::Result<(), ScriptError> {
         self.unload_script();
-        let started = self.start_script(wasm, width, height);
+        let started = self.start_script(wasm, width, height, Box::default());
         self.script_error = started.as_ref().err().cloned();
 
         started
@@ -2045,6 +2070,7 @@ impl Player {
         wasm: &[u8],
         width: f32,
         height: f32,
+        #[cfg_attr(not(feature = "dotlottie"), allow(unused_mut))] mut inputs: Box<Inputs>,
     ) -> std::result::Result<(), ScriptError> {
         if self.renderer.width() == 0 || self.renderer.height() == 0 {
             return Err(ScriptError::NoTarget);
@@ -2052,10 +2078,12 @@ impl Player {
         if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
             return Err(ScriptError::Unsupported("a stage of no size"));
         }
+        #[cfg(feature = "dotlottie")]
+        mem::take(&mut self.kept_inputs).give(&mut inputs);
         let size = [width, height];
         let (matrix, canvas) = self.stage(size);
         let (assets, output) = (self.assets(), self.sound_output());
-        let mut script = Script::load_on(wasm, size, assets, output, &matrix, canvas)?;
+        let mut script = Script::load_on(wasm, size, assets, output, inputs, &matrix, canvas)?;
         let overlay = script.scene(|scene| Overlay(scene.paint().cast()));
         // SAFETY: the scene is `self.script`'s from here on, and is taken off
         // the renderer before that is dropped.
@@ -2136,6 +2164,82 @@ impl Player {
         }
 
         Ok(())
+    }
+
+    /// Sets one of the script's inputs, which the manifest lists with it
+    /// ([`crate::ManifestScript::inputs`]), or fires it. The script has it in its next
+    /// `update`.
+    ///
+    /// Without a script it is kept for the next that starts, which has it in its `init`:
+    /// set what a script is to start with before the file is loaded, or before
+    /// [`Self::load_script`]. An input that the next one does not have is then ignored.
+    ///
+    /// Fails if a number is not finite. While a script runs it also fails if that has no
+    /// such input, or one of another kind, if it is `readonly`, or if the texts and lists
+    /// of all its inputs come to more than 16 MiB.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_value(&mut self, id: &CStr, value: InputValue<'_>) -> Result<()> {
+        if self.script.is_some() {
+            let index = self.script_value_index(id);
+            return self.set_script_value_at(index.ok_or(Error::InvalidParameter)?, value);
+        }
+        if !value.is_valid() {
+            return Err(Error::InvalidParameter);
+        }
+        self.kept_inputs.set(id, value);
+
+        Ok(())
+    }
+
+    /// Where an input of the script that runs is in its list: to set or read many each
+    /// frame without having them looked up by their ids.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn script_value_index(&self, id: &CStr) -> Option<u32> {
+        self.script.as_ref()?.inputs()?.number(id)
+    }
+
+    /// The same as [`Self::set_script_value`], by the index of the input. It needs a script
+    /// that runs.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_value_at(&mut self, index: u32, value: InputValue<'_>) -> Result<()> {
+        let inputs = self.script.as_mut().and_then(Script::inputs_mut);
+        let inputs = inputs.ok_or(Error::InvalidParameter)?;
+        if !value.is_valid() || inputs.is_readonly(index) {
+            return Err(Error::InvalidParameter);
+        }
+
+        inputs
+            .set(index, value)
+            .map_err(|_| Error::InvalidParameter)
+    }
+
+    /// What an input of the script that runs is now, whoever set it. Of a trigger, how
+    /// often the script fired it since that was last polled.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn script_value(&self, id: &CStr) -> Option<InputValue<'_>> {
+        self.script_value_at(self.script_value_index(id)?)
+    }
+
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn script_value_at(&self, index: u32) -> Option<InputValue<'_>> {
+        self.script.as_ref()?.inputs()?.value(index)
+    }
+
+    /// The next input that the script has set or fired, and what it is now. Call this after
+    /// each [`Self::tick`] until it answers none.
+    ///
+    /// One that was set many times is answered once, and one that was set to what it was
+    /// is not. Triggers come last, so that all that was set along with them is known.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn poll_script_value(&mut self) -> Option<(&CStr, InputValue<'_>)> {
+        let inputs = self.script.as_mut()?.inputs_mut()?;
+        let (index, times) = inputs.poll()?;
+        let value = match inputs.value(index)? {
+            InputValue::Trigger(_) => InputValue::Trigger(times),
+            value => value,
+        };
+
+        Some((inputs.id(index)?, value))
     }
 
     /// How a stage of that size is on the canvas, and how large the canvas is.

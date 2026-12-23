@@ -33,6 +33,7 @@ use std::cell::Cell;
 use std::ops::Deref;
 
 pub mod device;
+mod inputs;
 mod jobs;
 mod path;
 mod random;
@@ -42,6 +43,9 @@ pub use device::{
     key_down, key_pressed, key_released, pointer, pointers, viewport, Event, Key, Pointer, ALT,
     BLUR, CONTROL, KEY_DOWN, KEY_UP, META, POINTER_CANCEL, POINTER_DOWN, POINTER_LEAVE,
     POINTER_MOVE, POINTER_UP, REPEAT, SHIFT, TEXT, WHEEL,
+};
+pub use inputs::{
+    BooleanInput, ChoiceInput, ColorInput, NumberInput, NumbersInput, TextInput, TriggerInput,
 };
 #[doc(hidden)]
 pub use jobs::job;

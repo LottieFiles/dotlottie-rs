@@ -17,9 +17,9 @@ use wasm_bindgen::prelude::*;
 
 use crate::scene::Refused;
 use crate::script::{
-    host::{Answer, Host, Memory},
+    host::{Answer, Host, Memory, OUTSIDE},
     link::{Script, Sharing, FLUSH, FUEL, MEMORY, PLACE, REFUEL},
-    mailbox::{self, ANSWER, DEVICE, IDS, IDS_LEN, TAPE, TAPE_END, TAPE_LEN},
+    mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE, TAPE_END, TAPE_LEN},
     ScriptError,
 };
 
@@ -167,6 +167,15 @@ impl Shared {
             Some(far) => self.host.far(&far, &self.bytes)?,
             None => Answer::default(),
         };
+        if let Some(copy) = &answer.copy {
+            let bytes = self.host.copied(copy)?;
+            let at = copy.at.checked_add(mailbox::SIZE).ok_or(OUTSIDE)?;
+            let end = at.checked_add(bytes.len() as u32).ok_or(OUTSIDE)?;
+            if end > self.bytes.all.length() {
+                return Err(OUTSIDE);
+            }
+            self.bytes.all.subarray(at, end).copy_from(bytes);
+        }
         if let Some(words) = answer.words {
             for (at, number) in (ANSWER / 4..).zip(words) {
                 self.bytes.words.set_index(at, number);
@@ -386,11 +395,11 @@ impl Vm {
             .map_err(ScriptError::Refused)
     }
 
-    /// Puts `words` where the mailbox has the device.
-    pub(crate) fn tell(&mut self, words: &[u32]) -> Result<(), ScriptError> {
+    /// Puts `words` at `at` of the mailbox.
+    pub(crate) fn tell(&mut self, at: u32, words: &[u32]) -> Result<(), ScriptError> {
         let bytes = &mut self.shared.get_mut().bytes;
         bytes.refresh();
-        let from = DEVICE / 4;
+        let from = at / 4;
         bytes
             .words
             .subarray(from, from + words.len() as u32)

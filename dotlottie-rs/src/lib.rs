@@ -46,8 +46,8 @@ pub use wasm::wasm_bindgen_api;
 
 #[cfg(feature = "dotlottie")]
 pub use dotlottie::{
-    DotLottieManager, Manifest, ManifestAnimation, ManifestInitial, ManifestScript,
-    ManifestStateMachine, ManifestTheme,
+    DotLottieManager, Manifest, ManifestAnimation, ManifestInitial, ManifestInput,
+    ManifestInputOption, ManifestInputValue, ManifestScript, ManifestStateMachine, ManifestTheme,
 };
 pub use layout::{Fit, Layout};
 #[cfg(feature = "tvg")]
@@ -63,7 +63,7 @@ pub use renderer::{
 #[cfg(feature = "tvg")]
 pub use renderer::{TvgAnimation, TvgRenderer, TvgShape};
 #[cfg(feature = "script")]
-pub use script::{InputEvent, ScriptError};
+pub use script::{InputEvent, InputValue, ScriptError};
 #[cfg(feature = "state-machines")]
 pub use state_machine::events::{Event, EventKind, StateMachineEvent, StateMachineInternalEvent};
 #[cfg(feature = "state-machines")]

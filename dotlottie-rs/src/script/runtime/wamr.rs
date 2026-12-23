@@ -437,12 +437,12 @@ impl Vm {
             .map_err(ScriptError::Refused)
     }
 
-    /// Puts `words` where the mailbox has the device.
-    pub(crate) fn tell(&mut self, words: &[u32]) -> Result<(), ScriptError> {
+    /// Puts `words` at `at` of the mailbox.
+    pub(crate) fn tell(&mut self, at: u32, words: &[u32]) -> Result<(), ScriptError> {
         // SAFETY: the script does not run.
         unsafe { memory(self.instance) }
             .ok_or(OUTSIDE)
-            .and_then(|memory| tell(memory, words))
+            .and_then(|memory| tell(memory, at, words))
             .map_err(ScriptError::Refused)
     }
 

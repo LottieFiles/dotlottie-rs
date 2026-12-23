@@ -13,6 +13,7 @@ use dotlottie::script::{
     shape::{self, Cap, FillRule, Join},
     types::{Affine, Point, Size},
 };
+use dotlottie_script::{NumberInput, NumbersInput};
 use exports::dotlottie::script::lifecycle::Guest;
 
 mod others;
@@ -81,6 +82,16 @@ enum Scene {
     Position(Vec<Playback>, usize),
     /// Has as many sounds play on.
     Sounding,
+    /// Reads or writes numbers that the app shares, as many times.
+    Input(Vec<NumberInput>, usize),
+    InputOwn(Vec<f32>, usize),
+    InputSet(Vec<NumberInput>, usize),
+    /// Moves a node by each.
+    Dashboard(Vec<(NumberInput, Node)>),
+    /// Draws a line through each list that has changed.
+    Charts(Vec<(NumbersInput, Node)>, Vec<u8>, Vec<f32>),
+    /// The same of its own.
+    ChartsOwn(Vec<(Vec<f32>, Node)>, Vec<u8>, Vec<f32>),
     /// All of those in turn.
     Every(Vec<Node>, Vec<Gradient>, Vec<Trio>, Vec<Vec<Node>>),
 }
@@ -386,6 +397,40 @@ fn recurse(node: &Node, verbs: &[u8], points: &[f32], depth: u32) -> u32 {
     std::hint::black_box(recurse(node, verbs, points, depth + 1) + depth)
 }
 
+/// What the bench lists for the script: numbers by the name `n0` and on, lists by `l0`.
+fn numbers() -> Vec<NumberInput> {
+    let found = (0..256).map(|nth| NumberInput::find(&format!("n{nth}")));
+    found.map(Option::unwrap).collect()
+}
+
+fn lines() -> Vec<Node> {
+    let lines = squares(CHARTS);
+    for (nth, line) in lines.iter().enumerate() {
+        shape::clear(line);
+        shape::stroke(line, 1.0, 0x3366_CCFF);
+        line.set_position(50.0, nth as f32 * 75.0);
+    }
+    lines
+}
+
+const CHARTS: usize = 10;
+
+/// Fits the values to the chart, and gives a shape the line through them.
+fn chart(node: &Node, values: &[f32], verbs: &mut Vec<u8>, points: &mut Vec<f32>) {
+    let range = values.iter().fold([f32::MAX, f32::MIN], |[low, high], of| {
+        [low.min(*of), high.max(*of)]
+    });
+    let up = 60.0 / (range[1] - range[0]).max(1e-6);
+    let across = 700.0 / values.len() as f32;
+    verbs.clear();
+    verbs.resize(values.len(), 2);
+    verbs[0] = 1;
+    points.clear();
+    let places = values.iter().enumerate();
+    points.extend(places.flat_map(|(nth, of)| [nth as f32 * across, (of - range[0]) * up]));
+    shape::set_path(node, verbs, points);
+}
+
 struct Script;
 
 impl Guest for Script {
@@ -418,6 +463,25 @@ impl Guest for Script {
             88 => {
                 looping(count);
                 Scene::Sounding
+            }
+            90 => Scene::Input(numbers(), count),
+            91 => Scene::InputOwn(vec![1.0; 256], count),
+            92 => Scene::InputSet(numbers(), count),
+            93 => Scene::Dashboard(numbers().into_iter().zip(squares(256)).collect()),
+            94 => {
+                let lists = (0..CHARTS).map(|nth| NumbersInput::find(&format!("l{nth}")));
+                let lists = lists.map(Option::unwrap).zip(lines()).collect();
+                Scene::Charts(lists, Vec::new(), Vec::new())
+            }
+            95 => {
+                let list: Vec<_> = (0..count / CHARTS)
+                    .map(|nth| (nth as f32 * 0.1).sin())
+                    .collect();
+                let lists = lines()
+                    .into_iter()
+                    .map(|line| (list.clone(), line))
+                    .collect();
+                Scene::ChartsOwn(lists, Vec::new(), Vec::new())
             }
             9 => Scene::Endless,
             10 => Scene::Particles(Particles::new(count), squares(count)),
@@ -560,6 +624,37 @@ impl Guest for Script {
                     std::hint::black_box(all.filter_map(Playback::position).sum::<f32>());
                 }
                 Scene::Sounding => {}
+                Scene::Input(numbers, count) => {
+                    let all = numbers.iter().cycle().take(*count);
+                    std::hint::black_box(all.map(|of| of.get()).sum::<f32>());
+                }
+                Scene::InputOwn(numbers, count) => {
+                    let all = numbers.iter().cycle().take(*count);
+                    // SAFETY: it is a reference.
+                    let all = all.map(|of| unsafe { std::ptr::read_volatile(of) });
+                    std::hint::black_box(all.sum::<f32>());
+                }
+                Scene::InputSet(numbers, count) => {
+                    for (nth, number) in numbers.iter().cycle().take(*count).enumerate() {
+                        number.set(time + nth as f32);
+                    }
+                }
+                Scene::Dashboard(nodes) => {
+                    for (nth, (number, node)) in nodes.iter().enumerate() {
+                        node.set_position(nth as f32, number.get());
+                    }
+                }
+                Scene::Charts(lists, verbs, points) => {
+                    for (list, line) in lists.iter().filter(|(list, _)| list.changed()) {
+                        chart(line, &list.get(), verbs, points);
+                    }
+                }
+                Scene::ChartsOwn(lists, verbs, points) => {
+                    for (list, line) in lists {
+                        list[0] = time % 1.0;
+                        chart(line, list, verbs, points);
+                    }
+                }
                 Scene::Held(node) => {
                     use dotlottie_script::{key_down, pointer, Key};
 

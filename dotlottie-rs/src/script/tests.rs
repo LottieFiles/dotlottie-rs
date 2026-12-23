@@ -427,8 +427,9 @@ fn every_function() -> (String, Vec<(&'static Function, Vec<&'static str>)>) {
         (function, types)
     });
     let functions = functions.collect();
-    // It asks for jobs, so it has to have one.
-    imports += r#"(func (export "dotlottie:script/work@0.1.0#job") (param i32))"#;
+    // It asks for jobs, so it has to have one, and for texts, so it has to make room.
+    imports += r#"(func (export "dotlottie:script/work@0.1.0#job") (param i32))
+        (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32) (i32.const 0))"#;
 
     (imports, functions)
 }
@@ -455,18 +456,19 @@ fn the_engine_runs_a_call_as_one() {
         let args: String = types.iter().map(|of| format!("({of}.const 0)")).collect();
         body += &format!("(loop {})", call_of(nth, function, &args));
         match function.how {
-            How::Tape if types.len() > function.params.len() => with_lists += 1,
-            How::Tape | How::New | How::Ask => calls += 1,
-            How::Peek | How::Root | How::Same => {}
+            How::Tape | How::Set if types.len() > function.params.len() => with_lists += 1,
+            How::Tape | How::Set | How::New | How::Ask | How::Copy => calls += 1,
+            How::Peek | How::Get | How::Changed | How::Root | How::Same => {}
         }
     }
     let wasm = script(&imports, "", &format!("{body} (i32.const 0)"));
     let _player = player();
     super::runtime::counts::merged();
     // Its calls make no sense, so it is only loaded. The counter is taken from
-    // as each of the two hooks starts, and in each loop.
+    // as each function of its own starts, which are the two hooks, the job and
+    // `cabi_realloc`, and in each loop.
     Script::load(&wasm, [1.0, 1.0], Assets::default()).unwrap();
-    let burns = 3 + functions.len() as u32;
+    let burns = 4 + functions.len() as u32;
     assert_eq!(super::runtime::counts::merged(), [burns, calls, with_lists]);
 }
 

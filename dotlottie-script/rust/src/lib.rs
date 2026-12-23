@@ -32,13 +32,13 @@
 use std::cell::Cell;
 use std::ops::Deref;
 
-pub mod input;
+pub mod device;
 mod jobs;
 mod path;
 mod random;
 mod sound;
 
-pub use input::{
+pub use device::{
     key_down, key_pressed, key_released, pointer, pointers, viewport, Event, Key, Pointer, ALT,
     BLUR, CONTROL, KEY_DOWN, KEY_UP, META, POINTER_CANCEL, POINTER_DOWN, POINTER_LEAVE,
     POINTER_MOVE, POINTER_UP, REPEAT, SHIFT, TEXT, WHEEL,
@@ -99,7 +99,7 @@ macro_rules! export {
                 }
 
                 fn update(delta: f32) {
-                    $crate::input::step();
+                    $crate::device::step();
                     SCRIPT.with_borrow_mut(|script| {
                         if let Some(script) = script {
                             $crate::Script::update(script, delta);

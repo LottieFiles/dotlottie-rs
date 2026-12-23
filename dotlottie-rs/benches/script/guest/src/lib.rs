@@ -7,7 +7,7 @@ use std::cell::RefCell;
 
 use dotlottie::script::{
     audio::{Playback, Sound},
-    input,
+    device,
     paint::{Gradient, Spread},
     scene::{self, Blend, Kind, Mask, Node},
     shape::{self, Cap, FillRule, Join},
@@ -521,7 +521,7 @@ impl Guest for Script {
                 Scene::Events(node) => {
                     let mut last = None;
                     for nth in 0.. {
-                        let Some(event) = input::event_at(nth) else {
+                        let Some(event) = device::event_at(nth) else {
                             break;
                         };
                         last = Some([event.x, event.y]);
@@ -533,14 +533,14 @@ impl Guest for Script {
                 Scene::EventAt(count) => {
                     let mut sum = 0.0;
                     for _ in 0..*count {
-                        sum += input::event_at(std::hint::black_box(0)).map_or(0.0, |of| of.x);
+                        sum += device::event_at(std::hint::black_box(0)).map_or(0.0, |of| of.x);
                     }
                     std::hint::black_box(sum);
                 }
                 Scene::Viewport(count) => {
                     let mut sum = 0.0;
                     for _ in 0..*count {
-                        sum += std::hint::black_box(input::viewport()).width;
+                        sum += std::hint::black_box(device::viewport()).width;
                     }
                     std::hint::black_box(sum);
                 }
@@ -563,7 +563,7 @@ impl Guest for Script {
                 Scene::Held(node) => {
                     use dotlottie_script::{key_down, pointer, Key};
 
-                    dotlottie_script::input::step();
+                    dotlottie_script::device::step();
                     let at = pointer();
                     let right = f32::from(u8::from(key_down(Key::Right)));
                     if at.down {

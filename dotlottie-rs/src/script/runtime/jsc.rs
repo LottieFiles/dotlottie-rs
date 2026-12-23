@@ -17,7 +17,7 @@ use crate::scene::Refused;
 use crate::script::{
     host::{Answer, Host, Memory},
     link::{Script, Sharing, FLUSH, FUEL, JOB, MEMORY, PLACE, REFUEL, UPDATE},
-    mailbox::{self, ANSWER, IDS, IDS_LEN, INPUT, TAPE, TAPE_END, TAPE_LEN},
+    mailbox::{self, ANSWER, DEVICE, IDS, IDS_LEN, TAPE, TAPE_END, TAPE_LEN},
     ScriptError,
 };
 
@@ -117,7 +117,7 @@ const GLUE: &str = r#"(function (code, shared, flush, at) {
         jobs ?? take,
         (count) => {
             view();
-            words.set(numbers.subarray(0, count), at.INPUT >> 2);
+            words.set(numbers.subarray(0, count), at.DEVICE >> 2);
         },
     ];
 })"#;
@@ -509,7 +509,7 @@ impl Vm {
         };
         let places = format!(
             "({{ TAPE: {TAPE}, TAPE_END: {TAPE_END}, TAPE_LEN: {TAPE_LEN}, IDS: {IDS}, \
-             IDS_LEN: {IDS_LEN}, ANSWER: {ANSWER}, INPUT: {INPUT}, FLUSH: {:?}, FUEL: {FUEL:?}, REFUEL: {REFUEL:?}, \
+             IDS_LEN: {IDS_LEN}, ANSWER: {ANSWER}, DEVICE: {DEVICE}, FLUSH: {:?}, FUEL: {FUEL:?}, REFUEL: {REFUEL:?}, \
              UPDATE: {UPDATE:?}, MEMORY: {:?}, PLACE: {PLACE:?}, JOB: {JOB:?}, JOBS: {} }})",
             [FLUSH.0, FLUSH.1],
             MEMORY.1,
@@ -583,7 +583,7 @@ impl Vm {
             .enter(|engine, glue| engine.call(glue.take, &[]))
     }
 
-    /// Puts `words` where the mailbox has input.
+    /// Puts `words` where the mailbox has the device.
     pub(crate) fn tell(&mut self, words: &[u32]) -> Result<(), ScriptError> {
         let Shared {
             engine,

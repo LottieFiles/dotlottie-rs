@@ -3957,7 +3957,7 @@ mod script_tests {
 
     /// Fails with the code of the third event there is.
     const LISTENER: &str = r#"(module
-        (import "dotlottie:script/input@0.1.0" "event-at" (func $event (param i32 i32)))
+        (import "dotlottie:script/device@0.1.0" "event-at" (func $event (param i32 i32)))
         (memory (export "memory") 1)
         (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32))
         (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32)

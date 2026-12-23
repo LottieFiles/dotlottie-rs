@@ -64,8 +64,8 @@ pub(crate) struct Script {
     pub(crate) code: Vec<u8>,
     /// How many pages of memory it starts with and may have, if it has jobs.
     pub(crate) jobs: Option<[u32; 2]>,
-    /// Whether it asks for any of what it is told of input.
-    pub(crate) has_input: bool,
+    /// Whether it asks for any of what it is told of the device.
+    pub(crate) has_device: bool,
 }
 
 /// The nth of the globals a job is given as they were.
@@ -537,7 +537,7 @@ impl Body<'_> {
         }
     }
 
-    /// Copies what the script was told of input to where it wants that, which is the
+    /// Copies what the script was told of the device to where it wants that, which is the
     /// last of `args`: an event, if the first is its index, or else the viewport.
     fn peek(&mut self, args: &[(u8, u32)], [from, is_there]: [u32; 2]) {
         match *args {
@@ -552,7 +552,7 @@ impl Body<'_> {
             [(_, nth), (_, to)] => {
                 self.op(op::LOCAL_GET, nth);
                 self.constant(0);
-                self.access(op::I32_LOAD, 2, mailbox::INPUT);
+                self.access(op::I32_LOAD, 2, mailbox::DEVICE);
                 self.emit(&[op::I32_LT_U]);
                 self.op(op::LOCAL_SET, is_there);
                 self.op(op::LOCAL_GET, nth);
@@ -1455,7 +1455,7 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
         .map(|&ty| Ok(signature(ty)?.params.len() as u32))
         .collect::<Linked<_>>()?;
     let has_jobs = imports.contains(&(contract::Call::JobsRun as usize));
-    let has_input = imports
+    let has_device = imports
         .iter()
         .any(|&index| FUNCTIONS[index].how == How::Peek);
     let module = Module {
@@ -1606,6 +1606,6 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
     Ok(Script {
         code: out,
         jobs,
-        has_input,
+        has_device,
     })
 }

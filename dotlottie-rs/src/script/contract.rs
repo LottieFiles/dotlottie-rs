@@ -59,7 +59,7 @@ pub(crate) enum How {
     New,
     /// Written on the tape, which is then done at once, as the host answers it.
     Ask,
-    /// Read from what the player told of input, without it.
+    /// Read from what the player told of the device, without it.
     Peek,
     /// Answers [`ROOT`].
     Root,
@@ -235,9 +235,9 @@ contract! {
     "jobs" {
         JobsRun Ask "run"(I32);
     }
-    "input" {
-        InputEventAt Peek "event-at"(I32, ToNine);
-        InputViewport Peek "viewport"(ToFour);
+    "device" {
+        DeviceEventAt Peek "event-at"(I32, ToNine);
+        DeviceViewport Peek "viewport"(ToFour);
     }
     "audio" {
         SoundLoad Ask "[static]sound.load"(Bytes, ToTwo);

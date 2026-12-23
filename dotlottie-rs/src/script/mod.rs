@@ -5,14 +5,14 @@
 pub mod bench;
 mod check;
 mod contract;
+mod device;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod device_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod draw_tests;
 #[cfg(all(test, feature = "dotlottie", not(target_arch = "wasm32")))]
 mod file_tests;
 mod host;
-mod input;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod input_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod job_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -26,9 +26,9 @@ mod tests;
 use crate::assets::Assets;
 use crate::scene::Scene;
 use crate::sound::{Output, Sounds};
+use device::Device;
+pub use device::InputEvent;
 use host::Host;
-use input::Input;
-pub use input::InputEvent;
 use runtime::Vm;
 
 /// What a script may spend as it starts: about as many instructions.
@@ -68,8 +68,8 @@ pub enum ScriptError {
 /// A script that was loaded, and its scene.
 pub(crate) struct Script {
     vm: Vm,
-    /// What it is told next, if it asks for input.
-    input: Option<Input>,
+    /// What it is told next, if it asks for the device.
+    device: Option<Device>,
     size: [f32; 2],
     /// How its scene was last fitted to the canvas.
     fitted: [f32; 9],
@@ -101,7 +101,7 @@ impl Script {
         let scene = Scene::new(assets).map_err(ScriptError::Refused)?;
         let mut script = Self {
             vm: Vm::new(&linked, Host::new(scene, sounds))?,
-            input: linked.has_input.then(Input::new),
+            device: linked.has_device.then(Device::new),
             size,
             fitted: [0.0; 9],
         };
@@ -122,18 +122,18 @@ impl Script {
 
     /// Keeps an event that is valid for the next [`Self::tell`].
     pub(crate) fn push(&mut self, event: &InputEvent) {
-        if let Some(input) = &mut self.input {
-            input.push(event);
+        if let Some(device) = &mut self.device {
+            device.push(event);
         }
     }
 
     /// Tells the script of the events since this was last called, and what of its stage
     /// a canvas of that size shows, on which it is as `matrix` says.
     pub(crate) fn tell(&mut self, matrix: &[f32; 9], canvas: [f32; 2]) -> Result<(), ScriptError> {
-        let Self { vm, input, .. } = self;
-        let told = input
+        let Self { vm, device, .. } = self;
+        let told = device
             .as_mut()
-            .and_then(|input| input.tell(matrix, canvas, |words| vm.tell(words)));
+            .and_then(|device| device.tell(matrix, canvas, |words| vm.tell(words)));
 
         told.unwrap_or(Ok(()))
     }

@@ -101,7 +101,7 @@ impl Script for Paint {
     }
 
     fn update(&mut self, delta: f32) {
-        for event in input::events() {
+        for event in device::events() {
             match event.kind {
                 POINTER_DOWN if event.code == 0 => self.start(&event),
                 POINTER_MOVE => self.go_on(&event),

@@ -437,7 +437,7 @@ impl Vm {
             .map_err(ScriptError::Refused)
     }
 
-    /// Puts `words` where the mailbox has input.
+    /// Puts `words` where the mailbox has the device.
     pub(crate) fn tell(&mut self, words: &[u32]) -> Result<(), ScriptError> {
         // SAFETY: the script does not run.
         unsafe { memory(self.instance) }

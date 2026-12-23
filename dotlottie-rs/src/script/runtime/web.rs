@@ -19,7 +19,7 @@ use crate::scene::Refused;
 use crate::script::{
     host::{Answer, Host, Memory},
     link::{Script, Sharing, FLUSH, FUEL, MEMORY, PLACE, REFUEL},
-    mailbox::{self, ANSWER, IDS, IDS_LEN, INPUT, TAPE, TAPE_END, TAPE_LEN},
+    mailbox::{self, ANSWER, DEVICE, IDS, IDS_LEN, TAPE, TAPE_END, TAPE_LEN},
     ScriptError,
 };
 
@@ -386,11 +386,11 @@ impl Vm {
             .map_err(ScriptError::Refused)
     }
 
-    /// Puts `words` where the mailbox has input.
+    /// Puts `words` where the mailbox has the device.
     pub(crate) fn tell(&mut self, words: &[u32]) -> Result<(), ScriptError> {
         let bytes = &mut self.shared.get_mut().bytes;
         bytes.refresh();
-        let from = INPUT / 4;
+        let from = DEVICE / 4;
         bytes
             .words
             .subarray(from, from + words.len() as u32)

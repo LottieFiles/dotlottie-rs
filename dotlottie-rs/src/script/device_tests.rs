@@ -1,12 +1,12 @@
-//! What a script is told of input, by one that reads it.
+//! What a script is told of the device, by one that reads it.
 
 use super::{link, mailbox, InputEvent, Script, ScriptError};
 use crate::assets::Assets;
 use crate::{ColorSpace, Fit, Layout, Player};
 
 const IMPORTS: &str = r#"
-    (import "dotlottie:script/input@0.1.0" "event-at" (func $event (param i32 i32)))
-    (import "dotlottie:script/input@0.1.0" "viewport" (func $viewport (param i32)))"#;
+    (import "dotlottie:script/device@0.1.0" "event-at" (func $event (param i32 i32)))
+    (import "dotlottie:script/device@0.1.0" "viewport" (func $viewport (param i32)))"#;
 const PLAIN: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
 /// Where the script below has what it read: how many events, the viewport as `init` and
@@ -235,12 +235,12 @@ fn a_script_that_asks_for_no_input_is_told_none() {
     assert!(
         !link::link_for(&wasm, super::runtime::sharing())
             .unwrap()
-            .has_input
+            .has_device
     );
     let mut script = Script::load(&wasm, [64.0, 32.0], Assets::default()).unwrap();
     script.push(&EVENT);
     script.tell(&PLAIN, [64.0, 32.0]).unwrap();
-    assert!(script.input.is_none());
+    assert!(script.device.is_none());
 }
 
 /// By the player, places are on the stage however that is on the canvas.

@@ -1,4 +1,4 @@
-//! What a script is told of input: a queue of events and what the canvas shows, as
+//! What a script is told of the device: a queue of events and what the canvas shows, as
 //! `wit/script.wit` has them and in the form they have in the mailbox.
 
 use super::mailbox;
@@ -96,8 +96,8 @@ const CROWDED: usize = MOST * 3 / 4;
 /// A place further out would stop a script that puts a node there.
 const FURTHEST: f32 = 1_000_000.0;
 
-pub(super) struct Input {
-    /// What the mailbox has from [`mailbox::INPUT`] on: how many events there are and
+pub(super) struct Device {
+    /// What the mailbox has from [`mailbox::DEVICE`] on: how many events there are and
     /// what the canvas shows, and then the events.
     rows: Vec<Row>,
     /// What the app calls the fingers that are down, or 0. The script has the first
@@ -137,7 +137,7 @@ fn is_step(row: &Row) -> bool {
     matches!(kind_of(row), InputEvent::POINTER_MOVE | InputEvent::WHEEL)
 }
 
-impl Input {
+impl Device {
     pub(super) fn new() -> Self {
         let mut rows = Vec::with_capacity(1 + MOST);
         rows.push([0; 8]);
@@ -230,7 +230,7 @@ impl Input {
     }
 
     /// Has `post` put what the script is to know in the mailbox, from
-    /// [`mailbox::INPUT`] on, unless it knows.
+    /// [`mailbox::DEVICE`] on, unless it knows.
     pub(super) fn tell<R>(
         &mut self,
         fitted: &[f32; 9],
@@ -302,7 +302,7 @@ mod tests {
     }
 
     /// The kind, pointer and x of all that is told, and dx.
-    fn told(input: &mut Input, fitted: &[f32; 9]) -> Vec<(u8, u32, f32, f32)> {
+    fn told(device: &mut Device, fitted: &[f32; 9]) -> Vec<(u8, u32, f32, f32)> {
         let read = |words: &[u32]| {
             let (rows, _) = words.as_chunks::<8>();
             assert_eq!(rows[0][0] as usize, rows.len() - 1);
@@ -312,7 +312,7 @@ mod tests {
             };
             rows[1..].iter().map(of).collect()
         };
-        input
+        device
             .tell(fitted, [100.0, 50.0], read)
             .expect("there is something to tell")
     }
@@ -323,7 +323,7 @@ mod tests {
         const MOVE: u8 = InputEvent::POINTER_MOVE;
         const UP: u8 = InputEvent::POINTER_UP;
 
-        let mut input = Input::new();
+        let mut device = Device::new();
         for (kind, of_app) in [
             (MOVE, 900), // was down before the script was there
             (DOWN, 900),
@@ -336,9 +336,9 @@ mod tests {
             (InputEvent::POINTER_CANCEL, 901),
             (UP, 901),
         ] {
-            input.push(&event(kind, of_app, 0.0));
+            device.push(&event(kind, of_app, 0.0));
         }
-        let seen: Vec<_> = told(&mut input, &PLAIN)
+        let seen: Vec<_> = told(&mut device, &PLAIN)
             .into_iter()
             .map(|(kind, pointer, ..)| (kind, pointer))
             .collect();
@@ -358,32 +358,32 @@ mod tests {
 
     #[test]
     fn a_blur_lifts_all_fingers_and_more_than_there_are_is_ignored() {
-        let mut input = Input::new();
+        let mut device = Device::new();
         for of_app in 1..=20 {
-            input.push(&event(InputEvent::POINTER_DOWN, of_app, 0.0));
+            device.push(&event(InputEvent::POINTER_DOWN, of_app, 0.0));
         }
-        assert_eq!(told(&mut input, &PLAIN).len(), 16);
-        input.push(&event(InputEvent::BLUR, 0, 0.0));
-        input.push(&event(InputEvent::POINTER_MOVE, 3, 0.0));
-        input.push(&event(InputEvent::POINTER_DOWN, 20, 0.0));
-        let seen = told(&mut input, &PLAIN);
+        assert_eq!(told(&mut device, &PLAIN).len(), 16);
+        device.push(&event(InputEvent::BLUR, 0, 0.0));
+        device.push(&event(InputEvent::POINTER_MOVE, 3, 0.0));
+        device.push(&event(InputEvent::POINTER_DOWN, 20, 0.0));
+        let seen = told(&mut device, &PLAIN);
         assert_eq!(seen[0], (InputEvent::BLUR, 0, 0.0, 0.0));
         assert_eq!((seen.len(), seen[1].1), (2, 1));
     }
 
     #[test]
     fn moves_are_added_up_when_there_are_too_many() {
-        let mut input = Input::new();
-        input.push(&event(InputEvent::POINTER_DOWN, 7, 0.0));
+        let mut device = Device::new();
+        device.push(&event(InputEvent::POINTER_DOWN, 7, 0.0));
         for nth in 0..5_000 {
-            input.push(&event(
+            device.push(&event(
                 InputEvent::POINTER_MOVE,
                 7 * (nth % 2),
                 f32::from(nth),
             ));
         }
-        input.push(&event(InputEvent::POINTER_UP, 7, 5_000.0));
-        let seen = told(&mut input, &PLAIN);
+        device.push(&event(InputEvent::POINTER_UP, 7, 5_000.0));
+        let seen = told(&mut device, &PLAIN);
         assert!(seen.len() <= CROWDED + 4, "{}", seen.len());
         // None of the way is lost, for either of the two, nor where it ended.
         for (pointer, last) in [(0, 4_998.0), (1, 4_999.0)] {
@@ -399,27 +399,27 @@ mod tests {
 
     #[test]
     fn presses_past_what_fits_end_in_a_blur() {
-        let mut input = Input::new();
+        let mut device = Device::new();
         for _ in 0..MOST {
-            input.push(&event(InputEvent::KEY_DOWN, 0, 0.0));
+            device.push(&event(InputEvent::KEY_DOWN, 0, 0.0));
         }
-        input.push(&event(InputEvent::POINTER_MOVE, 0, 1.0));
-        assert_eq!(told(&mut input, &PLAIN).len(), MOST);
+        device.push(&event(InputEvent::POINTER_MOVE, 0, 1.0));
+        assert_eq!(told(&mut device, &PLAIN).len(), MOST);
         for _ in 0..=MOST {
-            input.push(&event(InputEvent::KEY_UP, 0, 0.0));
+            device.push(&event(InputEvent::KEY_UP, 0, 0.0));
         }
-        let seen: Vec<_> = told(&mut input, &PLAIN).iter().map(|of| of.0).collect();
+        let seen: Vec<_> = told(&mut device, &PLAIN).iter().map(|of| of.0).collect();
         assert_eq!(seen, [InputEvent::BLUR, InputEvent::KEY_UP]);
 
         // Fingers that were down are not any more, but for one that comes after.
-        input.push(&event(InputEvent::POINTER_DOWN, 900, 0.0));
+        device.push(&event(InputEvent::POINTER_DOWN, 900, 0.0));
         for _ in 1..MOST {
-            input.push(&event(InputEvent::KEY_UP, 0, 0.0));
+            device.push(&event(InputEvent::KEY_UP, 0, 0.0));
         }
-        input.push(&event(InputEvent::POINTER_DOWN, 901, 0.0));
-        input.push(&event(InputEvent::POINTER_MOVE, 900, 5.0));
-        input.push(&event(InputEvent::POINTER_MOVE, 901, 6.0));
-        let seen: Vec<_> = told(&mut input, &PLAIN)
+        device.push(&event(InputEvent::POINTER_DOWN, 901, 0.0));
+        device.push(&event(InputEvent::POINTER_MOVE, 900, 5.0));
+        device.push(&event(InputEvent::POINTER_MOVE, 901, 6.0));
+        let seen: Vec<_> = told(&mut device, &PLAIN)
             .iter()
             .map(|of| (of.0, of.1, of.2))
             .collect();
@@ -437,34 +437,34 @@ mod tests {
     fn places_are_on_the_stage() {
         // Twice as large, turned by a quarter, and 10 to the right.
         let turned = [0.0, -2.0, 10.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0];
-        let mut input = Input::new();
-        input.push(&InputEvent {
+        let mut device = Device::new();
+        device.push(&InputEvent {
             y: 6.0,
             dy: 4.0,
             ..event(InputEvent::POINTER_MOVE, 0, 30.0)
         });
-        input.tell(&turned, [100.0, 50.0], |words| {
+        device.tell(&turned, [100.0, 50.0], |words| {
             let floats: Vec<_> = words.iter().map(|word| f32::from_bits(*word)).collect();
             assert_eq!(floats[1..5], [0.0, -45.0, 25.0, 50.0]);
             assert_eq!(floats[10..14], [3.0, -10.0, 2.0, -0.5]);
         });
         // A stage of no size on the canvas is not divided by.
-        input.push(&event(InputEvent::POINTER_MOVE, 0, 30.0));
-        let nowhere = told(&mut input, &[0.0; 9]);
+        device.push(&event(InputEvent::POINTER_MOVE, 0, 30.0));
+        let nowhere = told(&mut device, &[0.0; 9]);
         assert_eq!(nowhere, [(InputEvent::POINTER_MOVE, 0, 0.0, 0.0)]);
     }
 
     #[test]
     fn only_what_is_new_is_told() {
-        let mut input = Input::new();
-        let tell = |input: &mut Input, side| input.tell(&PLAIN, [side; 2], |words| words[0]);
-        assert_eq!(tell(&mut input, 10.0), Some(0));
-        assert_eq!(tell(&mut input, 10.0), None);
-        input.push(&event(InputEvent::KEY_DOWN, 0, 0.0));
-        assert_eq!(tell(&mut input, 10.0), Some(1));
-        assert_eq!(tell(&mut input, 10.0), Some(0));
-        assert_eq!(tell(&mut input, 10.0), None);
-        assert_eq!(tell(&mut input, 20.0), Some(0));
+        let mut device = Device::new();
+        let tell = |device: &mut Device, side| device.tell(&PLAIN, [side; 2], |words| words[0]);
+        assert_eq!(tell(&mut device, 10.0), Some(0));
+        assert_eq!(tell(&mut device, 10.0), None);
+        device.push(&event(InputEvent::KEY_DOWN, 0, 0.0));
+        assert_eq!(tell(&mut device, 10.0), Some(1));
+        assert_eq!(tell(&mut device, 10.0), Some(0));
+        assert_eq!(tell(&mut device, 10.0), None);
+        assert_eq!(tell(&mut device, 20.0), Some(0));
     }
 
     #[test]

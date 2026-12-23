@@ -64,7 +64,7 @@ enum {
   DL_WHEEL, DL_KEY_DOWN, DL_KEY_UP, DL_CHARACTER, DL_BLUR
 };
 enum { DL_SHIFT = 1, DL_CONTROL = 2, DL_ALT = 4, DL_META = 8, DL_REPEAT = 16 };
-/* One thing that happened: see `input` in `script.wit`. */
+/* One thing that happened: see `device` in `script.wit`. */
 typedef struct {
   uint8_t kind, modifiers;
   uint16_t pointer;
@@ -76,12 +76,12 @@ typedef struct { float x, y, width, height; } dl_rect;
 /* What `dl_shape_set_path` takes. */
 enum { DL_CLOSE, DL_MOVE, DL_LINE, DL_CUBIC };
 
-/* input. All that happened since the last `update`:
+/* device. All that happened since the last `update`:
  *
  *   dl_maybe_event it;
- *   for (uint32_t nth = 0; dl_input_event_at(nth, &it), it.is_some; nth++) ... */
-DL_IMPORT("input", "event-at") void dl_input_event_at(uint32_t index, dl_maybe_event *to);
-DL_IMPORT("input", "viewport") void dl_input_viewport(dl_rect *to);
+ *   for (uint32_t nth = 0; dl_device_event_at(nth, &it), it.is_some; nth++) ... */
+DL_IMPORT("device", "event-at") void dl_device_event_at(uint32_t index, dl_maybe_event *to);
+DL_IMPORT("device", "viewport") void dl_device_viewport(dl_rect *to);
 
 /* scene */
 DL_IMPORT("scene", "[constructor]node") dl_node dl_node_new(dl_kind kind);

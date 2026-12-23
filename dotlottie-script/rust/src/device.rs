@@ -2,10 +2,10 @@
 
 use std::cell::Cell;
 
-use crate::raw::dotlottie::script::input;
+use crate::raw::dotlottie::script::device;
 use crate::{Point, Rect};
 
-pub use input::Event;
+pub use device::Event;
 
 // What an `Event` is of.
 pub const POINTER_MOVE: u8 = 1;
@@ -33,12 +33,12 @@ pub const REPEAT: u8 = 16;
 /// All that happened since the last `update`, the oldest first. It can be gone through
 /// more than once.
 pub fn events() -> impl Iterator<Item = Event> {
-    (0..).map_while(input::event_at)
+    (0..).map_while(device::event_at)
 }
 
 /// The part of the stage that the canvas shows, which can be more than all of it.
 pub fn viewport() -> Rect {
-    input::viewport()
+    device::viewport()
 }
 
 /// A key, by where it is on a US keyboard. Its number is what an [`Event`] has as `code`,

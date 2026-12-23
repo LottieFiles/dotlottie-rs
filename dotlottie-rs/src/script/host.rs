@@ -505,8 +505,8 @@ impl Host {
                 | Call::AnimationLoad
                 | Call::AnimationFrame
                 | Call::AnimationIsComplete
-                | Call::InputEventAt
-                | Call::InputViewport
+                | Call::DeviceEventAt
+                | Call::DeviceViewport
                 | Call::JobsRun
                 | Call::SoundLoad
                 | Call::SoundFromSamples
@@ -684,12 +684,12 @@ pub(crate) fn open(memory: &mut [u8], left: [u8; 4]) {
     memory[ids..ids + 4].copy_from_slice(&left);
 }
 
-/// Puts what the script is told of input in its mailbox: `memory` is all of its memory.
+/// Puts what the script is told of the device in its mailbox: `memory` is all of its memory.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(script_jsc, allow(dead_code))]
 pub(crate) fn tell(memory: &mut [u8], words: &[u32]) -> Result<(), Refused> {
     let slots = memory
-        .get_mut(mailbox::INPUT as usize..IDS as usize)
+        .get_mut(mailbox::DEVICE as usize..IDS as usize)
         .ok_or(OUTSIDE)?;
     for (slot, word) in slots.as_chunks_mut().0.iter_mut().zip(words) {
         *slot = word.to_le_bytes();

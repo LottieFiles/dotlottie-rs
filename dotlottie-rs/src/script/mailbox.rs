@@ -13,12 +13,12 @@ pub(crate) const IDS_LEN: u32 = 4;
 /// many `u32`.
 pub(crate) const ANSWER: u32 = 8;
 pub(crate) const MAX_ANSWER: usize = 5;
-/// What the script is told of input: how many events there are, one `u32`, and from
+/// What the script is told of the device: how many events there are, one `u32`, and from
 /// [`EVENTS`] on, the events.
-pub(crate) const INPUT: u32 = 32;
+pub(crate) const DEVICE: u32 = 32;
 /// The part of the stage that the canvas shows: four `f32`.
-pub(crate) const VIEWPORT: u32 = INPUT + 4;
-pub(crate) const EVENTS: u32 = INPUT + EVENT_LEN;
+pub(crate) const VIEWPORT: u32 = DEVICE + 4;
+pub(crate) const EVENTS: u32 = DEVICE + EVENT_LEN;
 /// Bytes of an event, as the Component Model lays the record out.
 pub(crate) const EVENT_LEN: u32 = 1 << EVENT_SHIFT;
 pub(crate) const EVENT_SHIFT: u32 = 5;

@@ -214,7 +214,7 @@ interface effects {
 
 // What people do. Everything since the last `update`, oldest first, is there to be read
 // until the next, as often as wanted.
-interface input {
+interface device {
   use types.{rect};
 
   // One thing that happened. What a kind has no use for is 0. Skip a kind that is not
@@ -308,7 +308,7 @@ interface work {
 world script {
   import types; import scene; import paint; import shape;
   import text; import picture; import animation; import effects;
-  import input; import audio;
+  import device; import audio;
   export lifecycle;
 }
 

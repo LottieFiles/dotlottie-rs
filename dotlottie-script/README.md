@@ -61,7 +61,7 @@ if pointer().pressed { self.jump(); }
 And each event as it came, with where it was and how long ago:
 
 ```rust
-for event in input::events() {
+for event in device::events() {
     if event.kind == POINTER_MOVE {
         self.line.line_to(event.x, event.y);
     }
@@ -127,7 +127,7 @@ isolated.
 
     clang --target=wasm32 -O3 -msimd128 -mbulk-memory -nostdlib -Wl,--no-entry -o snow.wasm snow.c
 
-Input is read by `dl_input_event_at`, one event after the other. What is held is for the
+Input is read by `dl_device_event_at`, one event after the other. What is held is for the
 script to keep.
 
 With jobs (`DL_JOB` and `dl_jobs_run`), add `-Wl,--export=__stack_pointer`.

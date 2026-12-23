@@ -329,6 +329,7 @@ fn an_app_can_start_it_itself() {
     let mut player = player();
     let not_found = |id: &str| Err(ScriptError::NotFound(id.to_owned()));
     assert_eq!(player.load_script(c"square"), not_found("square"));
+    assert!(!player.is_script_running());
 
     assert!(player.autoplay_scripts());
     player.set_autoplay_scripts(false);
@@ -338,6 +339,7 @@ fn an_app_can_start_it_itself() {
     player.load_dotlottie_data(&alone).unwrap();
     assert_eq!(next(&mut player), NONE_AT_ALL);
     assert_eq!(player.script_error(), None);
+    assert!(!player.is_script_running());
 
     assert_eq!(player.load_script(c"none"), not_found("none"));
     assert_eq!(player.script_error(), not_found("none").as_ref().err());
@@ -345,10 +347,12 @@ fn an_app_can_start_it_itself() {
     player.load_script(c"square").unwrap();
     assert_eq!(player.script_error(), None);
     assert_eq!(next(&mut player), SMALL_SQUARE);
+    assert!(player.is_script_running());
 
     // It is only for what is loaded later.
     player.set_autoplay_scripts(true);
     player.unload_script();
+    assert!(!player.is_script_running());
     assert_eq!(next(&mut player), NONE_AT_ALL);
     player.load_dotlottie_data(&alone).unwrap();
     assert_eq!(next(&mut player), SMALL_SQUARE);

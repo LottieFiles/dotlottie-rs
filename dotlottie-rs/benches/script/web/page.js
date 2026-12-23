@@ -143,10 +143,12 @@ function check(core, scripts, effects, { lottie, lottieFile }, hashes, each) {
   expect("loads a .lottie of a script alone", file.load_dotlottie_data(lottieFile));
   file.tick(FRAME);
   expect(`starts its script: ${file.script_error()}`, drawn(file).some((pixel) => pixel));
+  expect("says that it runs", file.is_script_running());
   file.set_autoplay_scripts(false);
   expect("loads it without starting it", file.load_dotlottie_data(lottieFile));
   file.tick(FRAME);
   expect("clears what the one before it drew", !drawn(file).some((pixel) => pixel));
+  expect("says that none runs", !file.is_script_running());
   try {
     thrown = undefined;
     file.load_script("none");

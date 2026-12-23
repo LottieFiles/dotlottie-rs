@@ -2061,6 +2061,13 @@ impl Player {
         self.drop_script();
     }
 
+    /// Whether there is a script, which draws in each [`Self::tick`] also when no animation
+    /// plays. It is until it is unloaded, or is stopped as it fails.
+    #[cfg(feature = "script")]
+    pub fn is_script_running(&self) -> bool {
+        self.script.is_some()
+    }
+
     /// Why the last script was not loaded, or was stopped: it failed or did not
     /// return. The animation plays on.
     #[cfg(feature = "script")]

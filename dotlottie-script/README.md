@@ -158,6 +158,7 @@ To pack one, from the folder it is in:
 | `player.load_script(c"game")`         | `dotlottie_load_script(player, "game")`              | `player.load_script("game")`           |
 | `player.load_script_data(&wasm, 800.0, 600.0)` | `dotlottie_load_script_data(player, wasm, size, 800, 600)` | `player.load_script_data(wasm, 800, 600)` |
 | `player.unload_script()`              | `dotlottie_unload_script(player)`                    | `player.unload_script()`               |
+| `player.is_script_running()`          | `dotlottie_is_script_running(player)`                | `player.is_script_running()`           |
 | `player.script_error()`               | `dotlottie_get_script_error(player, …)`              | `player.script_error()`                |
 | `player.script_input(&event)`         | `dotlottie_script_input(player, events, count)`      | `player.script_input(kind, …)`         |
 
@@ -172,6 +173,9 @@ the app loads something else, and goes on if it loads another animation of the s
 one from `load_script_data` runs until it is unloaded or replaced. A script that fails or
 does not return is stopped, and the animation plays on. Loading a file whose script fails
 is no error: ask for `script_error`.
+
+A script draws in `tick`, also when no animation plays, or there is none. So go on calling
+that while `is_script_running`.
 
 A script hears only what the app hands it with `script_input`, before the `tick` that is to
 see it. Places are pixels of the canvas, from its top left, and the player finds where on

@@ -519,6 +519,26 @@ pub unsafe extern "C" fn dotlottie_unload_script(ptr: *mut Player) -> DotLottieR
     }
 }
 
+/// Returns whether there is a script, which draws in each `dotlottie_tick` also when no
+/// animation plays: go on calling that while there is. It is until it is unloaded, or is
+/// stopped as it fails.
+///
+/// # Returns
+/// true if there is one, false otherwise, if the pointer is invalid, or if built without
+/// the `script` feature
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_is_script_running(ptr: *mut Player) -> bool {
+    #[cfg(not(feature = "script"))]
+    {
+        false
+    }
+    #[cfg(feature = "script")]
+    {
+        ptr.as_ref().is_some_and(Player::is_script_running)
+    }
+}
+
 /// Why the last script was not loaded, or was stopped, for a developer to read. The
 /// animation plays on.
 ///
@@ -3855,12 +3875,17 @@ mod script_tests {
 
             let mut pixels = [0_u32; 64];
             dotlottie_set_sw_target(player, pixels.as_mut_ptr(), 8, 8, 8, ColorSpace::ABGR8888);
+            assert!(!dotlottie_is_script_running(player));
             assert_eq!(load(player, &wasm, 8.0), DotLottieResult::Success);
             assert_eq!(error_of(player), Err(DotLottieResult::InvalidParameter));
             dotlottie_tick(player, 16.0, std::ptr::null_mut());
             assert_eq!(pixels, [0xFF00_00FF; 64]);
+            assert!(dotlottie_is_script_running(player));
+            assert!(!dotlottie_is_script_running(std::ptr::null_mut()));
 
+            // It fails.
             dotlottie_tick(player, 16.0, std::ptr::null_mut());
+            assert!(!dotlottie_is_script_running(player));
             assert!(error_of(player).unwrap().starts_with("the script failed"));
             assert_eq!(pixels, [0; 64]);
 

@@ -514,6 +514,13 @@ impl DotLottiePlayerWasm {
         self.player.unload_script();
     }
 
+    /// Whether there is a script, which draws in each `tick` also when no animation plays: go
+    /// on calling that while there is.
+    #[cfg(feature = "script")]
+    pub fn is_script_running(&self) -> bool {
+        self.player.is_script_running()
+    }
+
     /// Why the last script was not loaded, or was stopped. The animation plays on.
     #[cfg(feature = "script")]
     pub fn script_error(&self) -> Option<String> {

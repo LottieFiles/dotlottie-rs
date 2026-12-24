@@ -114,7 +114,7 @@ const MAX_TABLE: u32 = 1 << 16;
 const MAX_LOCALS: u32 = 50_000;
 /// How many instructions are paid for with one from the counter. A charge is rounded up: an
 /// endless loop of nothing takes as long for each of its few as others do for many.
-const INSTRUCTIONS_PAID: u32 = 8;
+const INSTRUCTIONS_PAID: u32 = 32;
 /// How many instructions one charge pays for, about.
 const MAX_CHARGE: u32 = 256;
 /// How many bytes of a list are paid for with one from the counter. It is more
@@ -126,13 +126,13 @@ const CHARGE_LEN: usize = 5;
 const CALL_CHARGE: u32 = 8;
 /// What one that is done at once takes from the counter, as leaving the script takes its
 /// time. This and what follows is not in instructions, of which one pays for many.
-const ASK_CHARGE: u32 = 1536;
+const ASK_CHARGE: u32 = 384;
 /// And one that is read from the mailbox: about what it is made of.
-const PEEK_CHARGE: u32 = 192;
+const PEEK_CHARGE: u32 = 48;
 /// And growing memory, even by nothing: a browser makes it anew.
-const GROW_CHARGE: u32 = 4096;
+const GROW_CHARGE: u32 = 1024;
 /// How many locals are paid for with one: each is set to 0 as its function is entered.
-const LOCALS_PAID: u32 = 2;
+const LOCALS_PAID: u32 = 8;
 /// How many bytes of code a byte of the script's may become.
 const MAX_GROWTH: usize = 16;
 

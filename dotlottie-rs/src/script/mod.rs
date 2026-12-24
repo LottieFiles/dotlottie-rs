@@ -43,12 +43,12 @@ pub(crate) use inputs::Inputs;
 pub(crate) use inputs::Kept;
 use runtime::Vm;
 
-/// What a script may spend as it starts: about an eighth as many as it runs instructions.
-const START_FUEL: i32 = 1 << 30;
+/// What a script may spend as it starts. One pays for some 32 instructions, see `link.rs`.
+const START_FUEL: i32 = 1 << 28;
 /// And in a frame, with all of its jobs. It is there to stop a script that would not end, and
-/// not to hold one to its time: one that computes every pixel spends up to half of it. An
-/// empty loop without an end is stopped in some 0.3 s, one that computes in seconds.
-const FRAME_FUEL: i32 = 1 << 30;
+/// not to hold one to its time: one that computes every pixel spends more than half of it. How
+/// long one without an end takes to be stopped is in `benches/script/RESULTS.md`.
+const FRAME_FUEL: i32 = 1 << 28;
 
 /// And in a worker, for a message: as many as can be counted.
 #[cfg_attr(script_jsc, allow(dead_code))]

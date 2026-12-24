@@ -242,9 +242,9 @@ fn what_is_dear_is_done_only_so_often_in_a_frame() {
             "(memory.fill (i32.const 0) (i32.const 0) (i32.const 32768))",
             70_000,
         ),
-        ("(call $many)", 45_000),
+        ("(call $many)", 300_000),
     ] {
-        let more = format!("(func $many {})", "(local i64)".repeat(50_000));
+        let more = format!("(func $many {})", "(local i64)".repeat(8_000));
         let body = format!(
             "(loop $l {dear} (i32.store (i32.const {AT}) (i32.add (i32.load (i32.const {AT})) (i32.const 1))) (br $l)) (i32.const 0)"
         );

@@ -208,8 +208,8 @@ impl Bridge {
         self.script.push(event);
     }
 
-    /// What the last frame took of what one may spend: about an eighth as many as it ran
-    /// instructions, on all threads together.
+    /// What the last frame took of what one may spend: about one for 32
+    /// instructions that it ran, on all threads together.
     #[cfg(not(script_jsc))]
     pub fn spent(&mut self) -> u32 {
         super::FRAME_FUEL.abs_diff(self.script.vm.left())

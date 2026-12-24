@@ -231,6 +231,18 @@ fn a_script_that_does_not_return_is_stopped() {
     assert!(run(recursion, "(call $f) (i32.const 0)").is_err());
 }
 
+/// As one that computes every pixel does.
+#[test]
+fn a_frame_has_room_for_a_thousand_million_instructions() {
+    let add = "(local.set $b (i32.add (local.get $b) (local.get $a)))".repeat(20);
+    let body = format!(
+        "(loop $l {add} (br_if $l (i32.lt_u
+            (local.tee $a (i32.add (local.get $a) (i32.const 1))) (i32.const 12000000))))
+        (local.get $a)"
+    );
+    assert_eq!(run("", &body), Ok(12_000_000));
+}
+
 #[test]
 fn what_the_linker_adds_has_no_name_in_a_script() {
     // The script has one global fewer, and one function fewer, than is linked.

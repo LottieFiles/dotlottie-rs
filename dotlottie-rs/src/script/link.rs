@@ -112,6 +112,9 @@ const REALLOC: &str = "cabi_realloc";
 const MAX_PAGES: u32 = 4096;
 const MAX_TABLE: u32 = 1 << 16;
 const MAX_LOCALS: u32 = 50_000;
+/// How many instructions are paid for with one from the counter. A charge is rounded up: an
+/// endless loop of nothing takes as long for each of its few as others do for many.
+const INSTRUCTIONS_PAID: u32 = 8;
 /// How many instructions one charge pays for, about.
 const MAX_CHARGE: u32 = 256;
 /// How many bytes of a list are paid for with one from the counter. It is more
@@ -462,9 +465,10 @@ impl Body<'_> {
     /// Writes how much each charge is.
     fn settle(&mut self) {
         for charge in &self.charges {
+            let count = charge.count.div_ceil(INSTRUCTIONS_PAID);
             for (nth, byte) in self.code[charge.at..][..CHARGE_LEN].iter_mut().enumerate() {
                 let more = u8::from(nth + 1 < CHARGE_LEN) << 7;
-                *byte = (charge.count >> (7 * nth)) as u8 & 0x7f | more;
+                *byte = (count >> (7 * nth)) as u8 & 0x7f | more;
             }
         }
     }

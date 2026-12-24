@@ -22,7 +22,6 @@ mod runner;
 mod signs;
 mod sound;
 mod stops;
-mod studio;
 mod title;
 mod view;
 
@@ -48,7 +47,6 @@ use self::{
     signs::{Lesson, Room, Signs},
     sound::{Heard, Sounds},
     stops::stops,
-    studio::Studio,
     title::Title,
     view::City,
 };
@@ -144,7 +142,6 @@ fn around(path: &mut Path, mut points: Vec<P>) {
 struct Emberline {
     stage: Size,
     world: Group,
-    studio: Studio,
     city: City,
     ground: Group,
     clip: Shape,
@@ -220,7 +217,6 @@ impl Emberline {
             (self.is_there, self.there) = (false, 0.0);
             self.paint();
         }
-        self.studio.want(level);
         self.physics = Physics::new();
         self.course = Course::new(own, self.course.next());
         self.course.build(-20.0, 30.0, &mut self.physics);
@@ -712,7 +708,8 @@ impl Script for Emberline {
     fn init(stage: Size) -> Self {
         let world = Group::new();
         let [behind, crates, ground, before] = std::array::from_fn(|_| Group::new());
-        let city = City::new(&behind, &crates, &before);
+        let mut city = City::new(&behind, &before);
+        city.stock(&crates, 9);
         let body = Body::new();
         let dress = Dress::new(&behind, &before);
         let beacon = Beacon::new();
@@ -753,7 +750,6 @@ impl Script for Emberline {
         let mut own = Self {
             stage,
             world,
-            studio: Studio::new(),
             city,
             ground,
             clip,
@@ -812,21 +808,9 @@ impl Script for Emberline {
     fn update(&mut self, delta: f32) {
         // After the app was away there is nothing to catch up on.
         let delta = delta.clamp(0.0, 0.1);
-        for sound in self.studio.step(delta, self.scene != Scene::Play || !self.is_there) {
-            self.sounds.keep(sound);
-        }
-        self.city.hang(&self.studio);
-        // How many seconds of the way are behind.
-        let at = (self.runner.feet.x - START.x) / self.runner.fast;
-        if self.is_there && self.studio.lacks(at) {
-            (self.is_there, self.there) = (false, 0.0);
-            self.title.close();
-        }
         if !self.is_there {
-            let there = self.studio.ready(at);
-            self.is_there = there >= 1.0;
-            // It never goes back.
-            self.there = self.there.max(there);
+            self.there = self.city.load();
+            self.is_there = self.there >= 1.0;
             if !self.is_there {
                 if self.scene == Scene::Title {
                     // A key that is hit now would be lost.

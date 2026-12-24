@@ -8,8 +8,7 @@ description = "Plays Emberline without a player, far faster than it is seen"
 
 [dependencies]
 emberline-core = { path = "../core" }
-# Later ones have soft bodies, which make the game 140 KB larger, and are not for this.
-rapier2d = "=0.34.0"
+rapier2d = "0.36.1"
 
 [profile.release]
 debug = false

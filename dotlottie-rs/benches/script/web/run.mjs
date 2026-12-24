@@ -2,7 +2,7 @@
 //
 //   make wasm-script-bench script-examples
 //   node dotlottie-rs/benches/script/web/run.mjs [--check] [chromium firefox webkit]
-//   node dotlottie-rs/benches/script/web/run.mjs --demos [chromium firefox webkit]
+//   node dotlottie-rs/benches/script/web/run.mjs --demos[=ink,glide] [chromium firefox webkit]
 //
 // Needs Playwright: installed here, or PLAYWRIGHT=<folder that has it>.
 
@@ -34,7 +34,9 @@ const guest = (name, flags, built = "script_guest", more = []) => {
   );
   return readFile(join(target, "wasm32-unknown-unknown/release", `${built}.wasm`));
 };
-const isDemos = process.argv.includes("--demos");
+const asked = process.argv.find((name) => name.startsWith("--demos"));
+const isDemos = asked !== undefined;
+const askedDemos = asked?.split("=")[1]?.split(",");
 /** Each, the frames until there is something to press a key for, and what each key computes. */
 const demos = [
   ["marbles", 0, ["640 x 360", "960 x 540", "1280 x 720"]],
@@ -164,6 +166,7 @@ const measureDemos = async (browser) => {
   const heads = ["alone", "95%", "drawn", "95%", "1 thread", "95%", "drawn", "95%"];
   console.log(`${"milliseconds a frame".padEnd(24)}${heads.map(cell).join("")}`);
   for (const [name, starts, sizes] of demos) {
+    if (askedDemos && !askedDemos.includes(name)) continue;
     for (const [nth, size] of sizes.entries()) {
       const row = [];
       for (const server of [servers[1], servers[0]]) {

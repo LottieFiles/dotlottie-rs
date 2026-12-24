@@ -123,7 +123,7 @@ function check(core, scripts, effects, { lottie, lottieFile, chartFile }, hashes
     // More than once: what one leaves behind must not add up.
     for (let time = 0; time < 5; time++) {
       // These never return but for it.
-      core.limit_scripts([ENDLESS, FLOOD, REFUSED].includes(scene));
+      core.limit_scripts(scene === ENDLESS || scene === FLOOD);
       over.load_script_data(scalar, scene, 1);
       core.limit_scripts(false);
       const before = over.current_frame();
@@ -353,8 +353,8 @@ async function checkCrew(core, wasm, hasThreads) {
   const start = (does) => {
     const drawer = new core.DotLottiePlayerWasm();
     drawer.setup_sw_target(SIDE, SIDE);
-    // The worker of the third never ends but for it.
-    core.limit_scripts(true);
+    // Its worker never ends but for it.
+    core.limit_scripts(does === 3);
     drawer.load_script_data(wasm, does, SIDE);
     core.limit_scripts(false);
     return drawer;

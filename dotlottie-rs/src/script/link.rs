@@ -437,6 +437,15 @@ impl Body<'_> {
         self.emit(&[op::I32_LT_S, op::IF, NO_RESULT, op::UNREACHABLE, op::END]);
     }
 
+    /// Has the player do what is on the tape. A browser cannot stop a script whose call was
+    /// refused, see `flush` in `web.rs`: the counter is used up then, limit or not.
+    fn call_player(&mut self, flush: u32) {
+        self.op(op::CALL, flush);
+        if cfg!(target_arch = "wasm32") {
+            self.stop_if_spent();
+        }
+    }
+
     /// Takes the number on the stack from the counter.
     fn burn(&mut self) {
         if !self.module.is_limited {
@@ -597,7 +606,7 @@ impl Body<'_> {
                 self.constant(0);
                 self.access(op::I32_LOAD, 2, mailbox::IDS_LEN);
                 self.emit(&[op::I32_EQZ, op::IF, NO_RESULT]);
-                self.op(op::CALL, flush);
+                self.call_player(flush);
                 self.emit(&[op::DROP, op::END]);
                 self.record(flush, index as u32, &args, Len::Is(len), end);
                 self.take_id(left);
@@ -611,7 +620,7 @@ impl Body<'_> {
                 // that is long, so reading it is paid for as a part of asking.
                 let len = 4 * (1 + args.len() as u32);
                 self.record(flush, index as u32 | FAR, &args, Len::Is(len), end);
-                self.op(op::CALL, flush);
+                self.call_player(flush);
                 match function.result {
                     Some(Num::I32) => {}
                     Some(Num::F32) => self.emit(&[op::F32_REINTERPRET_I32]),
@@ -714,7 +723,7 @@ impl Body<'_> {
         let passed = passed.map(|arg| (op::I32_STORE, arg));
         let len = 4 * (1 + passed.len() as u32);
         self.record(flush, index as u32 | FAR, &passed, Len::Is(len), end);
-        self.op(op::CALL, flush);
+        self.call_player(flush);
     }
 
     /// Puts what a call was passed in locals, from its `first` number on: see
@@ -844,7 +853,7 @@ impl Body<'_> {
             }
         }
         self.emit(&[op::I32_GT_U, op::IF, NO_RESULT]);
-        self.op(op::CALL, flush);
+        self.call_player(flush);
         self.emit(&[op::DROP]);
         self.constant(0);
         self.op(op::LOCAL_SET, end);
@@ -955,7 +964,7 @@ impl Body<'_> {
         self.emit(&[op::IF, NO_RESULT]);
         let far = 4 * (1 + args.len() as u32);
         self.record(flush, index as u32 | FAR, args, Len::Is(far), end);
-        self.op(op::CALL, flush);
+        self.call_player(flush);
         self.emit(&[op::DROP, op::ELSE]);
 
         self.record(flush, index as u32, &heads, Len::In(size), end);

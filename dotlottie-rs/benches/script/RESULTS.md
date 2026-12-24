@@ -259,8 +259,8 @@ on ThorVG, with neither.
 
 ## Known limits
 
-- `churn` grows with the square of the count: ThorVG's `Scene::remove` walks all
-  the children for each one it removes.
+- `churn` grew with the square of the count, as ThorVG looked through all the children for each
+  that it removed. Since 929f9e401 it grows with the count.
 - A script that does not return is not stopped, unless the app asks for it. See "The limit of a
   frame".
 - Nothing stops a script that is made to take long to load. On WAMR one of 1 MB
@@ -289,7 +289,9 @@ on ThorVG, with neither.
 ## ThorVG's own bugs
 
 Found while this was built, and left as they are. Each happens with ThorVG alone, on
-the CPU renderer, and with no script.
+the CPU renderer, and with no script. Those that ThorVG 929f9e401 fixes are gone from here:
+stretching pictures, looking through all children for one, and through all pictures for the
+pixels of one, which was not measured here since.
 
 - **Players on several threads can crash as one is made or goes.** `ScopedLock` in
   `tvgLock.h` locks only if ThorVG has threads of its own, and the player starts it with
@@ -324,12 +326,6 @@ the CPU renderer, and with no script.
   8,000 random scripts of effects without shadows, 2 differed by a few pixels, and
   only when others were drawn before them.
 - **What is both masked and blended is blended as normal**, whatever it is.
-- **Giving pictures pixels takes longer the more of them there are.** Each call looks
-  through all the pictures there are (`_findFromCache`): 0.5 µs for one of 200, and
-  9.9 for one of 2,000.
-- **Stretching a picture takes some 6 ms a frame**, to 1280 x 720 of whatever size it is, and
-  0.8 where a pixel of it is one of the stage. It is the largest cost that is left in most
-  scenes with a picture. To be looked at later; see "Large examples, against native code".
 - **A font that was loaded from memory is never let go.** Unloading it, by a call with
   null data as the header says, answers that it did, but the font is still found:
   looking for it counts as a use, and that is all that is then taken back. A font of a
@@ -346,8 +342,7 @@ the CPU renderer, and with no script.
   and clip are not looked at.
 - **Very sharp ends of thick curves have holes, and a nearly flat ellipse a spike** at
   its tip.
-- Curves of millions of pixels, `Scene::remove` that looks through all, and strokes of
-  too many dashes: see above.
+- Curves of millions of pixels, and strokes of too many dashes: see above.
 
 ## macOS
 
@@ -523,49 +518,50 @@ Interpreted: both by a patched WAMR, two to four runs.
 
 `make bench-demos`, 2026-12-24, wasmtime. Each is run twice in turn, frame by frame: as a
 script in a player, and as the same Rust source compiled for the machine, which calls ThorVG
-itself. 1280 x 720, middle of 120 frames after as many, in milliseconds. "Computes" is the code
+itself. 1280 x 720, middle of 30 frames after as many, 12 or 8 on one thread, in milliseconds.
+ThorVG is 929f9e401, and no script is counted. "Computes" is the code
 of the script, "calls" all that the player does for what it asks, and "draws" is ThorVG.
 
 On one thread, where only the code differs:
 
 |                      | Script | Native | Times | Computes | Natively | Calls | Draws |
 | -------------------- | ------ | ------ | ----- | -------- | -------- | ----- | ----- |
-| marbles, 640 x 360   | 69.0   | 50.8   | 1.36  | 62.6     | 44.4     | 0.03  | 6.4   |
-| marbles, 1280 x 720  | 221.6  | 155.9  | 1.42  | 220.7    | 155.0    | 0.14  | 0.8   |
-| ink, 480 x 270       | 15.2   | 10.9   | 1.40  | 9.2      | 4.9      | 0.02  | 6.0   |
-| ink, 1280 x 720      | 50.1   | 29.1   | 1.72  | 49.2     | 28.4     | 0.12  | 0.8   |
-| particles, 262,144   | 7.8    | 4.1    | 1.91  | 6.9      | 3.3      | 0.11  | 0.8   |
-| particles, 2,097,152 | 22.5   | 12.3   | 1.84  | 21.6     | 11.5     | 0.11  | 0.8   |
-| glide, 640 x 360     | 21.4   | 14.2   | 1.51  | 14.3     | 7.3      | 0.03  | 7.3   |
-| glide, 1280 x 720    | 40.0   | 20.3   | 1.97  | 38.3     | 19.1     | 0.11  | 1.7   |
+| marbles, 640 x 360   | 57.0   | 41.1   | 1.39  | 54.4     | 39.4     | 0.12   | 2.2   |
+| marbles, 1280 x 720  | 201.7  | 144.5  | 1.40  | 199.9    | 143.7    | 0.16   | 1.1   |
+| ink, 480 x 270       | 10.4   | 6.5    | 1.61  | 8.9      | 5.0      | 0.02   | 1.4   |
+| ink, 1280 x 720      | 49.1   | 29.3   | 1.68  | 48.2     | 28.5     | 0.12   | 0.7   |
+| particles, 262,144   | 7.6    | 4.6    | 1.64  | 6.8      | 3.9      | 0.13   | 0.7   |
+| particles, 2,097,152 | 22.0   | 16.4   | 1.35  | 21.2     | 15.6     | 0.13   | 0.8   |
+| glide, 640 x 360     | 17.1   | 9.8    | 1.75  | 15.5     | 7.7      | 0.04   | 2.2   |
+| glide, 1280 x 720    | 46.4   | 25.9   | 1.79  | 45.1     | 24.7     | 0.12   | 1.0   |
 
-On eight, as an app has them. The effects draw shapes, and compute next to nothing:
+On eight, as an app has them. The effects draw shapes, and compute next to nothing; they are
+from before, with ThorVG 0624c3561 and 120 frames:
 
 |                      | Script | Native | Times | Computes | Natively | Calls  | Draws |
 | -------------------- | ------ | ------ | ----- | -------- | -------- | ------ | ----- |
-| marbles, 640 x 360   | 17.2   | 14.0   | 1.23  | 10.8     | 7.6      | 0.03   | 6.4   |
-| marbles, 1280 x 720  | 38.4   | 26.9   | 1.43  | 37.4     | 26.1     | 0.16   | 0.9   |
-| ink, 480 x 270       | 8.1    | 8.2    | 0.98  | 2.1      | 2.3      | 0.02   | 5.9   |
-| ink, 1280 x 720      | 9.5    | 6.9    | 1.38  | 8.7      | 6.1      | 0.13   | 0.7   |
-| particles, 262,144   | 2.6    | 2.0    | 1.29  | 1.6      | 1.2      | 0.13   | 0.8   |
-| particles, 2,097,152 | 5.5    | 3.5    | 1.55  | 4.5      | 2.7      | 0.13   | 0.8   |
-| glide, 640 x 360     | 9.8    | 8.2    | 1.20  | 2.4      | 1.3      | 0.03   | 7.3   |
-| glide, 1280 x 720    | 8.0    | 4.6    | 1.77  | 6.2      | 3.2      | 0.13   | 1.7   |
+| marbles, 640 x 360   | 13.3   | 10.1   | 1.31  | 11.4     | 8.4      | 0.04   | 2.1   |
+| marbles, 1280 x 720  | 39.9   | 29.2   | 1.37  | 38.5     | 28.3     | 0.14   | 0.7   |
+| ink, 480 x 270       | 3.5    | 3.7    | 0.95  | 2.1      | 2.2      | 0.02   | 1.4   |
+| ink, 1280 x 720      | 9.7    | 7.3    | 1.34  | 8.9      | 6.5      | 0.14   | 0.8   |
+| particles, 262,144   | 2.6    | 2.1    | 1.26  | 1.7      | 1.3      | 0.14   | 0.8   |
+| particles, 2,097,152 | 5.8    | 4.5    | 1.29  | 4.9      | 3.7      | 0.14   | 0.9   |
+| glide, 640 x 360     | 4.9    | 3.7    | 1.33  | 2.5      | 1.5      | 0.03   | 2.3   |
+| glide, 1280 x 720    | 8.7    | 5.1    | 1.72  | 7.1      | 3.8      | 0.13   | 1.7   |
 | fire                 | 6.3    | 6.2    | 1.02  | 0.23     | 0.08     | < 0.01 | 6.1   |
 | explosion            | 6.1    | 6.1    | 1.00  | 0.01     | 0.01     | < 0.01 | 6.1   |
 | light                | 6.7    | 6.4    | 1.04  | 0.01     | < 0.01   | < 0.01 | 6.7   |
 
 Where there is time to win, the most first:
 
-- **ThorVG takes some 6 ms to stretch a picture over the stage**, and 0.8 ms where a pixel of it
-  is one of the stage. That is as much without a script. `glide` is done sooner at 1280 x 720
-  than at 640 x 360 for it. Not tried: to stretch it on every core, or with SIMD.
+- **Stretching a picture over the stage** took ThorVG some 6 ms, and takes 1.4 to 2.9 since
+  929f9e401: see below. It is 0.8 ms where a pixel of it is one of the stage.
 - **The code that wasmtime makes** is what scripts are slower by. Of what `marbles`, `ink`,
   `particles` and `glide` compute on one thread:
   - 9, 14 to 17, 10 to 20 and 1 to 6% is comparing each address with the end of the memory. It
     is there as the player installs no handler of signals, which might be in the way of an app's
     crash reporter. With one the hardware does it.
-  - 3, 3, 5 to 7 and up to 2% is the counter that stops a script without an end.
+  - The counter that stops a script without an end took up to 10%, and is off now.
   - The rest, 1.2 to 1.7 times as long as natively, was not split further. It is likely that
     Cranelift makes slower code than LLVM does. These were runs of 30 frames each.
 - **Calls are next to nothing**: up to 0.14 ms, nearly all of it the copy of 3.7 MB of pixels
@@ -587,20 +583,38 @@ on a page that is cross-origin isolated.
 
 |                      | Chromium 153 | 1 thread | Firefox 155 | 1 thread | WebKit 26.6 | 1 thread |
 | -------------------- | ------------ | -------- | ----------- | -------- | ----------- | -------- |
-| marbles, 640 x 360   | 19.3         | 65.7     | 22.3        | 73.0     | 19.0        | 69.0     |
-| marbles, 1280 x 720  | 36.7         | 198.9    | 42.0        | 221.0    | 39.4        | 215.0    |
-| ink, 480 x 270       | 11.0         | 16.7     | 13.0        | 19.0     | 12.3        | 14.0     |
-| ink, 1280 x 720      | 11.0         | 45.5     | 12.2        | 47.0     | 11.6        | 38.0     |
-| particles, 262,144   | 5.0          | 9.0      | 5.5         | 10.0     | 5.2         | 9.0      |
-| particles, 2,097,152 | 8.0          | 22.6     | 8.4         | 25.0     | 8.1         | 21.0     |
-| glide, 640 x 360     | 12.1         | 21.2     | 14.0        | 24.0     | 10.9        | 19.0     |
-| glide, 1280 x 720    | 9.4          | 34.6     | 10.4        | 38.0     | 8.7         | 32.0     |
+| marbles, 640 x 360   | 17.3         | 62.0     | 17.1        | 69.0     | 16.7        | 62.0     |
+| marbles, 1280 x 720  | 39.3         | 197.4    | 42.0*       | 221.0*   | 38.7        | 198.0    |
+| ink, 480 x 270       | 7.2          | 12.8     | 7.7         | 13.0     | 8.5         | 12.0     |
+| ink, 1280 x 720      | 11.5         | 45.6     | 11.7        | 46.0     | 12.9        | 38.0     |
+| particles, 262,144   | 5.0          | 8.8      | 5.7         | 9.0      | 5.7         | 9.0      |
+| particles, 2,097,152 | 8.0*         | 22.6*    | 8.4*        | 25.0*    | 8.1*        | 21.0*    |
+| glide, 640 x 360     | 8.6          | 17.5     | 8.8         | 19.0     | 8.2         | 17.0     |
+| glide, 1280 x 720    | 9.9          | 35.0     | 9.8         | 38.0     | 9.5         | 33.0     |
+
+What has a * is from before, with ThorVG 0624c3561 and the counter, and does not stretch.
 
 - Threads make the whole frame up to 5 times as fast, and what the script computes up to 6 times.
   On a page that is not isolated, of 60 frames a second there is only time for `particles`, up to
   a million, and about for the smallest `ink`.
 - On one thread Chromium takes 43 ms for what `ink` computes at 1280 x 720 and 31 for `glide`,
   where wasmtime takes 50 and 39. So there is that much for wasmtime to win.
+
+### What faster stretching brings
+
+ThorVG 0624c3561 against 929f9e401, which draws the same pixels: whole frames in milliseconds, on
+eight threads. Those of 1280 x 720 are not stretched, and take as long as before.
+
+|                    | wasmtime    | Chromium    | Firefox     |
+| ------------------ | ----------- | ----------- | ----------- |
+| marbles, 640 x 360 | 18.3 → 13.3 | 19.8 → 17.3 |             |
+| ink, 480 x 270     | 8.0 → 3.5   | 12.1 → 7.2  | 14.1 → 7.7  |
+| ink, 960 x 540     | 12.1 → 7.9  | 16.3 → 12.5 | 18.1 → 13.0 |
+| glide, 640 x 360   | 9.5 → 4.9   |             | 14.4 → 8.8  |
+| glide, 960 x 540   | 11.7 → 7.5  |             |             |
+
+All of these are built without `tvg-simd`, which makes it faster still. The same patches remove a
+node in constant time: `churn` with 2,000 nodes went from 2,872 to 394 µs on wasmtime.
 
 ### Against the originals
 

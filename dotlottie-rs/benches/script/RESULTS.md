@@ -154,9 +154,10 @@ each given something else every frame.
 - `set-pixels` is ThorVG looking through all the pictures there are: see its own bugs.
 - An animation that plays costs what ThorVG takes to bring its (small) Lottie to a frame,
   whether the script or the time that goes by moves it.
-- Since scripts can fill slots, `looping`, `speed`, `play-pause` and `segment` read 8 to 12%
-  slower on wasmtime, in both of two runs, on a computer that was busy with other work. That is
-  1 to 2 ns a node. The others that were repeated are as they were. The table is from before.
+- The table is from before scripts could fill slots. Since then `looping`, `speed`, `play-pause`
+  and `segment` read 8 to 12% more on wasmtime, or 1 to 2 ns a node, and the others that were
+  repeated from 4% less to 6% more. How busy the computer was for either is not known, so
+  whether it is the slots is not either.
 
 These ask, so what is on the tape is done first, and the script waits for the answer:
 
@@ -289,12 +290,13 @@ on ThorVG, with neither.
   does nothing: see its own bugs. They are those of a mask, of an effect, of a dash, of a
   place that is one number for each side, of a turn in 3D, of a zigzag (but for its size), of
   how a text follows a path, of what the letters of a text turn about, of a text that names no
-  font, and of a shape that is hidden or in a layer that is. Nor is one whose id is also at any of those, at things of
-  two types, or twice in one shape. To ThorVG how opaque something is, is another type than
-  other numbers, and a place another than a size. Gradients and paths could be filled, and the
-  contract has no way to.
+  font, and of a shape that is hidden or in a layer that is. Nor is one whose id is also at any
+  of those, at things of two types, or twice in one shape. To ThorVG how opaque something is, is
+  another type than other numbers, and a place another than a size. Gradients and paths could be
+  filled, and the contract has no way to.
 - An animation in which any object has a key twice has no slots to a script, as ThorVG and the
-  player would each take another of the two.
+  player would each take another of the two. Nor has a shape that says what it is after a text
+  with a brace or a quote, or after one that is `ty`, as ThorVG looks for that in the raw file.
 - WAMR refuses a function with more than some 32,000 locals, more than 4,096
   values on the stack, and some code after an `unreachable` that is valid but that
   no compiler was seen to write.

@@ -549,6 +549,10 @@ fn every() -> String {
             r#""ty":4,{still},"shapes":[{{"ty":"fl","fillEnabled":false,"c":{},"o":{{"k":100}}}}]"#,
             color("not-enabled")
         ),
+        format!(
+            r#""ty":4,{still},"shapes":[{{"nm":"ty","ty":"fl","c":{},"o":{{"k":100}}}}]"#,
+            color("named-ty")
+        ),
         format!(r#""ty":2,"refId":"i",{still}"#),
         format!(
             r#""ty":0,"refId":"c","w":100,"h":100,{still},"tm":{}"#,

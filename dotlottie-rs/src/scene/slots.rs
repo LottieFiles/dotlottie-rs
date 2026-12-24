@@ -223,7 +223,8 @@ impl<'v> Search<'v> {
                 return is_unsure;
             }
             Value::Object(fields) => fields,
-            Value::String(text) => return is_confusing(text),
+            // It gives up on a shape where it finds this and no value after it.
+            Value::String(text) => return is_confusing(text) || text == "ty",
             _ => return false,
         };
         let is_part = matches!(
@@ -821,7 +822,7 @@ mod tests {
             found_in(&shape.replace('$', name))
         };
         assert_eq!(last("a"), is(&[("x", COLOR)]));
-        for name in ["{", "}", "a {b}", "\\\"ty", "\\u0022"] {
+        for name in ["{", "}", "a {b}", "\\\"ty", "\\u0022", "ty"] {
             assert_eq!(last(name), is(&[]), "{name}");
             let first = fill("x").replace("\"c\"", &format!("\"nm\":\"{name}\",\"c\""));
             assert_eq!(found_in(&first), is(&[("x", COLOR)]), "{name}");

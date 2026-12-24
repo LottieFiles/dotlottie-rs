@@ -401,8 +401,17 @@ interface slots {
   /// A slot that `find` gave. It is the same for all nodes that show the same animation. With a
   /// node that shows another one it stops the script.
   type slot-id = u32;
-  /// None if the animation has no such slot, or it is of another kind. Gradients and paths can
-  /// be slots too, but not be changed here.
+  /// None if the animation has no such slot, it is of another kind, or it cannot be changed
+  /// here. The last goes for files that can be read in two ways, and for:
+  ///
+  /// - gradients and paths, and all of a mask, an effect, a dash and a turn in 3D
+  /// - a position that is split into x and y, and the ridges of a zigzag but for their size
+  /// - a text that names no font, how one follows a path, and what its letters turn about
+  /// - a hidden shape, and what a hidden layer draws
+  /// - an id that is twice in one shape, or at two sorts of value: an angle and how opaque
+  ///   something is are two, and so are a position and a size
+  ///
+  /// A later player may find more of them.
   find: func(n: borrow<node>, id: string, kind: kind) -> option<slot-id>;
 
   /// The alpha is ignored. How opaque something is, is a number.
@@ -411,7 +420,8 @@ interface slots {
   /// bytes.
   set-text: func(n: borrow<node>, slot: slot-id, value: string);
   /// Shows an image by its name, as `picture.load` does, stretched to the size of the one it
-  /// replaces. If there is none the slot stays as it was, and the answer is false.
+  /// replaces. If there is none the slot stays as it was, and the answer is false. An image is
+  /// read each time that a slot is changed to it.
   set-image: func(n: borrow<node>, slot: slot-id, asset: string) -> bool;
   /// In the units that animations have, which are not those of nodes: an angle is in degrees,
   /// and how opaque something is, is from 0 to 100.

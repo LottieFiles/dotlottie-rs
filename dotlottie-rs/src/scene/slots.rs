@@ -197,20 +197,33 @@ struct Search<'v> {
     owners: u32,
 }
 
+/// Whether ThorVG, which does not tell strings from what is around them, could stumble on one.
+fn is_confusing(text: &str) -> bool {
+    text.contains(['{', '}', '"'])
+}
+
+/// Whether ThorVG lets go of a shape as it reads it, or of what a layer draws. The slots of
+/// those it keeps, and writes to what is there by then.
+fn is_let_go(value: &Value) -> bool {
+    let is_not = |key, usual| value.get(key).is_some_and(|is| *is != Value::Bool(usual));
+
+    is_not("hd", false) || is_not("fillEnabled", true)
+}
+
 impl<'v> Search<'v> {
     /// Looks in what is at a `place`. If it is a property it is a `ty`. Whether any string in
-    /// it has a brace.
+    /// it [is confusing](is_confusing).
     fn look(&mut self, value: &'v Value<'v>, place: Place, ty: Option<Type>, owner: u32) -> bool {
         let fields = match value {
             Value::Array(items) => {
-                let mut has_brace = false;
+                let mut is_unsure = false;
                 for item in items {
-                    has_brace |= self.look(item, place, None, owner);
+                    is_unsure |= self.look(item, place, None, owner);
                 }
-                return has_brace;
+                return is_unsure;
             }
             Value::Object(fields) => fields,
-            Value::String(text) => return text.contains(['{', '}']),
+            Value::String(text) => return is_confusing(text),
             _ => return false,
         };
         let is_part = matches!(
@@ -234,30 +247,37 @@ impl<'v> Search<'v> {
         }
 
         let kind = value.str_field("ty").unwrap_or_default();
-        let mut has_brace = false;
+        let is_gone = matches!(place, Place::Shape | Place::Layer) && is_let_go(value);
+        let mut is_unsure = false;
         for (key, field) in fields {
             // Those of an effect are not known to ThorVG.
             if place == Place::Layer && key == "ef" {
                 continue;
             }
-            let ty = place.property(kind, key);
-            has_brace |= key.contains(['{', '}']);
-            has_brace |= self.look(field, place.at(kind, key), ty, owner);
-        }
-        if place == Place::Shape {
-            // ThorVG has let go of one that is hidden, and still writes to it.
-            let is_gone = !matches!(value.get("hd"), None | Some(Value::Bool(false)));
-            // It counts braces to find what one is that does not start by saying so, those in
-            // strings too, and so may take it for another.
-            let is_unsure = has_brace && fields.first().is_none_or(|(key, _)| key != "ty");
-            if is_gone || is_unsure {
-                for found in &mut self.found[first..] {
-                    found.what = None;
-                }
+            let (at, ty) = (place.at(kind, key), place.property(kind, key));
+            let inner = self.found.len();
+            is_unsure |= is_confusing(key);
+            is_unsure |= self.look(field, at, ty, owner);
+            // A layer that is hidden still moves those that are fixed to it.
+            if is_gone && matches!(at, Place::Shape | Place::Text) {
+                self.close(inner);
             }
         }
+        // It looks for what a shape is that does not start by saying so, and may take it for
+        // another.
+        let is_late = fields.first().is_none_or(|(key, _)| key != "ty");
+        if place == Place::Shape && (is_gone || is_unsure && is_late) {
+            self.close(first);
+        }
 
-        has_brace
+        is_unsure
+    }
+
+    /// Has none of those that were found since be filled.
+    fn close(&mut self, since: usize) {
+        for found in &mut self.found[since..] {
+            found.what = None;
+        }
     }
 
     /// Those that can be filled, in the order of their ids. `starts` are what those are that
@@ -318,7 +338,7 @@ impl Open {
             let place = match &**key {
                 "assets" => Place::Asset,
                 "layers" => Place::Layer,
-                "slots" => continue,
+                // Also in what slots start as, where ThorVG finds more of them.
                 _ => Place::Other,
             };
             search.look(field, place, None, 0);
@@ -585,6 +605,8 @@ impl Scene {
                 return false;
             };
             let mut text = text.clone();
+            // What would say something else again.
+            text.expression = None;
             for frame in &mut text.keyframes {
                 // ThorVG would end at a zero.
                 frame.text_document.text = to.replace('\0', "");
@@ -751,6 +773,32 @@ mod tests {
         for hd in ["true", "1", "null", "\"\""] {
             assert_eq!(hidden(hd), is(&[]), "{hd}");
         }
+        for enabled in ["true", "false", "0"] {
+            let shape = fill("x").replace("\"c\"", &format!("\"fillEnabled\":{enabled},\"c\""));
+            assert_eq!(
+                found_in(&shape).len(),
+                usize::from(enabled == "true"),
+                "{enabled}"
+            );
+        }
+        // Of a layer it lets go of what that draws, wherever it says that it is hidden, and
+        // keeps where it is.
+        let text = r#""t":{"d":{"sid":"t","k":[{"t":0,"s":{"f":"F","t":"a"}}]},"a":[{"s":{"a":{"sid":"s","k":1}}}]}"#;
+        let place = r#""ks":{"p":{"sid":"p","k":[1,2]}}"#;
+        let layer = format!(r#"{{@{place},{text},"shapes":[{}]$}}"#, fill("x"));
+        for (json, count) in [
+            (layer.replace('@', "").replace('$', ""), 4),
+            (layer.replace('@', "\"hd\":true,").replace('$', ""), 1),
+            (layer.replace('@', "").replace('$', ",\"hd\":true"), 1),
+        ] {
+            assert_eq!(
+                found(&format!(r#"{{"layers":[{json}]}}"#)).len(),
+                count,
+                "{json}"
+            );
+            let asset = format!(r#"{{"assets":[{{"id":"a","layers":[{json}]}}]}}"#);
+            assert_eq!(found(&asset).len(), count, "{asset}");
+        }
         // Also if it is to be seen elsewhere.
         let one = fill("x").replace("\"ty\"", "\"hd\":true,\"ty\"");
         assert_eq!(found_in(&format!("{one},{}", fill("x"))), is(&[]));
@@ -773,11 +821,16 @@ mod tests {
             found_in(&shape.replace('$', name))
         };
         assert_eq!(last("a"), is(&[("x", COLOR)]));
-        for name in ["{", "}", "a {b}"] {
+        for name in ["{", "}", "a {b}", "\\\"ty", "\\u0022"] {
             assert_eq!(last(name), is(&[]), "{name}");
             let first = fill("x").replace("\"c\"", &format!("\"nm\":\"{name}\",\"c\""));
             assert_eq!(found_in(&first), is(&[("x", COLOR)]), "{name}");
         }
+        // One in what others start as is of nothing.
+        let nested = r#"{"slots":{"y":{"p":{"sid":"$","k":1}}},"layers":[{"shapes":[@]}]}"#;
+        let nested = nested.replace('@', &fill("x"));
+        assert_eq!(found(&nested.replace('$', "x")), is(&[]));
+        assert_eq!(found(&nested.replace('$', "z")), is(&[("x", COLOR)]));
         for twice in [
             r#"{"ty":"zz","ty":"sr","pt":{"sid":"x","k":1}}"#,
             r#"{"ty":"fl","c":{"sid":"y","sid":"x","k":[1,0,0]}}"#,

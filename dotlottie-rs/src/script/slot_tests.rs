@@ -55,6 +55,11 @@ pub(super) fn asset(name: &str) -> Option<Vec<u8>> {
         Some(("filled", slot)) => slot,
         None if name == "open" => "",
         None if name == "every" => return Some(every().into_bytes()),
+        None if name == "computed" => {
+            let json = String::from_utf8(asset("open")?).unwrap();
+            let by = r#""sid":"text","x":"var $bm_rt = 'Computed';","#;
+            return Some(json.replace(r#""sid":"text","#, by).into_bytes());
+        }
         None if name == "often" => return Some(often().into_bytes()),
         _ => return None,
     };
@@ -125,6 +130,21 @@ fn a_slot_is_as_if_it_was_designed_so() {
         "animation.set-frame t 3",
     ]);
     assert!(pixels == expected);
+}
+
+/// Also of a text that works out by itself what it says.
+#[test]
+fn a_text_says_what_the_script_has_it_say() {
+    let find = "slots.find t 'text' 0x1 512";
+    let filled = |name: &str| {
+        let start = START.replace("open", name);
+        let frame = format!("{start}\n {find}\n {}\n animation.set-frame t 3", FILLS[3]);
+        scripted(&[&frame]).0
+    };
+    let expected = shows("filled:text", "3");
+    assert!(filled("open") == expected);
+    assert!(shows("computed", "3") != shows("open", "3"));
+    assert!(filled("computed") == expected);
 }
 
 /// Of one node only, but for its copies.
@@ -519,6 +539,15 @@ fn every() -> String {
             color("+type-last"),
             number("twice"),
             number("twice")
+        ),
+        format!(
+            r#""ty":4,"hd":true,"ks":{{"o":{{"k":100}},"r":{},"p":{{"k":[0,0]}},"a":{{"k":[0,0]}},"s":{{"k":[100,100]}}}},"shapes":[{{"ty":"fl","c":{},"o":{{"k":100}}}}]"#,
+            number("+hidden-r"),
+            color("in-hidden")
+        ),
+        format!(
+            r#""ty":4,{still},"shapes":[{{"ty":"fl","fillEnabled":false,"c":{},"o":{{"k":100}}}}]"#,
+            color("not-enabled")
         ),
         format!(r#""ty":2,"refId":"i",{still}"#),
         format!(

@@ -286,7 +286,7 @@ on ThorVG, with neither.
   does nothing: see its own bugs. They are those of a mask, of an effect, of a dash, of a
   place that is one number for each side, of a turn in 3D, of a zigzag (but for its size), of
   how a text follows a path, of what the letters of a text turn about, of a text that names no
-  font, and of a shape that is hidden. Nor is one whose id is also at any of those, at things of
+  font, and of a shape that is hidden or in a layer that is. Nor is one whose id is also at any of those, at things of
   two types, or twice in one shape. To ThorVG how opaque something is, is another type than
   other numbers, and a place another than a size. Gradients and paths could be filled, and the
   contract has no way to.
@@ -356,16 +356,18 @@ pixels of one, which was not measured here since.
   and call `set_scalar_slot` with that. Scripts do not find such slots, but **nothing keeps an
   app from filling them**, nor those of the next two.
 - **Filling the slot of a hidden shape writes to memory that was let go of.** `parseObject`
-  deletes a shape with `"hd": true`, and what `registerSlot` kept still points to it. The same
-  goes for the glyphs of a font that is not there. Mostly something else is there by then, and
-  nothing is to be seen. To see it: `set_color_slot` for the fill of such a group, under
+  deletes a shape with `"hd": true` or `"fillEnabled": false`, and `LottieLayer::prepare` all that
+  a hidden layer draws, but what `registerSlot` kept still points to them. The same goes for the
+  glyphs of a font that is not there. Mostly something else is there by then, and nothing is to
+  be seen. To see it: `set_color_slot` for the fill of such a group, under
   `libgmalloc`, stops in `LottieSlot::apply`.
 - **An id that is at properties of two types is read as the first of them.**
   `LottieOverride::apply` casts to the type of what it writes to, and not of what it was given:
   with an id at both how opaque a layer is and how far it is turned, the former is a byte of a
-  float. Slots are told apart by `djb2Encode` of their ids alone, so it takes no more than two
-  ids with the same number, such as `Ab` and `BA`. And of two in one object with one id only the
-  first is filled, and is left so when the slot is reset.
+  float: to fill it with 50 leaves it at 255 of 255. Slots are told apart by `djb2Encode` of their
+  ids alone, so two ids with the same number, such as `Ab` and `BA`, are one too. And of two
+  properties of one shape that have one id, such as the two radii of a star, only the first is
+  filled, and it is not as it was once the slot is reset.
 - **A text that names no font is a crash** where the player has an asset resolver:
   `updateURLFont` takes the length of a null. It is as it is drawn, with no slot and no script.
 - **A rectangle that masks counts as its four corners**, to whole pixels: its own stroke

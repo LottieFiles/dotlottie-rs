@@ -340,6 +340,17 @@ pixels of one, which was not measured here since.
   a shadow alone, a blur and a tint, two blurs, or a fill and a motion blur none. Of
   8,000 random scripts of effects without shadows, 2 differed by a few pixels, and
   only when others were drawn before them.
+- **A gradient keeps the opacity it was first drawn with.** Its table of colours has the opacity
+  in it, and `SwShapeTask::run` has `fillPrepare` make that anew only for
+  `RenderUpdateFlag::Gradient`, where `Paint::opacity` marks `Color`. So a shape with a gradient
+  that fades in stays as faint as it began, until its colours are set again. To see it: a black
+  gradient over (90, 58, 112), drawn with an opacity of 26 and then with 255, is (80, 52, 100)
+  and not black.
+- **A see-through gradient that is blended has what is behind it in it twice.**
+  `_rasterBlendingGradientRect` and `_rasterBlendingGradientRle` lay it over what is there
+  (`opBlendPreNormal`), and then give that to the blend function. An opacity makes any gradient
+  see-through. To see it: a black one that is added, with an opacity of 102, makes (144, 92, 179)
+  of (90, 58, 112), where it should change nothing.
 - **What is both masked and blended is blended as normal**, whatever it is.
 - **A font that was loaded from memory is never let go.** Unloading it, by a call with
   null data as the header says, answers that it did, but the font is still found:

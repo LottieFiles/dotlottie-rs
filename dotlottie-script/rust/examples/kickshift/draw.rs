@@ -11,10 +11,10 @@ use std::f32::consts::{PI, TAU};
 use dotlottie_script::*;
 
 use super::{
-    bowl::{is_outside, Bowl, LIGHT},
+    bowl::{is_outside, lay, Bowl, LIGHT},
     data::Arena,
     models::{Role, Tint, MODELS},
-    parts::{center, faded, filled, hex, lit, polygon, put, words, Art, WHITE},
+    parts::{center, faded, filled, glow, hex, lit, mix, polygon, put, words, Art, WHITE},
     v3::{heading, v3, Camera, Pen, Seen, NEAR, V3},
     world::{
         Pad, World, BALL_R, CAR_HALF_LEN, CAR_HALF_WID, GOAL_DEPTH, GOAL_HALF, GOAL_HEIGHT,
@@ -26,6 +26,9 @@ use super::{
 const BALL_ART: f32 = 128.0;
 const BALL_ART_R: f32 = 60.0;
 const BALL_TURN: f32 = 120.0;
+
+/// How far aside a shadow is for each unit that what throws it is above the floor.
+const SHADOW: V3 = v3(0.25, 0.31, 0.0);
 
 fn brightness(normal: V3) -> f32 {
     let facing = normal.dot(LIGHT);
@@ -228,6 +231,10 @@ struct CarNode {
     flame: Option<Art>,
     marker: Shape,
     tag: Tag,
+    /// Its shadow, its color mirrored in the floor, and the light of its flame there.
+    soft: Shape,
+    aura: Shape,
+    burn: Shape,
     /// Whether it is in a goal, which is seen only through its mouth.
     is_inside: bool,
     world: Vec<V3>,
@@ -258,19 +265,29 @@ impl Tag {
 
 struct GoalNode {
     net: Shape,
-    frame: Shape,
+    frame: Group,
+    /// The light around the posts, the posts, and where they shine: with how wide each is.
+    posts: [(Shape, f32); 3],
     net_lines: Vec<(V3, V3)>,
     frame_lines: Vec<(V3, V3)>,
     center: V3,
-    color: Rgba,
+    color: u32,
 }
 
 pub struct Scene {
     pub camera: Camera,
     root: Group,
     bowl: Bowl,
+    /// For the light on the floor, and for the shadows over it.
+    lights: Group,
+    softs: Group,
+    ball_soft: Shape,
     shadows: Shape,
     marks: Shape,
+    /// How much the floor mirrors.
+    shine: f32,
+    /// The color of shadows.
+    dark: u32,
     objects: Group,
     overlay: Group,
     goals: Vec<GoalNode>,
@@ -290,21 +307,28 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn new(arena: &Arena, below: &Group) -> Self {
+    pub fn new(arena: &'static Arena, below: &Group) -> Self {
         let root = put(below, Group::new());
         let bowl = Bowl::new(arena, &root);
         bowl.run();
-        let [shadows, marks] =
-            [faded(0x000000, 0.3), faded(0xFFFFFF, 0.3)].map(|color| filled(&bowl.floor, color));
+        let [lights, softs] = [(); 2].map(|()| put(&bowl.floor, Group::new()));
+        let ball_soft = glow(&softs, arena.shade, 0.75);
+        let [shadows, marks] = [faded(arena.shade, 0.34), faded(0xFFFFFF, 0.45)]
+            .map(|color| filled(&bowl.floor, color));
         let objects = put(&root, Group::new());
         let overlay = put(&root, Group::new());
 
         let mut goals = Vec::new();
         for s in [-1.0f32, 1.0] {
             let net = put(&bowl.inside, Shape::new());
-            let frame = put(&objects, Shape::new());
+            let frame = put(&objects, Group::new());
+            let posts = [30.0, 11.0, 3.5].map(|width| {
+                let post = put(&frame, Shape::new());
+                post.set_stroke_style(Cap::Round, Join::Round, 4.0);
+
+                (post, width)
+            });
             net.stroke(1.6, faded(0xFFFFFF, 0.42));
-            frame.set_stroke_style(Cap::Round, Join::Round, 4.0);
             let (front, back) = (s * HALF_LEN, s * (HALF_LEN + GOAL_DEPTH));
             let mut net_lines = Vec::new();
             let mut y = -GOAL_HALF;
@@ -344,10 +368,11 @@ impl Scene {
             goals.push(GoalNode {
                 net,
                 frame,
+                posts,
                 net_lines,
                 frame_lines,
                 center: v3(front, 0.0, GOAL_HEIGHT * 0.5),
-                color: WHITE,
+                color: 0xFFFFFF,
             });
         }
 
@@ -382,8 +407,13 @@ impl Scene {
             camera: Camera::new(),
             root,
             bowl,
+            lights,
+            softs,
+            ball_soft,
             shadows,
             marks,
+            shine: arena.shine,
+            dark: arena.shade,
             objects,
             overlay,
             goals,
@@ -416,8 +446,8 @@ impl Scene {
 
     pub fn set_colors(&mut self, home: u32, away: u32) {
         self.bowl.set_colors([home, away]);
-        self.goals[0].color = hex(lit(home, 1.25));
-        self.goals[1].color = hex(lit(away, 1.25));
+        self.goals[0].color = lit(home, 1.12);
+        self.goals[1].color = lit(away, 1.12);
     }
 
     pub fn set_cars(&mut self, looks: &[CarLook]) {
@@ -428,6 +458,9 @@ impl Scene {
             }
             car.marker.detach();
             car.tag.group.detach();
+            for light in [car.soft, car.aura, car.burn] {
+                light.detach();
+            }
         }
         for look in looks {
             let group = put(&self.objects, Group::new());
@@ -454,6 +487,9 @@ impl Scene {
                 flame,
                 marker,
                 tag,
+                soft: glow(&self.softs, self.dark, 0.75),
+                aura: glow(&self.lights, look.paint, 0.6),
+                burn: glow(&self.lights, 0xFFA23A, 0.62),
                 is_inside: false,
                 world: vec![V3::ZERO; points],
                 seen: vec![V3::ZERO; points],
@@ -512,17 +548,24 @@ impl Scene {
             if !is_seen {
                 continue;
             }
-            for (lines, shape) in [
-                (&goal.net_lines, &goal.net),
-                (&goal.frame_lines, &goal.frame),
-            ] {
-                for &(a, b) in lines {
-                    camera.line(a, b, &mut pen.path);
-                }
-                pen.give_to(shape);
+            for &(a, b) in &goal.net_lines {
+                camera.line(a, b, &mut pen.path);
             }
-            let width = (11.0 * camera.scale_at(depth)).clamp(2.0, 30.0);
-            goal.frame.stroke(width, goal.color);
+            pen.give_to(&goal.net);
+            for &(a, b) in &goal.frame_lines {
+                camera.line(a, b, &mut pen.path);
+            }
+            let scale = camera.scale_at(depth).min(2.7);
+            let colors = [
+                faded(goal.color, 0.12 + 0.22 * self.shine),
+                hex(goal.color),
+                hex(mix(goal.color, 0xFFFFFF, 0.7)),
+            ];
+            for ((post, width), color) in goal.posts.iter().zip(colors) {
+                pen.path.give_to(post);
+                post.stroke((width * scale).max(0.8), color);
+            }
+            pen.path.clear();
             self.sorting.push((depth + 40.0, Thing::Goal(index)));
             self.sorting.push((depth, Thing::Net(index)));
         }
@@ -796,29 +839,60 @@ impl Scene {
 
     fn draw_shadows(&mut self, snapshot: &Snapshot) {
         let (camera, pen) = (&self.camera, &mut self.pen);
-        for pose in snapshot.cars.iter().filter(|pose| pose.shown) {
+        for (pose, car) in snapshot.cars.iter().zip(&self.cars) {
+            for light in [&car.aura, &car.burn, &car.soft] {
+                light.set_visible(false);
+            }
+            if !pose.shown {
+                continue;
+            }
             let fwd = heading(pose.heading) * CAR_HALF_LEN;
             let side = v3(-fwd.y, fwd.x, 0.0) * (CAR_HALF_WID / CAR_HALF_LEN);
-            let at = v3(
-                pose.pos.x + pose.pos.z * 0.2,
-                pose.pos.y + pose.pos.z * 0.25,
-                0.0,
-            );
-            pen.add(
+            let high = (pose.pos.z / 260.0).min(1.0);
+            let at = pose.pos.flat() + SHADOW * pose.pos.z;
+            // The higher it is, the wider and the weaker its shadow, and none of it is sharp.
+            let wide = 1.45 + high * 0.8;
+            lay(
+                &car.soft,
                 camera,
-                &[
-                    at + fwd + side,
-                    at + fwd - side,
-                    at - fwd - side,
-                    at - fwd + side,
-                ],
+                at,
+                fwd * wide,
+                side * (wide + 0.45),
+                1.0 - high * 0.6,
             );
+            if high < 0.12 {
+                let (fwd, side) = (fwd * 0.94, side * 0.9);
+                let corners = [fwd + side, fwd - side, -fwd - side, -fwd + side];
+                pen.add(camera, &corners.map(|corner| at + corner));
+            }
+            let under = pose.pos.flat();
+            if self.shine > 0.0 {
+                let strong = self.shine * (1.0 - high) * 0.8;
+                lay(&car.aura, camera, under, fwd * 2.1, side * 3.2, strong);
+            }
+            if pose.boosting {
+                let flicker = 0.8 + 0.2 * (self.clock * 47.0).sin();
+                let behind = under - fwd * 1.75;
+                lay(
+                    &car.burn,
+                    camera,
+                    behind,
+                    fwd * 1.35,
+                    side * 3.0,
+                    (1.0 - high) * flicker,
+                );
+            }
         }
         let ball = snapshot.ball.pos;
         let high = ball.z - BALL_R;
-        let radius = BALL_R * (1.0 - (high / 900.0).min(0.45));
-        let under = v3(ball.x + high * 0.2, ball.y + high * 0.25, 0.0);
-        pen.disc(camera, under, radius);
+        let far = (high / 700.0).min(1.0);
+        let under = ball.flat() + SHADOW * high;
+        let reach = BALL_R * (1.5 + far * 0.9);
+        let (u, v) = (v3(reach, 0.0, 0.0), v3(0.0, reach, 0.0));
+        lay(&self.ball_soft, camera, under, u, v, 1.0 - far * 0.65);
+        if high < 90.0 {
+            pen.disc(camera, under, BALL_R * 0.62);
+        }
         pen.give_to(&self.shadows);
         // A ring right under a ball in the air, to judge where it comes down.
         if high > 60.0 {

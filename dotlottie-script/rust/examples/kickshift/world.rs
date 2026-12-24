@@ -338,6 +338,15 @@ pub struct Pad {
     pub empty: f32,
 }
 
+/// How many of them are big.
+pub const BIG_PADS: usize = 6;
+
+impl Pad {
+    pub fn is_full(&self) -> bool {
+        self.empty <= 0.0
+    }
+}
+
 /// What happened in a step, for the game to show and sound.
 #[derive(Clone, Copy, Debug)]
 pub enum Event {

@@ -51,6 +51,41 @@ pub fn filled(on: &Group, color: Rgba) -> Shape {
     shape
 }
 
+/// Gives a gradient its colors, each with where it is, from 0 to 1.
+pub fn ramp(gradient: Gradient, stops: &[(f32, Rgba)]) -> Gradient {
+    let (offsets, colors): (Vec<_>, Vec<_>) = stops.iter().copied().unzip();
+    gradient.set_stops(&offsets, &colors);
+    gradient
+}
+
+/// One that goes from the first height to the other.
+pub fn downwards(top: f32, bottom: f32, stops: &[(f32, Rgba)]) -> Gradient {
+    ramp(
+        Gradient::linear(Point::new(0.0, top), Point::new(0.0, bottom)),
+        stops,
+    )
+}
+
+/// The circle of radius 1, of a color that fades out towards its edge. It is put where it is by
+/// its transform alone, so nothing of it is made anew.
+pub fn glow(on: &Group, rgb: u32, alpha: f32) -> Shape {
+    let shape = put(on, Shape::new());
+    let middle = Point::new(0.0, 0.0);
+    // As light falls off, not evenly.
+    let stops = [
+        (0.0, 1.0),
+        (0.25, 0.8),
+        (0.5, 0.42),
+        (0.75, 0.13),
+        (1.0, 0.0),
+    ]
+    .map(|(at, part)| (at, faded(rgb, alpha * part)));
+    shape
+        .ellipse(0.0, 0.0, 1.0, 1.0)
+        .fill_gradient(&ramp(Gradient::radial(middle, 1.0, middle, 0.0), &stops));
+    shape
+}
+
 /// Words whose middle is where they are put.
 pub fn words(on: &Group, words: &str, size: f32, color: Rgba) -> Text {
     let text = put(on, Text::new());

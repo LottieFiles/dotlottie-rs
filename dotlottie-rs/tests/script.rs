@@ -280,6 +280,7 @@ fn a_script_stays_when_another_animation_is_loaded() {
 #[test]
 fn a_script_that_does_not_return_leaves_the_animation_playing() {
     let mut player = player();
+    dotlottie_rs::set_script_limit(true);
     player.set_autoplay(true);
     player.load_animation_data(LOTTIE).unwrap();
     // On its own, and by what it has the player do.
@@ -292,6 +293,7 @@ fn a_script_that_does_not_return_leaves_the_animation_playing() {
         player.tick(200.0).unwrap();
         assert!(player.current_frame() != before);
     }
+    dotlottie_rs::set_script_limit(false);
 }
 
 /// Whatever a script does wrong, it alone is stopped.

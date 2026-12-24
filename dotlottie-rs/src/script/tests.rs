@@ -22,6 +22,24 @@ fn script(imports: &str, more: &str, body: &str) -> Vec<u8> {
     wat::parse_str(text).unwrap()
 }
 
+/// Has scripts be stopped that do not return, until it is dropped. A worker that never ends
+/// would keep its thread from the tests after it.
+pub(super) struct Limit;
+
+impl Limit {
+    pub(super) fn new() -> Self {
+        super::set_script_limit(true);
+
+        Self
+    }
+}
+
+impl Drop for Limit {
+    fn drop(&mut self) {
+        super::set_script_limit(false);
+    }
+}
+
 /// What `update` of a script with that body answers.
 fn run(more: &str, body: &str) -> Result<u32, ScriptError> {
     const AT: u32 = 60_000;
@@ -220,6 +238,7 @@ fn every_access_ends_with_the_memory() {
 
 #[test]
 fn a_script_that_does_not_return_is_stopped() {
+    let _limit = Limit::new();
     for body in [
         "(loop $l (br $l)) (i32.const 0)",
         "(loop $l (drop (memory.grow (i32.const 0))) (br $l)) (i32.const 0)",
@@ -234,6 +253,7 @@ fn a_script_that_does_not_return_is_stopped() {
 /// What takes longer than an instruction is paid for as that, however many of those are free.
 #[test]
 fn what_is_dear_is_done_only_so_often_in_a_frame() {
+    let _limit = Limit::new();
     const AT: u32 = 60_000;
     let _player = player();
     for (dear, most) in [
@@ -266,6 +286,17 @@ fn a_frame_has_room_for_a_thousand_million_instructions() {
         (local.get $a)"
     );
     assert_eq!(run("", &body), Ok(12_000_000));
+}
+
+#[test]
+fn a_script_may_go_on_for_as_long_as_it_likes_unless_there_is_a_limit() {
+    let body = "(loop $l (br_if $l (i32.ne (i32.const 300000000)
+        (local.tee $a (i32.add (local.get $a) (i32.const 1))))))
+        (memory.fill (i32.const 0) (i32.const 0) (i32.const 32)) (local.get $a)";
+    assert_eq!(run("", body), Ok(300_000_000));
+
+    let _limit = Limit::new();
+    assert_eq!(run("", body), Err(ScriptError::OutOfFuel));
 }
 
 #[test]
@@ -511,6 +542,12 @@ fn the_engine_runs_a_call_as_one() {
     let wasm = script(&imports, "", &format!("{body} (i32.const 0)"));
     let _player = player();
     super::runtime::counts::merged();
+    Script::load(&wasm, [1.0, 1.0], Assets::default()).unwrap();
+    // A list is one more thing to count, and else a call like any other.
+    let all = calls + with_lists;
+    assert_eq!(super::runtime::counts::merged(), [0, all, 0]);
+
+    let _limit = Limit::new();
     // Its calls make no sense, so it is only loaded. The counter is taken from
     // as each function of its own starts, which are the two hooks, the job, what
     // takes a message and `cabi_realloc`, and in each loop.
@@ -590,6 +627,7 @@ fn a_deep_stack_is_taken() {
 /// however long.
 #[test]
 fn a_list_outside_the_memory_stops_the_script() {
+    let _limit = Limit::new();
     for (at, len) in [
         (65_536_u32, 2_u32),
         (65_532, 2),

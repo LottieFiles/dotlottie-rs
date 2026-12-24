@@ -122,7 +122,10 @@ function check(core, scripts, effects, { lottie, lottieFile, chartFile }, hashes
   ]) {
     // More than once: what one leaves behind must not add up.
     for (let time = 0; time < 5; time++) {
+      // These never return but for it.
+      core.limit_scripts([ENDLESS, FLOOD, REFUSED].includes(scene));
       over.load_script_data(scalar, scene, 1);
+      core.limit_scripts(false);
       const before = over.current_frame();
       over.tick(FRAME);
       over.tick(FRAME);
@@ -350,7 +353,10 @@ async function checkCrew(core, wasm, hasThreads) {
   const start = (does) => {
     const drawer = new core.DotLottiePlayerWasm();
     drawer.setup_sw_target(SIDE, SIDE);
+    // The worker of the third never ends but for it.
+    core.limit_scripts(true);
     drawer.load_script_data(wasm, does, SIDE);
+    core.limit_scripts(false);
     return drawer;
   };
   const isGreen = (drawer) => drawer.get_pixel_buffer().some((part, at) => at % 4 === 1 && part > 100);
@@ -492,7 +498,9 @@ function measure(core, { scalar, simd }, effects, each) {
     Array.from({ length: 5 }, () => {
       const stuck = new core.DotLottiePlayerWasm();
       stuck.setup_sw_target(8, 8);
+      core.limit_scripts(true);
       stuck.load_script_data(simd, scene, 1);
+      core.limit_scripts(false);
       const start = performance.now();
       stuck.tick(10);
       const took = (performance.now() - start) * 1000;

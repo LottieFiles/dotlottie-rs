@@ -202,7 +202,7 @@ impl Script for Ink {
 
         Self {
             fluid: Fluid::new(),
-            dye: Dye::new(WIDTHS[1]),
+            dye: Dye::new(WIDTHS[2]),
             random: Random::new(21),
             time: 0.0,
             idle: 99.0,

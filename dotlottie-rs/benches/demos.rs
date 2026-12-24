@@ -125,7 +125,6 @@ struct Frame {
 struct Ran {
     frames: Vec<Frame>,
     /// What the dearest frame spends, and the bytes on the tape of the last.
-    spent: u32,
     bytes: u32,
     /// The last picture of each.
     pictures: [Vec<u32>; 2],
@@ -142,7 +141,6 @@ fn run(wasm: &[u8], demo: &Demo, key: Option<u32>, frames: u32) -> Result<Ran, S
     let mut native = (demo.native)(WIDTH, HEIGHT);
     let mut ran = Ran {
         frames: Vec::new(),
-        spent: 0,
         bytes: 0,
         pictures: Default::default(),
     };
@@ -175,7 +173,6 @@ fn run(wasm: &[u8], demo: &Demo, key: Option<u32>, frames: u32) -> Result<Ran, S
         let counts = bridge.take_counts();
         if nth >= demo.starts + frames {
             ran.frames.push(frame);
-            ran.spent = ran.spent.max(bridge.spent());
             ran.bytes = counts.bytes;
         }
     }
@@ -234,6 +231,7 @@ fn main() {
         // Cargo's own.
         .filter(|name| name != "--bench")
         .partition(|name| name.starts_with("--"));
+    dotlottie_rs::set_script_limit(options.iter().any(|option| option == "--limit"));
     let option = |name: &str| {
         let of = |option: &String| Some(option.strip_prefix(name)?.strip_prefix('=')?.to_owned());
 
@@ -255,7 +253,7 @@ fn main() {
     println!("calls:   what the player did for the script, but for drawing");
     println!("draw:    ThorVG, in the player and without it\n");
     println!(
-        "{:22}{:>8}{:>8}{:>7} |{:>8}{:>8} |{:>7} |{:>7}{:>7} |{:>9}{:>8}{:>7}",
+        "{:22}{:>8}{:>8}{:>7} |{:>8}{:>8} |{:>7} |{:>7}{:>7} |{:>9}{:>7}",
         "",
         "whole",
         "native",
@@ -266,7 +264,6 @@ fn main() {
         "draw",
         "native",
         "tape KB",
-        "spent M",
         "differ"
     );
     for demo in &DEMOS {
@@ -287,7 +284,7 @@ fn main() {
             let of = |part: fn(&Frame) -> f64| median(ran.frames.iter().map(part));
             let [script, native] = [of(|it| it.script), of(|it| it.native + it.draw)];
             println!(
-                "{name:10}{size:>12}{script:8.2}{native:8.2}{:6.2}x |{:8.2}{:8.2} |{:7.2} |{:7.2}{:7.2} |{:9.1}{:8.1}{:6.1}%",
+                "{name:10}{size:>12}{script:8.2}{native:8.2}{:6.2}x |{:8.2}{:8.2} |{:7.2} |{:7.2}{:7.2} |{:9.1}{:6.1}%",
                 script / native,
                 of(|it| it.alone - it.player),
                 of(|it| it.native),
@@ -295,7 +292,6 @@ fn main() {
                 of(|it| it.script - it.alone),
                 of(|it| it.draw),
                 f64::from(ran.bytes) / 1024.0,
-                f64::from(ran.spent) / 1e6,
                 differ(&ran.pictures),
             );
             if let Some(folder) = &folder {

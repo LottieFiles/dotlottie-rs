@@ -531,14 +531,6 @@ impl Vm {
         self.enter(|vm| vm.exports.update(delta, fuel))
     }
 
-    /// What the last call left of its fuel.
-    #[cfg(feature = "script-bench")]
-    pub(crate) fn left(&mut self) -> i32 {
-        let fuel = &self.shared.borrow().fuel;
-
-        fuel.value().as_f64().unwrap_or(-1.0) as i32
-    }
-
     /// Has `run` call the script, and does what it asked for.
     fn enter(&mut self, run: impl FnOnce(&Self) -> Result<(), JsValue>) -> Result<(), ScriptError> {
         // What the script throws is caught by `run`, so this is always undone.

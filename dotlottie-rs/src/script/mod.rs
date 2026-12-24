@@ -31,6 +31,8 @@ mod tests;
 mod worker_tests;
 mod workers;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::assets::Assets;
 use crate::scene::Scene;
 use crate::sound::{Output, Sounds};
@@ -43,7 +45,8 @@ pub(crate) use inputs::Inputs;
 pub(crate) use inputs::Kept;
 use runtime::Vm;
 
-/// What a script may spend as it starts. One pays for some 32 instructions, see `link.rs`.
+/// What a script may spend as it starts, if there is a limit. One pays for some 32
+/// instructions, see `link.rs`.
 const START_FUEL: i32 = 1 << 28;
 /// And in a frame, with all of its jobs. It is there to stop a script that would not end, and
 /// not to hold one to its time: one that computes every pixel spends more than half of it. How
@@ -54,12 +57,24 @@ const FRAME_FUEL: i32 = 1 << 28;
 #[cfg_attr(script_jsc, allow(dead_code))]
 const MESSAGE_FUEL: i32 = 1 << 29;
 
+/// Whether what a script does is counted, see [`set_script_limit`].
+static IS_LIMITED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a script that does not return is stopped, which it is not unless this is called. It
+/// then holds the thread that calls it for ever. If it is one of its workers, that thread is lost
+/// to the scripts of all players. Turn it on to play files of
+/// people that you do not trust: counting what a script does takes some 3 to 10% of its time. It
+/// is for the scripts of all players that are loaded from then on.
+pub fn set_script_limit(is_on: bool) {
+    IS_LIMITED.store(is_on, Ordering::Relaxed);
+}
+
 /// Has the scripts of all players run their jobs on at most `count` threads, with the one that
 /// a player is on, and their workers on one less, but at least on one. There are never more
 /// than 8 of each, nor than there are cores, which is how many there are unless this is
 /// called.
 pub fn set_script_threads(count: u32) {
-    runtime::THREADS.store(count.max(1), std::sync::atomic::Ordering::Relaxed);
+    runtime::THREADS.store(count.max(1), Ordering::Relaxed);
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "wasm-bindgen-api"))]

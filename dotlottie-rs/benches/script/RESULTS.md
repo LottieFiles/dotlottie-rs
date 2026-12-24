@@ -28,7 +28,7 @@ has, measured here with `RUSTFLAGS="--cfg script_wamr"`.
 
 Those in bold miss. 25 ns on web is for now.
 
-The endless loop and paths are from before a frame could do more: see "The limit of a frame".
+The endless loop and paths are with the first limit: see "The limit of a frame".
 
 - On WAMR a `set-position` takes **24.5 ns** and misses, a whole frame of 2,000 nodes
   1.16x that of native Rust, SIMD math is 3.5x as fast as scalar, and an endless loop
@@ -261,10 +261,8 @@ on ThorVG, with neither.
 
 - `churn` grows with the square of the count: ThorVG's `Scene::remove` walks all
   the children for each one it removes.
-- A script that does not return is stopped by a count of what it did, not by a
-  clock. So it holds the frame longer where scripts are interpreted, and longer
-  still on a phone. How long is under "The limit of a frame". As it loads it may do as much
-  as in a frame.
+- A script that does not return is not stopped, unless the app asks for it. See "The limit of a
+  frame".
 - Nothing stops a script that is made to take long to load. On WAMR one of 1 MB
   took 2.5 s, and one of 3 MB 8 s before it was refused.
 - ThorVG makes each node and each path an allocation of its own, wherever the system
@@ -276,8 +274,7 @@ on ThorVG, with neither.
   of all kinds of node, nor in 140,000 random scripts of extreme numbers, though nearly
   all of the latter are refused for such a number before they have done much. A group has
   8 effects at most, and a blur a sigma of 1,000.
-- Nothing bounds how much memory pictures, texts and paths take together, but that a
-  script has only so much to spend in a frame.
+- Nothing bounds how much memory pictures, texts and paths take together.
 - One is left: a curve that comes to some millions of pixels, after all it is scaled
   by, may hold a frame for ever on the CPU renderer. Its integers overflow, so it
   depends on how ThorVG was compiled. A point 30,000 away and a scale of 100 are
@@ -621,22 +618,42 @@ player). What differs:
 - `glide` makes its land over 185 frames and not before the first, which froze it for 0.7 s.
 - `particles` has the outlines of its letters with it, of Cantarell (SIL OFL 1.1).
 
+### In a page, on the GPU
+
+What scripts ask for is as fast to compute on either renderer, but a picture that is stretched
+over a large canvas is dear on the CPU and next to nothing on the GPU. Frames a second in Chromium
+on an M1 Pro, 8 threads, without a cap, a screen with two pixels to a point, 2026-12-24.
+"engine-plugins" is the playground that these come from, as it was built on 2026-12-18. It draws 2096 x 1179 pixels, the viewer of
+dotlottie-web 1932 x 1086, which is 15% fewer. The CPU was measured as the demos start, so with
+fewer pixels of their own where they were late.
+
+|                   | engine-plugins, WebGL | dotlottie-web, WebGL | dotlottie-web, CPU |
+| ----------------- | --------------------- | -------------------- | ------------------ |
+| particles, 1M     | 148                   | 159                  |                    |
+| particles, 2M     | 120                   | 132                  | 41                 |
+| ink, 960 x 540    | 116                   | 127                  |                    |
+| ink, 1280 x 720   | 86                    | 74                   | 45                 |
+| glide, 960 x 540  | 89                    | 134                  |                    |
+| glide, 1280 x 720 | 81                    | 92                   | 40                 |
+
+One run each, so a few frames more or less say nothing.
+
 ### The limit of a frame
 
-A frame had 134 million instructions, and all four went over that at some size. It was to be
-some 40 ms, but that was measured with an empty loop: code that computes does eight times as
-many in that time. Now one from the counter pays for 32 instructions, rounded up for each loop,
-and a frame has 2^28 of them, up to eight thousand million instructions. `marbles` at 1280 x 720
-spends 56 to 58% of it, so at 1920 x 1080 it would be stopped. A loop pays for 32 instructions
-each time round, however short it is. The price is that a script without an end holds a frame
-for longer:
+There is none since 2026-12-24, so a script that does not return holds its thread for ever.
+Files are to come from an editor that makes their scripts, and counting takes time: 3% of
+what `ink` computes and some 10% of `particles` and `glide`, on wasmtime with one thread.
+`set_script_limit(true)` has what a script does counted: it may do up to eight thousand million
+instructions a frame, and a loop pays for 32 each time round, however short it is. `marbles` at
+1280 x 720 does 56 to 58% of that, so at 1920 x 1080 it would be stopped. With the limit, this is
+how long a script without an end holds a frame:
 
 |                    | wasmtime | WAMR   | Chromium | Firefox | WebKit |
 | ------------------ | -------- | ------ | -------- | ------- | ------ |
 | `runaway/endless`  | 718 ms   | 945 ms | 228 ms   | 737 ms  | 260 ms |
-| before             | 40 ms    | 52 ms  | 13 ms    | 41 ms   | 36 ms  |
+| first limit        | 40 ms    | 52 ms  | 13 ms    | 41 ms   | 36 ms  |
 | `runaway/flood`    | 77 ms    | 77 ms  | 110 ms   | 400 ms  | 112 ms |
-| before             | 39 ms    | 39 ms  | 56 ms    | 63 ms   | 56 ms  |
+| first limit        | 39 ms    | 39 ms  | 56 ms    | 63 ms   | 56 ms  |
 
 It does so once, and is stopped then. These are loops that do next to nothing. One that only
 divides takes 5.0 s on wasmtime and 11.0 on WAMR, and one of only square roots 10.6 and 20.0.

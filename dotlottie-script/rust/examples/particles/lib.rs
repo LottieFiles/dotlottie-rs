@@ -1,7 +1,7 @@
 //! Up to two million particles, every one worked out every frame. Hold the
 //! pointer to pull them, 1 to 3 change how many there are, space has them take
-//! the next shape. Left alone, there are more and more of them until the
-//! machine cannot do 60 frames a second.
+//! the next shape. There are fewer where the machine cannot do 60 frames a second
+//! with all of them.
 //!
 //! Every frame, as jobs on every core: the particles move, four at once
 //! (`motion`), are counted on every pixel, and the counts are made light
@@ -147,7 +147,7 @@ impl Script for Particles {
             stage,
             picture,
         };
-        particles.fill(SIZES[0]);
+        particles.fill(SIZES[2]);
 
         particles
     }

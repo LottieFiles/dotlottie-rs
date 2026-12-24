@@ -670,13 +670,6 @@ impl Vm {
         self.finish(ran)
     }
 
-    /// What the last call left of its fuel.
-    #[cfg(feature = "script-bench")]
-    pub(crate) fn left(&mut self) -> i32 {
-        // SAFETY: the instance is alive, and so is the counter in it.
-        unsafe { *self.fuel }
-    }
-
     fn finish(&mut self, ran: bool) -> Result<(), ScriptError> {
         if ran {
             return self.drain();

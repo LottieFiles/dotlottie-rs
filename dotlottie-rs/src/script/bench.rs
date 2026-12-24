@@ -208,13 +208,6 @@ impl Bridge {
         self.script.push(event);
     }
 
-    /// What the last frame took of what one may spend: about one for 32
-    /// instructions that it ran, on all threads together.
-    #[cfg(not(script_jsc))]
-    pub fn spent(&mut self) -> u32 {
-        super::FRAME_FUEL.abs_diff(self.script.vm.left())
-    }
-
     /// Seconds that the player took to do what the script asked for, since this was last asked.
     pub fn take_took(&mut self) -> f64 {
         self.script.vm.host(|host| std::mem::take(&mut host.took))
@@ -353,6 +346,12 @@ mod web {
     use wasm_bindgen::prelude::*;
 
     use super::{Bridge, Counts, InputEvent, Native};
+
+    /// [`crate::set_script_limit`].
+    #[wasm_bindgen]
+    pub fn limit_scripts(is_on: bool) {
+        crate::set_script_limit(is_on);
+    }
 
     #[wasm_bindgen]
     pub struct ScriptBridge(Bridge);

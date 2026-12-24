@@ -222,7 +222,7 @@ impl Glide {
 
         Self {
             land,
-            view: View::new(WIDTHS[1]),
+            view: View::new(WIDTHS[2]),
             camera: Camera {
                 at,
                 high: high + 8.0,

@@ -337,11 +337,12 @@ it loads them, and can still start one by its id.
 The two numbers are the stage: what the script is told it has, and is fitted to the canvas
 as an animation of that size would be. One script runs at a time. That of a file runs until
 the app loads something else, and goes on if it loads another animation of the same file;
-one from `load_script_data` runs until it is unloaded or replaced. A script that fails or
-does not return is stopped, and the animation plays on. What stops one is a count of what it
-does, not a clock, so it is the same on every device: up to eight thousand million
-instructions a frame, its jobs and itself together. Each time round a loop counts as 32 at least. Loading a file whose script fails
-is no error: ask for `script_error`.
+one from `load_script_data` runs until it is unloaded or replaced. A script that fails is
+stopped, and the animation plays on. One that does not return holds the thread that ticks the
+player for ever: nothing limits how long it may take. An app that plays files of people it does
+not trust can call `set_script_limit(true)` in Rust before it loads them. What a script does is
+then counted, and one that does far more than a frame has time for is stopped. Loading a file
+whose script fails is no error: ask for `script_error`.
 
 A script draws in `tick`, also when no animation plays, or there is none. So go on calling
 that while `is_script_running`.

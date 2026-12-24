@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::tests::Limit;
 use super::{Script, ScriptError};
 use crate::assets::Assets;
 use crate::{ColorSpace, Player};
@@ -184,7 +185,9 @@ fn a_worker_that_fails_stops_the_script() {
         matches!(&trap, ScriptError::Trap(why) if why.starts_with("in a worker, ")),
         "{trap}"
     );
+    let limit = Limit::new();
     assert_eq!(fails(ROOM, "(loop $l (br $l))"), ScriptError::OutOfFuel);
+    drop(limit);
     for call in [
         "(drop (call $node (i32.const 1)))",
         "(call $fill (i32.const 7) (i32.const 7))",
@@ -300,6 +303,7 @@ fn only_so_many_messages_wait() {
 /// Nobody waits for a worker that is at something, and it goes on to no other.
 #[test]
 fn a_script_goes_while_its_worker_works() {
+    let _limit = Limit::new();
     let _player = player();
     let forever = script(ROOM, "(loop $l (br $l))", &post_once(0));
     for _ in 0..3 {
@@ -323,6 +327,7 @@ fn a_script_goes_while_its_worker_works() {
 /// One that makes and drops workers which do not end gets no more threads by it.
 #[test]
 fn dropped_workers_do_not_add_threads() {
+    let _limit = Limit::new();
     let body = "(call $drop (global.get $worker)) (global.set $worker (call $new))
         (call $post (global.get $worker) (i32.const 0) (i32.const 0))";
     let _player = player();

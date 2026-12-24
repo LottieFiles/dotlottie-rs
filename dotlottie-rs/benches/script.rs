@@ -342,9 +342,10 @@ fn effect(c: &mut Criterion) {
     group.finish();
 }
 
-/// How long a script that does not return holds a frame.
+/// How long a script that does not return holds a frame, with a limit.
 fn runaway(c: &mut Criterion) {
     let _player = player();
+    dotlottie_rs::set_script_limit(true);
     let wasm = guest(true);
     let mut group = c.benchmark_group("runaway");
     group.sample_size(10);
@@ -358,6 +359,7 @@ fn runaway(c: &mut Criterion) {
         });
     }
     group.finish();
+    dotlottie_rs::set_script_limit(false);
 }
 
 fn load(c: &mut Criterion) {

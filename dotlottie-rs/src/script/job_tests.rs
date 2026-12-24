@@ -165,6 +165,7 @@ fn a_bad_job_stops_the_script() {
 
 #[test]
 fn a_job_that_does_not_return_is_stopped() {
+    let _limit = super::tests::Limit::new();
     for which in [0, 40] {
         let job = format!("(loop $l (br_if $l (i32.eq (local.get $n) (i32.const {which}))))");
         let ran = run("", &job, "(call $run (i32.const 64))", 1);

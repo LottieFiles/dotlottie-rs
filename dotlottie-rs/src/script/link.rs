@@ -14,6 +14,8 @@
 //! is refused, and so is the index of anything the linker adds. Whether the
 //! rest is valid is for the engine that compiles the result.
 
+use std::sync::atomic::Ordering;
+
 use rustc_hash::FxHashMap;
 
 use super::check::{self, Reader, HEADER, MAX_MODULE};
@@ -297,6 +299,8 @@ struct Module {
     most: usize,
     /// How many numbers each function of its own takes.
     params: Vec<u32>,
+    /// Whether what it does is counted, so that it can be stopped.
+    is_limited: bool,
     has_jobs: bool,
     has_workers: bool,
     /// Its stack pointer, if it has jobs and one.
@@ -323,8 +327,8 @@ enum Len {
 
 /// What is taken from the counter at one place.
 struct Charge {
-    /// Where in the code the amount goes, once it is known.
-    at: usize,
+    /// Where in the code the amount goes, once it is known. None if nothing is counted.
+    at: Option<usize>,
     /// How many instructions it pays for.
     count: u32,
     /// What it takes for what costs more than they do.
@@ -435,6 +439,10 @@ impl Body<'_> {
 
     /// Takes the number on the stack from the counter.
     fn burn(&mut self) {
+        if !self.module.is_limited {
+            self.emit(&[op::DROP]);
+            return;
+        }
         let (fuel, spent) = (self.module.globals, self.local(I32, 0));
         self.op(op::LOCAL_SET, spent);
         self.op(op::GLOBAL_GET, fuel);
@@ -446,14 +454,18 @@ impl Body<'_> {
 
     /// Starts a charge here, for the block that is open.
     fn charge(&mut self) {
-        let fuel = self.module.globals;
-        self.op(op::GLOBAL_GET, fuel);
-        self.emit(&[op::I32_CONST]);
-        let at = self.code.len();
-        self.emit(&[0; CHARGE_LEN]);
-        self.emit(&[op::I32_SUB]);
-        self.op(op::GLOBAL_SET, fuel);
-        self.stop_if_spent();
+        let at = self.module.is_limited.then(|| {
+            let fuel = self.module.globals;
+            self.op(op::GLOBAL_GET, fuel);
+            self.emit(&[op::I32_CONST]);
+            let at = self.code.len();
+            self.emit(&[0; CHARGE_LEN]);
+            self.emit(&[op::I32_SUB]);
+            self.op(op::GLOBAL_SET, fuel);
+            self.stop_if_spent();
+
+            at
+        });
         if let Some(block) = self.blocks.last_mut() {
             *block = self.charges.len();
         }
@@ -481,8 +493,9 @@ impl Body<'_> {
     /// Writes how much each charge is.
     fn settle(&mut self) {
         for charge in &self.charges {
+            let Some(at) = charge.at else { continue };
             let count = charge.count.div_ceil(INSTRUCTIONS_PAID) + charge.more;
-            for (nth, byte) in self.code[charge.at..][..CHARGE_LEN].iter_mut().enumerate() {
+            for (nth, byte) in self.code[at..][..CHARGE_LEN].iter_mut().enumerate() {
                 let more = u8::from(nth + 1 < CHARGE_LEN) << 7;
                 *byte = (count >> (7 * nth)) as u8 & 0x7f | more;
             }
@@ -1863,6 +1876,7 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
         has_jobs,
         has_workers,
         imports,
+        is_limited: super::IS_LIMITED.load(Ordering::Relaxed),
         most: (MAX_GROWTH * wasm.len() + (1 << 16)).min(4 * MAX_MODULE),
         params,
     };

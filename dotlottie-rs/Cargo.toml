@@ -157,3 +157,7 @@ required-features = ["script-bench"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(script_jsc)", "cfg(script_wamr)", "cfg(script_wasmtime)"] }
+
+# For speed. Binaries may be larger for it.
+[profile.release]
+opt-level = 3

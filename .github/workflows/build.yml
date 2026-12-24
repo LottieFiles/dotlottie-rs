@@ -20,9 +20,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ inputs.target }}
   cancel-in-progress: true
 
-env:
-  CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
-
 jobs:
   build:
     name: Build ${{ matrix.platform }}

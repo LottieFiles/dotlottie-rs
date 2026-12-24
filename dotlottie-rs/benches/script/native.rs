@@ -4,16 +4,32 @@
 //! What includes this is to have `extern crate self as dotlottie_script` and
 //! `pub use native::*` at its root, as that is where an effect looks for the SDK.
 
-#![allow(dead_code, clippy::new_without_default)]
+#![allow(dead_code, clippy::duplicate_mod, clippy::new_without_default)]
 
-use std::{cell::Cell, cell::RefCell, ops::Deref, ptr, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::CString,
+    marker::PhantomData,
+    ops::Deref,
+    ptr,
+    rc::Rc,
+    sync::mpsc,
+    thread,
+};
 
 use dotlottie_rs::script_bench::tvg::*;
 
+#[path = "../../../dotlottie-script/rust/src/device.rs"]
+#[allow(unused_imports)]
+mod device;
+#[path = "../../../dotlottie-script/rust/src/message.rs"]
+mod message;
 #[path = "../../../dotlottie-script/rust/src/path.rs"]
 mod path;
 #[path = "../../../dotlottie-script/rust/src/random.rs"]
 mod random;
+pub use device::{key_down, key_pressed, pointer, Key, Pointer};
+pub use message::Message;
 pub use path::Path;
 pub use random::Random;
 
@@ -31,8 +47,16 @@ macro_rules! export {
 pub mod explosion;
 #[path = "../../../dotlottie-script/rust/examples/fire.rs"]
 pub mod fire;
+#[path = "../../../dotlottie-script/rust/examples/glide/lib.rs"]
+pub mod glide;
+#[path = "../../../dotlottie-script/rust/examples/ink/lib.rs"]
+pub mod ink;
 #[path = "../../../dotlottie-script/rust/examples/light.rs"]
 pub mod light;
+#[path = "../../../dotlottie-script/rust/examples/marbles/lib.rs"]
+pub mod marbles;
+#[path = "../../../dotlottie-script/rust/examples/particles/lib.rs"]
+pub mod particles;
 
 pub type Rgba = u32;
 
@@ -41,6 +65,15 @@ pub struct Size {
     pub width: f32,
     pub height: f32,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Rect;
 
 pub trait Script: Sized + 'static {
     fn init(stage: Size) -> Self;
@@ -69,6 +102,7 @@ numbered! {
         Alpha = Tvg_Mask_Method_TVG_MASK_METHOD_ALPHA,
     }
     Cap: Tvg_Stroke_Cap {
+        Butt = Tvg_Stroke_Cap_TVG_STROKE_CAP_BUTT,
         Round = Tvg_Stroke_Cap_TVG_STROKE_CAP_ROUND,
     }
     Join: Tvg_Stroke_Join {
@@ -89,6 +123,7 @@ struct Place {
     paint: Tvg_Paint,
     position: Cell<[f32; 2]>,
     scale: Cell<[f32; 2]>,
+    pivot: Cell<[f32; 2]>,
     rotation: Cell<f32>,
     is_moved: Cell<bool>,
     /// The numbers of the matrix ThorVG has. It draws anew what is given one, also if it
@@ -101,6 +136,8 @@ impl Place {
         let ([x, y], [across, down]) = (self.position.get(), self.scale.get());
         let (sin, cos) = self.rotation.get().sin_cos();
         let (e11, e12, e21, e22) = (cos * across, -sin * down, sin * across, cos * down);
+        let [px, py] = self.pivot.get();
+        let (x, y) = (x + px - e11 * px - e12 * py, y + py - e21 * px - e22 * py);
         if self.given.replace([e11, e12, x, e21, e22, y]) == [e11, e12, x, e21, e22, y] {
             return;
         }
@@ -128,6 +165,7 @@ impl Node {
             paint,
             position: Cell::new([0.0; 2]),
             scale: Cell::new([1.0; 2]),
+            pivot: Cell::new([0.0; 2]),
             rotation: Cell::new(0.0),
             is_moved: Cell::new(false),
             given: Cell::new([1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
@@ -158,6 +196,16 @@ impl Node {
     pub fn set_scale(&self, x: f32, y: f32) -> &Self {
         self.0.scale.set([x, y]);
         self.moved()
+    }
+
+    pub fn set_pivot(&self, x: f32, y: f32) -> &Self {
+        self.0.pivot.set([x, y]);
+        self.moved()
+    }
+
+    /// It is not drawn any more.
+    pub fn detach(&self) {
+        self.set_visible(false);
     }
 
     // SAFETY, of all here: a paint is alive, see `Node`, and ThorVG copies what it is
@@ -215,6 +263,352 @@ macro_rules! kinds {
 kinds! {
     Group = tvg_scene_new,
     Shape = tvg_shape_new,
+    Text = tvg_text_new,
+}
+
+/// Of the script's calls, those that the examples make, each the calls of ThorVG that the
+/// player makes for it.
+impl Text {
+    pub fn set_font(&self, _: &str, size: f32) -> &Self {
+        // In points, and by the name that the player has for its own.
+        unsafe {
+            tvg_text_set_font(self.0 .0.paint, c"default".as_ptr());
+            tvg_text_set_size(self.0 .0.paint, size * 0.75);
+        }
+        self
+    }
+
+    pub fn fill(&self, color: Rgba) -> &Self {
+        let [r, g, b, _] = color.to_be_bytes();
+        unsafe { tvg_text_set_color(self.0 .0.paint, r, g, b) };
+        self
+    }
+
+    pub fn set_outline(&self, width: f32, color: Rgba) -> &Self {
+        let [r, g, b, _] = color.to_be_bytes();
+        unsafe { tvg_text_set_outline(self.0 .0.paint, width, r, g, b) };
+        self
+    }
+
+    pub fn set_align(&self, x: f32, y: f32) -> &Self {
+        unsafe { tvg_text_align(self.0 .0.paint, x, y) };
+        self
+    }
+
+    pub fn set_text(&self, text: &str) -> &Self {
+        let text = CString::new(text).expect("no text has a 0 in it");
+        unsafe { tvg_text_set_text(self.0 .0.paint, text.as_ptr()) };
+        self
+    }
+}
+
+/// Its paint is a scene, of the picture that has the pixels of the last frame.
+pub struct Picture {
+    node: Node,
+    of: Cell<Tvg_Paint>,
+    size: Cell<[f32; 2]>,
+}
+
+impl Picture {
+    pub fn new() -> Self {
+        Self {
+            node: Node::of(unsafe { tvg_scene_new() }),
+            of: Cell::new(ptr::null_mut()),
+            size: Cell::new([0.0; 2]),
+        }
+    }
+
+    pub fn set_size(&self, width: f32, height: f32) -> &Self {
+        self.size.set([width, height]);
+        self
+    }
+
+    /// ThorVG draws them from where they are, so they are not copied: an effect has them
+    /// until the next frame, when it gives them again.
+    pub fn set_pixels(&self, width: u32, height: u32, rgba: &[u8]) -> &Self {
+        assert_eq!(rgba.len() as u32, 4 * width * height);
+        let [wide, high] = self.size.get();
+        let matrix = Tvg_Matrix {
+            e11: wide / width as f32,
+            e12: 0.0,
+            e13: 0.0,
+            e21: 0.0,
+            e22: high / height as f32,
+            e23: 0.0,
+            e31: 0.0,
+            e32: 0.0,
+            e33: 1.0,
+        };
+        unsafe {
+            // It knows pixels by where they are, so what had them is let go of first.
+            let before = self.of.replace(ptr::null_mut());
+            if !before.is_null() {
+                tvg_scene_remove(self.node.0.paint, before);
+            }
+            let paint = tvg_picture_new();
+            let space = Tvg_Colorspace_TVG_COLORSPACE_ABGR8888S;
+            let pixels = rgba.as_ptr().cast();
+            tvg_picture_load_pixels(paint, pixels, width, width, height, space, true);
+            tvg_paint_set_transform(paint, &matrix);
+            tvg_scene_add(self.node.0.paint, paint);
+            self.of.set(paint);
+        }
+        self
+    }
+}
+
+impl Deref for Picture {
+    type Target = Node;
+
+    fn deref(&self) -> &Node {
+        &self.node
+    }
+}
+
+/// What the player tells a script of keys and pointers, where `device.rs` looks for it.
+pub mod raw {
+    pub mod dotlottie {
+        pub mod script {
+            pub mod device {
+                use std::cell::RefCell;
+
+                #[derive(Clone, Copy)]
+                pub struct Event {
+                    pub kind: u8,
+                    pub modifiers: u8,
+                    pub pointer: u16,
+                    pub code: u32,
+                    pub x: f32,
+                    pub y: f32,
+                    pub dx: f32,
+                    pub dy: f32,
+                    pub pressure: f32,
+                    pub age: f32,
+                }
+
+                thread_local! {
+                    pub static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
+                }
+
+                pub fn event_at(nth: u32) -> Option<Event> {
+                    EVENTS.with_borrow(|events| events.get(nth as usize).copied())
+                }
+
+                pub fn viewport() -> crate::Rect {
+                    crate::Rect
+                }
+            }
+        }
+    }
+}
+
+/// As an app has work done on every core: some threads that wait for it.
+pub mod jobs {
+    use std::{
+        mem::transmute,
+        sync::{
+            atomic::{AtomicU32, AtomicUsize, Ordering},
+            Condvar, Mutex, OnceLock,
+        },
+        thread,
+    };
+
+    /// How many threads there are, with the one that asks.
+    pub static THREADS: AtomicU32 = AtomicU32::new(8);
+    /// As many as `jobs::run` of a script splits its items in.
+    const PARTS: usize = 32;
+
+    #[derive(Clone, Copy)]
+    struct Round {
+        part: &'static (dyn Fn(usize) + Sync),
+        parts: usize,
+    }
+
+    #[derive(Default)]
+    struct Pool {
+        /// The number of the round, what it is, and how many threads are to be in it still,
+        /// or are.
+        round: Mutex<(u64, Option<Round>, u32, u32)>,
+        wake: Condvar,
+        done: Condvar,
+        next: AtomicUsize,
+    }
+
+    static POOL: OnceLock<Pool> = OnceLock::new();
+
+    impl Pool {
+        fn work(&self, round: Round) {
+            loop {
+                let nth = self.next.fetch_add(1, Ordering::Relaxed);
+                if nth >= round.parts {
+                    return;
+                }
+                (round.part)(nth);
+            }
+        }
+
+        fn wait(&self) {
+            let mut seen = 0;
+            let mut state = self.round.lock().unwrap();
+            loop {
+                match *state {
+                    (number, Some(round), open @ 1.., _) if number != seen => {
+                        seen = number;
+                        (state.2, state.3) = (open - 1, state.3 + 1);
+                        drop(state);
+                        self.work(round);
+                        state = self.round.lock().unwrap();
+                        state.3 -= 1;
+                        if state.3 == 0 {
+                            self.done.notify_one();
+                        }
+                    }
+                    _ => state = self.wake.wait(state).unwrap(),
+                }
+            }
+        }
+    }
+
+    struct Items<T>(*mut T);
+
+    unsafe impl<T: Send> Sync for Items<T> {}
+
+    impl<T> Items<T> {
+        /// # Safety
+        /// It is one of them, and no other has it.
+        #[allow(clippy::mut_from_ref)]
+        unsafe fn at(&self, nth: usize) -> &mut T {
+            unsafe { &mut *self.0.add(nth) }
+        }
+    }
+
+    pub fn run<T: Send>(items: &mut [T], each: impl Fn(usize, &mut T) + Sync) {
+        let len = items.len();
+        let parts = len.min(PARTS);
+        let items = Items(items.as_mut_ptr());
+        let part = |part: usize| {
+            for nth in part * len / parts..(part + 1) * len / parts {
+                // SAFETY: the parts are next to each other.
+                each(nth, unsafe { items.at(nth) });
+            }
+        };
+        let others = THREADS.load(Ordering::Relaxed).max(1) - 1;
+        if others == 0 {
+            return (0..parts).for_each(part);
+        }
+        let pool = POOL.get_or_init(|| {
+            for _ in 0..others {
+                thread::spawn(|| POOL.wait().wait());
+            }
+
+            Pool::default()
+        });
+        let part: &(dyn Fn(usize) + Sync) = &part;
+        // SAFETY: it is waited for below that none has it any more.
+        let part = unsafe { transmute::<&(dyn Fn(usize) + Sync), &'static _>(part) };
+        let round = Round { part, parts };
+        let mut state = pool.round.lock().unwrap();
+        pool.next.store(0, Ordering::Relaxed);
+        *state = (state.0 + 1, Some(round), others, 0);
+        drop(state);
+        pool.wake.notify_all();
+        pool.work(round);
+        let mut state = pool.round.lock().unwrap();
+        // Who comes only now has nothing left to do.
+        state.2 = 0;
+        while state.3 > 0 {
+            state = pool.done.wait(state).unwrap();
+        }
+        state.1 = None;
+    }
+}
+
+pub trait Work: Default + 'static {
+    type Message: Message;
+    type Answer: Message;
+
+    fn message(&mut self, message: Self::Message) -> Self::Answer;
+}
+
+/// A thread that is sent messages, as bytes: so an effect can hand it what it keeps.
+pub struct Worker<W> {
+    to: mpsc::Sender<Vec<u8>>,
+    from: mpsc::Receiver<Vec<u8>>,
+    waits: Cell<u32>,
+    work: PhantomData<fn() -> W>,
+}
+
+impl<W: Work> Worker<W> {
+    pub fn new() -> Self {
+        let (to, messages) = mpsc::channel::<Vec<u8>>();
+        let (answers, from) = mpsc::channel();
+        thread::spawn(move || {
+            let mut work = W::default();
+            for message in messages {
+                let message = W::Message::read(&mut &message[..]).expect("it was written");
+                let mut answer = Vec::new();
+                work.message(message).write(&mut answer);
+                if answers.send(answer).is_err() {
+                    break;
+                }
+            }
+        });
+
+        Self {
+            to,
+            from,
+            waits: Cell::new(0),
+            work: PhantomData,
+        }
+    }
+
+    pub fn post(&self, message: &W::Message) {
+        let mut bytes = Vec::new();
+        message.write(&mut bytes);
+        self.to.send(bytes).expect("the thread is there");
+        self.waits.set(self.waits.get() + 1);
+    }
+
+    pub fn poll(&self) -> Option<W::Answer> {
+        let answer = self.from.try_recv().ok()?;
+        self.waits.set(self.waits.get() - 1);
+
+        W::Answer::read(&mut &answer[..])
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.waits.get() > 0
+    }
+}
+
+/// They are made, but not heard: what plays them is not measured here.
+pub struct Sound;
+pub struct Playback;
+
+impl Sound {
+    pub fn from_samples(_: u32, _: bool, _: &[f32]) -> Self {
+        Self
+    }
+
+    pub fn play_in(&self, _: f32) -> Playback {
+        Playback
+    }
+}
+
+impl Playback {
+    pub fn set_looping(&self, _: bool) -> &Self {
+        self
+    }
+
+    pub fn set_volume(&self, _: f32, _: f32) -> &Self {
+        self
+    }
+
+    pub fn set_speed(&self, _: f32, _: f32) -> &Self {
+        self
+    }
+
+    pub fn stop(&self, _: f32) {}
 }
 
 pub fn root() -> Group {
@@ -375,7 +769,35 @@ impl Drop for Gradient {
 /// An effect that runs and is drawn with no script and no player.
 pub trait Drawn {
     /// What is drawn after `delta` more seconds.
-    fn frame(&mut self, delta: f32) -> &[u32];
+    fn frame(&mut self, delta: f32) -> &[u32] {
+        self.update(delta);
+        self.draw()
+    }
+
+    /// Only computes it, and tells ThorVG what is to be drawn.
+    fn update(&mut self, delta: f32);
+
+    fn draw(&mut self) -> &[u32];
+
+    /// A key goes down, for the next frame.
+    fn press(&mut self, code: u32) {
+        raw::dotlottie::script::device::EVENTS.with_borrow_mut(|events| {
+            let event = |kind| device::Event {
+                kind,
+                modifiers: 0,
+                pointer: 0,
+                code,
+                x: 0.0,
+                y: 0.0,
+                dx: 0.0,
+                dy: 0.0,
+                pressure: 0.0,
+                age: 0.0,
+            };
+            // Let go of at once, as the next effect has the same keyboard.
+            events.extend([device::KEY_DOWN, device::KEY_UP].map(event));
+        });
+    }
 }
 
 struct Native<S> {
@@ -409,7 +831,9 @@ impl<S: Script> Native<S> {
 }
 
 impl<S: Script> Drawn for Native<S> {
-    fn frame(&mut self, delta: f32) -> &[u32] {
+    fn update(&mut self, delta: f32) {
+        device::step();
+        raw::dotlottie::script::device::EVENTS.with_borrow_mut(Vec::clear);
         self.effect.update(delta);
         MOVED.with_borrow_mut(|moved| {
             for place in moved.drain(..) {
@@ -417,6 +841,9 @@ impl<S: Script> Drawn for Native<S> {
                 place.give();
             }
         });
+    }
+
+    fn draw(&mut self) -> &[u32] {
         unsafe {
             tvg_canvas_update(self.canvas);
             tvg_canvas_draw(self.canvas, true);

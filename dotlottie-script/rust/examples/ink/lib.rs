@@ -11,7 +11,7 @@ mod kit;
 
 use dotlottie_script::*;
 
-use crate::{
+use self::{
     bells::Bells,
     fluid::{between, Fluid, ACROSS},
     kit::{math::middle, Color, F32x4, Label, Random, Vec2},

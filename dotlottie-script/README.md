@@ -85,7 +85,7 @@ if self.points.changed() { self.draw(&self.points.get()); }
 
 What the app set before the script starts is there in its `init`. That is how a game goes on
 from where it was: `readonly` inputs are the script's to set, but for that.
-[`chart`](rust/examples/chart.rs) has inputs of most kinds. A job (`parallel`) can read those
+[`chart`](rust/examples/chart.rs) has inputs of most kinds. A job (`jobs::run`) can read those
 that are no text or list, and set none.
 
 ### Pointer and keys
@@ -206,6 +206,23 @@ frames.
 | On the web, needs    | A cross-origin isolated page   | Nothing                        |
 | Good for             | Particles, pixels, physics     | Finding paths, making levels   |
 
+### Large examples
+
+These compute most of what is seen, on every core, and draw it as one picture. They show how a
+script of that size is laid out, and are what whole frames are measured with
+(`make bench-demos`). Each does less where it does not get done in time, and the keys 1, 2 and
+3 keep it to a size.
+
+| Example                                         |                                         | To see                                      |
+| ----------------------------------------------- | --------------------------------------- | ------------------------------------------- |
+| [`marbles`](rust/examples/marbles/lib.rs)       | Glass and metal, ray traced             | SIMD, pixels by `jobs`                      |
+| [`ink`](rust/examples/ink/lib.rs)               | A fluid to draw on                      | A simulation by `jobs`                      |
+| [`particles`](rust/examples/particles/lib.rs)   | Up to two million that form shapes      | A `Worker` for the shapes, `jobs` to move them |
+| [`glide`](rust/examples/glide/lib.rs)           | A paper plane over a land, through rings | A long start, some of it in each frame      |
+
+What they share is in [`kit`](rust/examples/kit/mod.rs): vectors, colors, four numbers at once,
+labels, and a synthesizer that makes their sounds in a `Worker`.
+
 ## In C
 
 `c/dotlottie_script.h` is all there is to include. No library is needed, nor any of C's.
@@ -321,7 +338,9 @@ The two numbers are the stage: what the script is told it has, and is fitted to 
 as an animation of that size would be. One script runs at a time. That of a file runs until
 the app loads something else, and goes on if it loads another animation of the same file;
 one from `load_script_data` runs until it is unloaded or replaced. A script that fails or
-does not return is stopped, and the animation plays on. Loading a file whose script fails
+does not return is stopped, and the animation plays on. What stops one is a count of what it
+does, not a clock, so it is the same on every device: at least a
+thousand million instructions a frame and at most eight, its jobs and itself together. Loading a file whose script fails
 is no error: ask for `script_error`.
 
 A script draws in `tick`, also when no animation plays, or there is none. So go on calling
@@ -384,9 +403,11 @@ scroll by what is done on the canvas.
   10,000 points is one input that is a list, and not 10,000 numbers.
 - Make nodes in `init` and hide those that are not needed, rather than make and drop them
   each frame.
-- Work of a quarter of a millisecond or more is faster on every core (`parallel`;
+- Work of a quarter of a millisecond or more is faster on every core (`jobs::run`;
   `dl_jobs_run` in C). Less than that may not be: the threads have to wake up first.
 - Give a long path at once (`set-path`; `Path` in Rust), not line by line.
 - Compile with SIMD. A player whose engine has none says so (`SimdUnsupported`), and can
   then be given a build without.
+- A picture of the script's own pixels is drawn five times as fast where a pixel of it is one
+  of the stage. Stretching one over 1280 x 720 takes some 7 to 10 ms.
 - Drawing takes most of a frame. Blurs and masks of large groups take the most of that.

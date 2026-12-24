@@ -2,7 +2,7 @@
 
 use dotlottie_script::jobs;
 
-use crate::{
+use super::{
     kit::{F32x4, Random, Vec2},
     light::{HEIGHT, WIDTH},
 };

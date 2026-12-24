@@ -3,7 +3,7 @@
 //! They are of Cantarell, Copyright 2009-2016 The Cantarell Authors, under the SIL Open
 //! Font License 1.1 (<https://openfontlicense.org>).
 
-use crate::kit::Vec2;
+use super::kit::Vec2;
 
 pub enum Segment {
     Move(Vec2),

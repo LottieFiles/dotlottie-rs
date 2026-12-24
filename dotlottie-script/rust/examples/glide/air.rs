@@ -2,7 +2,7 @@
 
 use dotlottie_script::*;
 
-use crate::kit::synth::{note, Sounds, Take, Tone, Wave, RATE};
+use super::kit::synth::{note, Sounds, Take, Tone, Wave, RATE};
 
 const CHORDS: [[f32; 5]; 4] = [
     [-19.0, -12.0, -5.0, 0.0, 4.0],

@@ -16,7 +16,7 @@ use std::f32::consts::{PI, TAU};
 
 use dotlottie_script::*;
 
-use crate::{
+use self::{
     clinks::Clinks,
     kit::{math::middle, Color, Label, Random, Vec2},
     space::{vec3, Vec3},

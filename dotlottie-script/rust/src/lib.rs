@@ -35,6 +35,7 @@ use std::ops::Deref;
 pub mod device;
 mod inputs;
 pub mod jobs;
+mod message;
 mod path;
 mod random;
 mod sound;
@@ -48,12 +49,13 @@ pub use device::{
 pub use inputs::{
     BooleanInput, ChoiceInput, ColorInput, NumberInput, NumbersInput, TextInput, TriggerInput,
 };
+pub use message::Message;
 pub use path::Path;
 pub use random::Random;
 pub use sound::{Playback, Sound};
 #[doc(hidden)]
 pub use workers::message as answer_message;
-pub use workers::{Message, Work, Worker};
+pub use workers::{Work, Worker};
 
 /// What `script.wit` has, as it is.
 #[doc(hidden)]

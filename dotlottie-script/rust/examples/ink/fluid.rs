@@ -7,7 +7,7 @@
 
 use dotlottie_script::jobs;
 
-use crate::kit::{F32x4, Vec2};
+use super::kit::{F32x4, Vec2};
 
 /// Cells, with one all around that is the wall.
 pub const ACROSS: usize = 256;

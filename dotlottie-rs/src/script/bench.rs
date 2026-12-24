@@ -215,6 +215,11 @@ impl Bridge {
         super::FRAME_FUEL.abs_diff(self.script.vm.left())
     }
 
+    /// Seconds that the player took to do what the script asked for, since this was last asked.
+    pub fn take_took(&mut self) -> f64 {
+        self.script.vm.host(|host| std::mem::take(&mut host.took))
+    }
+
     /// What came from the script since this was last asked.
     pub fn take_counts(&mut self) -> Counts {
         self.script.take_counts()

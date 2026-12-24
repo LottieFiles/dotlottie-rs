@@ -3,7 +3,7 @@
 
 use dotlottie_script::{jobs, Picture, Size};
 
-use crate::{
+use super::{
     kit::Vec2,
     land::{Land, SEA},
 };

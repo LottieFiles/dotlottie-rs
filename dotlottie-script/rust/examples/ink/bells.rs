@@ -1,6 +1,6 @@
 //! Bells in a large room.
 
-use crate::kit::synth::{note, Sounds, Take, Tone, Wave};
+use super::kit::synth::{note, Sounds, Take, Tone, Wave};
 
 const SCALE: [f32; 5] = [0.0, 2.0, 5.0, 7.0, 9.0];
 const CHORDS: [[f32; 4]; 4] = [

@@ -4,7 +4,7 @@ use std::f32::consts::{PI, TAU};
 
 use dotlottie_script::*;
 
-use crate::{
+use super::{
     kit::{Color, Label, Vec2},
     land::SEA,
     short, Glide, Ring, RING, RINGS, TRAIL,

@@ -3,8 +3,8 @@
 
 use dotlottie_script::{jobs, Picture};
 
-use crate::kit::F32x4;
-use crate::space::{vec3, Vec3};
+use super::kit::F32x4;
+use super::space::{vec3, Vec3};
 
 pub const BALLS: usize = 16;
 const PACKS: usize = BALLS / 4;

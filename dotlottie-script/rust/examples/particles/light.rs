@@ -2,7 +2,7 @@
 
 use dotlottie_script::{jobs, Picture};
 
-use crate::{
+use super::{
     kit::Color,
     motion::{Block, LANE},
 };

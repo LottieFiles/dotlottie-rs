@@ -18,7 +18,7 @@ mod shapes;
 
 use dotlottie_script::*;
 
-use crate::{
+use self::{
     kit::{math::middle, Color, Label, Random, Vec2},
     light::Light,
     motion::{move_all, Block, Well, LANE},

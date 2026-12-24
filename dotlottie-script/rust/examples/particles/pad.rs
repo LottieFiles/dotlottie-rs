@@ -2,7 +2,7 @@
 
 use dotlottie_script::*;
 
-use crate::kit::synth::{note, Room, Sounds, Take, Tone, Wave, RATE};
+use super::kit::synth::{note, Room, Sounds, Take, Tone, Wave, RATE};
 
 /// In half tones from the A of 440.
 const CHORDS: [[f32; 4]; 4] = [

@@ -5,7 +5,7 @@ use std::f32::consts::FRAC_1_SQRT_2;
 
 use dotlottie_script::jobs;
 
-use crate::kit::Vec2;
+use super::kit::Vec2;
 
 pub const SIDE: usize = 1024;
 const MASK: usize = SIDE - 1;

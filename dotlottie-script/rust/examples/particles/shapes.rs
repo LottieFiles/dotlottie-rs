@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use dotlottie_script::*;
 
-use crate::{
+use super::{
     kit::{Random, Vec2},
     letters::{outlines, Segment},
     light::{HEIGHT, WIDTH},

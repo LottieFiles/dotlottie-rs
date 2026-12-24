@@ -1,6 +1,6 @@
 //! Marbles that meet, each with the note of its size and what it is made of.
 
-use crate::{
+use super::{
     kit::synth::{note, Sounds, Take, Tone, Wave},
     trace::{Ball, Stuff, BALLS},
 };

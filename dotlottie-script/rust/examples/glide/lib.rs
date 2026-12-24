@@ -16,7 +16,7 @@ use std::f32::consts::{PI, TAU};
 
 use dotlottie_script::*;
 
-use crate::{
+use self::{
     air::Air,
     kit::{Color, Label, Random, Vec2},
     land::{Land, Making},

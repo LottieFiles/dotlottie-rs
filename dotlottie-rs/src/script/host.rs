@@ -77,6 +77,9 @@ pub(crate) struct Host {
     scratch: [Vec<u32>; 2],
     #[cfg(feature = "script-bench")]
     pub(crate) counts: super::bench::Counts,
+    /// Seconds that doing what was on the tape took.
+    #[cfg(feature = "script-bench")]
+    pub(crate) took: f64,
 }
 
 /// Reads one call's numbers off the tape: as many as are named.
@@ -161,6 +164,8 @@ impl Host {
             scratch: Default::default(),
             #[cfg(feature = "script-bench")]
             counts: Default::default(),
+            #[cfg(feature = "script-bench")]
+            took: 0.0,
         }
     }
 
@@ -866,6 +871,9 @@ pub(crate) struct Drained {
     allow(dead_code, reason = "JavaScriptCore does not give out the memory")
 )]
 pub(crate) fn drain(host: &mut Host, memory: &mut [u8]) -> Result<Drained, Refused> {
+    #[cfg(feature = "script-bench")]
+    let start = std::time::Instant::now();
+
     struct Own<'m>(&'m [u8]);
 
     impl Memory for Own<'_> {
@@ -917,6 +925,10 @@ pub(crate) fn drain(host: &mut Host, memory: &mut [u8]) -> Result<Drained, Refus
         for (slot, id) in slots.zip(fresh) {
             *slot = id.to_le_bytes();
         }
+    }
+    #[cfg(feature = "script-bench")]
+    {
+        host.took += start.elapsed().as_secs_f64();
     }
 
     Ok(Drained {

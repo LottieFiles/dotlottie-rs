@@ -4,7 +4,9 @@
 use std::arch::wasm32::*;
 use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
-#[cfg(not(target_feature = "simd128"))]
+#[cfg(all(not(target_feature = "simd128"), target_arch = "aarch64"))]
+use neon::*;
+#[cfg(not(any(target_feature = "simd128", target_arch = "aarch64")))]
 use one_by_one::*;
 
 /// Four numbers that are added, multiplied and compared at once. Keep what
@@ -142,8 +144,72 @@ impl Neg for F32x4 {
     }
 }
 
+/// The same with those of an ARM, for a build that is no script: `benches/demos.rs` of the
+/// player measures what being one costs.
+#[cfg(all(not(target_feature = "simd128"), target_arch = "aarch64"))]
+#[allow(non_camel_case_types)]
+mod neon {
+    use std::arch::aarch64::*;
+
+    pub type v128 = float32x4_t;
+
+    macro_rules! each {
+        ($($name:ident($($of:ident),*) $does:expr;)*) => {$(
+            #[inline(always)]
+            pub fn $name($($of: v128),*) -> v128 {
+                // SAFETY: every such ARM has them.
+                unsafe { $does }
+            }
+        )*};
+    }
+
+    each! {
+        f32x4_add(a, b) vaddq_f32(a, b);
+        f32x4_sub(a, b) vsubq_f32(a, b);
+        f32x4_mul(a, b) vmulq_f32(a, b);
+        f32x4_div(a, b) vdivq_f32(a, b);
+        f32x4_pmin(a, b) vbslq_f32(vcltq_f32(b, a), b, a);
+        f32x4_pmax(a, b) vbslq_f32(vcltq_f32(a, b), b, a);
+        f32x4_abs(a) vabsq_f32(a);
+        f32x4_sqrt(a) vsqrtq_f32(a);
+        f32x4_floor(a) vrndmq_f32(a);
+        f32x4_neg(a) vnegq_f32(a);
+        f32x4_lt(a, b) vreinterpretq_f32_u32(vcltq_f32(a, b));
+        f32x4_gt(a, b) vreinterpretq_f32_u32(vcgtq_f32(a, b));
+        v128_bitselect(yes, no, mask) vbslq_f32(vreinterpretq_u32_f32(mask), yes, no);
+    }
+
+    #[inline(always)]
+    pub fn f32x4(a: f32, b: f32, c: f32, d: f32) -> v128 {
+        let all = [a, b, c, d];
+        // SAFETY: there are four.
+        unsafe { vld1q_f32(all.as_ptr()) }
+    }
+
+    #[inline(always)]
+    pub fn f32x4_splat(all: f32) -> v128 {
+        // SAFETY: as above.
+        unsafe { vdupq_n_f32(all) }
+    }
+
+    #[inline(always)]
+    pub fn f32x4_extract_lane<const NTH: usize>(all: v128) -> f32 {
+        let mut each = [0.0; 4];
+        // SAFETY: a vector is four numbers.
+        unsafe { vst1q_f32(each.as_mut_ptr(), all) };
+
+        each[NTH]
+    }
+
+    #[inline(always)]
+    pub fn v128_any_true(mask: v128) -> bool {
+        // SAFETY: as above.
+        unsafe { vmaxvq_u32(vreinterpretq_u32_f32(mask)) != 0 }
+    }
+}
+
 /// What stands in for the instructions in a build that has none. It comes to the same.
-#[cfg(not(target_feature = "simd128"))]
+#[cfg(not(any(target_feature = "simd128", target_arch = "aarch64")))]
 #[allow(non_camel_case_types)]
 mod one_by_one {
     pub type v128 = [f32; 4];

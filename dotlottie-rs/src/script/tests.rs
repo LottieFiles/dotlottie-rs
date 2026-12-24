@@ -719,22 +719,29 @@ fn the_contract_is_the_wit() {
     let mut resolve = Resolve::default();
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/wit");
     let (package, _) = resolve.push_dir(path).unwrap();
-    let world = resolve
-        .select_world(&[package], Some("script-with-jobs-and-workers"))
-        .unwrap();
+    // What there is to import is in more than one: see the end of the `.wit`.
+    let worlds = ["script", "with-jobs", "with-workers"]
+        .map(|name| resolve.select_world(&[package], Some(name)).unwrap());
     let num = |ty: &WasmType| match ty {
         WasmType::I32 | WasmType::Pointer | WasmType::Length => Num::I32,
         WasmType::F32 => Num::F32,
         _ => panic!("a number that is not an i32 or an f32"),
     };
+    let mut interfaces: Vec<_> = worlds
+        .iter()
+        .flat_map(|world| resolve.worlds[*world].imports.values())
+        .filter_map(|item| match item {
+            WorldItem::Interface { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    interfaces.sort_unstable();
+    interfaces.dedup();
     let mut found = 0;
-    for item in resolve.worlds[world].imports.values() {
-        let WorldItem::Interface { id, .. } = item else {
-            continue;
-        };
-        let interface = &resolve.interfaces[*id];
+    for id in interfaces {
+        let interface = &resolve.interfaces[id];
         for function in interface.functions.values() {
-            let signature = resolve.wasm_signature(world, AbiVariant::GuestImport, function);
+            let signature = resolve.wasm_signature(worlds[0], AbiVariant::GuestImport, function);
             let params: Vec<_> = signature.params.iter().map(num).collect();
             assert!(
                 params.len() <= 8 && signature.results.len() <= 1,
@@ -744,7 +751,9 @@ fn the_contract_is_the_wit() {
             let listed = FUNCTIONS.iter().find(|listed: &&Function| {
                 Some(listed.interface) == interface.name.as_deref() && listed.name == function.name
             });
-            let Some(listed) = listed else { continue };
+            // A script that calls what the player does not have is refused, so the `.wit` may
+            // not have it either.
+            let listed = listed.unwrap_or_else(|| panic!("{} is not there", function.name));
             found += 1;
             let flat = listed.params.iter().flat_map(|param| param.flat());
             assert!(flat.eq(&params), "{}", function.name);

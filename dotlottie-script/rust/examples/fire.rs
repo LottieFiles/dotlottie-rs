@@ -82,7 +82,7 @@ fn evenly(gradient: Gradient, colors: &[Rgba]) -> Gradient {
 
 impl Script for Fire {
     fn init(stage: Size) -> Self {
-        let night = Gradient::linear(0.0, 0.0, 0.0, stage.height);
+        let night = Gradient::linear(Point::new(0.0, 0.0), Point::new(0.0, stage.height));
         let back = Shape::new();
         back.rect(0.0, 0.0, stage.width, stage.height, 0.0)
             .fill_gradient(&evenly(night, &[0x0D0B_14FF, 0x2A12_18FF]));
@@ -98,7 +98,7 @@ impl Script for Fire {
 
         // Light on the ground and in the air. Both flicker.
         let glow = Shape::new();
-        let light = Gradient::radial(0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
+        let light = Gradient::radial(Point::new(0.0, 0.0), 1.0, Point::new(0.0, 0.0), 0.0);
         glow.ellipse(0.0, 0.0, 1.0, 1.0)
             .fill_gradient(&evenly(light, &[0xFF6A_1C8C, 0xE03C_0C38, 0xC020_0000]));
         glow.set_position(WIDTH / 2.0, GROUND - 110.0);
@@ -109,7 +109,12 @@ impl Script for Fire {
         world.add(&haze);
 
         // The outer flame is drawn twice: once out of focus, as its own light.
-        let down = |colors: &[Rgba]| evenly(Gradient::linear(0.0, 90.0, 0.0, GROUND), colors);
+        let down = |colors: &[Rgba]| {
+            evenly(
+                Gradient::linear(Point::new(0.0, 90.0), Point::new(0.0, GROUND)),
+                colors,
+            )
+        };
         let flames = [
             (0.42, &[0xB128_06FF, 0xE84A_0AFF, 0xFF6F_12FF][..], true),
             (1.3, &[0xF07A_10FF, 0xFFA4_20FF, 0xFFC2_38FF][..], false),

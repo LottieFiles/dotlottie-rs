@@ -5,7 +5,7 @@ use std::cell::Cell;
 use crate::raw::dotlottie::script::device;
 use crate::{Point, Rect};
 
-pub use device::Event;
+pub use device::{Event, Modifiers};
 
 // What an `Event` is of.
 pub const POINTER_MOVE: u8 = 1;
@@ -21,14 +21,6 @@ pub const KEY_UP: u8 = 8;
 pub const TEXT: u8 = 9;
 /// The app lost the focus: nothing is held any more.
 pub const BLUR: u8 = 10;
-
-// The bits of what an `Event` has as `modifiers`.
-pub const SHIFT: u8 = 1;
-pub const CONTROL: u8 = 2;
-pub const ALT: u8 = 4;
-pub const META: u8 = 8;
-/// The key was down already, and is held.
-pub const REPEAT: u8 = 16;
 
 /// All that happened since the last `update`, the oldest first. It can be gone through
 /// more than once.
@@ -236,10 +228,7 @@ impl Held {
             self.first.set(nth);
         }
         let mut pointer = cell.get();
-        pointer.position = Point {
-            x: event.x,
-            y: event.y,
-        };
+        pointer.position = event.position;
         pointer.over = true;
         match event.kind {
             // Only the left button: the others are for who asks for events.
@@ -268,13 +257,11 @@ mod tests {
     fn event(kind: u8, pointer: u16, code: u32) -> Event {
         Event {
             kind,
-            modifiers: 0,
+            modifiers: Modifiers::empty(),
             pointer,
             code,
-            x: 1.0,
-            y: 2.0,
-            dx: 0.0,
-            dy: 0.0,
+            position: Point { x: 1.0, y: 2.0 },
+            movement: Point { x: 0.0, y: 0.0 },
             pressure: 0.0,
             age: 0.0,
         }

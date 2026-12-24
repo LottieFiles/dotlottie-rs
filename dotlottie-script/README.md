@@ -103,7 +103,7 @@ And each event as it came, with where it was and how long ago:
 ```rust
 for event in device::events() {
     if event.kind == POINTER_MOVE {
-        self.line.line_to(event.x, event.y);
+        self.line.line_to(event.position.x, event.position.y);
     }
 }
 ```

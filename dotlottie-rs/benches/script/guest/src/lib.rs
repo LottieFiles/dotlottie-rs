@@ -11,7 +11,7 @@ use dotlottie::script::{
     paint::{Gradient, Spread},
     scene::{self, Blend, Kind, Mask, Node},
     shape::{self, Cap, FillRule, Join},
-    types::{Affine, Point, Size},
+    types::{Affine, Point, Rect, Size},
 };
 use dotlottie_script::{NumberInput, NumbersInput};
 use exports::dotlottie::script::lifecycle::Guest;
@@ -20,6 +20,23 @@ mod others;
 mod particles;
 use others::{Other, OTHERS};
 use particles::Particles;
+
+const fn point(x: f32, y: f32) -> Point {
+    Point { x, y }
+}
+
+const fn size(width: f32, height: f32) -> Size {
+    Size { width, height }
+}
+
+const fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
 
 enum Scene {
     /// Moves every node, by its position.
@@ -211,7 +228,7 @@ const OFFSETS: [f32; 3] = [0.0, 0.5, 1.0];
 const COLORS: [u32; 3] = [0xFF00_00FF, 0x3366_CCFF, 0x0000_FFFF];
 
 fn gradient(color: u32) -> Gradient {
-    let gradient = Gradient::linear(0.0, 0.0, 6.0, 6.0);
+    let gradient = Gradient::linear(point(0.0, 0.0), point(6.0, 6.0));
     gradient.set_stops(&OFFSETS, &[0xFF00_00FF, color, 0x0000_FFFF]);
     gradient
 }
@@ -224,24 +241,24 @@ impl Each {
         match self {
             Self::Outline => {
                 shape::clear(node);
-                shape::move_to(node, 0.0, 0.0);
+                shape::move_to(node, point(0.0, 0.0));
                 for [x, y] in [[3.0, 1.0], [w, 0.0], [w, 3.0], [w, w], [3.0, w], [0.0, w]] {
-                    shape::line_to(node, x, y);
+                    shape::line_to(node, point(x, y));
                 }
                 shape::close(node);
             }
             Self::Curve => {
                 shape::clear(node);
-                shape::move_to(node, 3.0, 0.0);
-                shape::cubic_to(node, 5.0, 0.0, w, 1.0, w, 3.0);
-                shape::cubic_to(node, w, 5.0, 5.0, w, 3.0, w);
-                shape::cubic_to(node, 1.0, w, 0.0, 5.0, 0.0, 3.0);
-                shape::cubic_to(node, 0.0, 1.0, 1.0, 0.0, 3.0, 0.0);
+                shape::move_to(node, point(3.0, 0.0));
+                shape::cubic_to(node, point(5.0, 0.0), point(w, 1.0), point(w, 3.0));
+                shape::cubic_to(node, point(w, 5.0), point(5.0, w), point(3.0, w));
+                shape::cubic_to(node, point(1.0, w), point(0.0, 5.0), point(0.0, 3.0));
+                shape::cubic_to(node, point(0.0, 1.0), point(1.0, 0.0), point(3.0, 0.0));
                 shape::close(node);
             }
             Self::Ellipse => {
                 shape::clear(node);
-                shape::ellipse(node, 3.0, 3.0, w, 3.0);
+                shape::ellipse(node, point(3.0, 3.0), w, 3.0);
             }
             Self::Stroke => shape::stroke(node, w, 0x3366_CCFF),
             Self::StrokeStyle => {
@@ -270,25 +287,25 @@ impl Each {
             }
             Self::Gradient => shape::fill_gradient(node, &gradient(0x3366_CCFF)),
             Self::Radial => {
-                let gradient = Gradient::radial(3.0, 3.0, w, 3.0, 3.0, 0.0);
+                let gradient = Gradient::radial(point(3.0, 3.0), w, point(3.0, 3.0), 0.0);
                 gradient.set_stops(&OFFSETS, &COLORS);
                 shape::fill_gradient(node, &gradient);
             }
             Self::Conic => {
-                let gradient = Gradient::conic(3.0, 3.0, w);
+                let gradient = Gradient::conic(point(3.0, 3.0), w);
                 gradient.set_stops(&OFFSETS, &COLORS);
                 shape::fill_gradient(node, &gradient);
             }
             Self::Rotation => node.set_rotation(w),
             Self::Scale => node.set_scale(w, 1.0),
-            Self::Pivot => node.set_pivot(w, 3.0),
+            Self::Pivot => node.set_pivot(point(w, 3.0)),
             Self::Opacity => node.set_opacity(if is_odd { 0.5 } else { 0.75 }),
             Self::Visible => node.set_visible(is_odd),
             Self::Blend => node.set_blend(if is_odd { Blend::Screen } else { Blend::Add }),
             // Rounded, as no two players have the last bit of a sine alike.
             Self::Bounds => {
                 let at = node.bounds().expect("it has a path");
-                node.set_pivot(at.x.round(), at.width.round());
+                node.set_pivot(point(at.x.round(), at.width.round()));
             }
             Self::Contains => node.set_visible(node.contains(Point { x: w, y: 3.0 })),
             Self::GradientTransform => {
@@ -305,7 +322,7 @@ fn pick(nodes: &[Node], frame: u32) {
     let x = (frame % 100) as f32 * 8.0 + 3.0;
     let found = scene::pick(Point { x, y: 3.0 });
     if let Some(last) = nodes.last() {
-        last.set_position(found as f32, 800.0);
+        last.set_position(point(found as f32, 800.0));
     }
 }
 
@@ -332,9 +349,9 @@ fn squares(count: usize) -> Vec<Node> {
     (0..count)
         .map(|nth| {
             let node = Node::new(Kind::Shape);
-            shape::rect(&node, 0.0, 0.0, 6.0, 6.0, 0.0);
+            shape::rect(&node, rect(0.0, 0.0, 6.0, 6.0), 0.0);
             shape::fill(&node, 0x3366_CCFF ^ (nth as u32).wrapping_mul(0x9E37_7900));
-            node.set_position((nth % 100) as f32 * 8.0, (nth / 100) as f32 * 8.0);
+            node.set_position(point((nth % 100) as f32 * 8.0, (nth / 100) as f32 * 8.0));
             root.add(&node);
             node
         })
@@ -408,7 +425,7 @@ fn lines() -> Vec<Node> {
     for (nth, line) in lines.iter().enumerate() {
         shape::clear(line);
         shape::stroke(line, 1.0, 0x3366_CCFF);
-        line.set_position(50.0, nth as f32 * 75.0);
+        line.set_position(point(50.0, nth as f32 * 75.0));
     }
     lines
 }
@@ -527,10 +544,10 @@ impl Guest for Script {
             match &mut state.scene {
                 Scene::Move(nodes) | Scene::Scattered(nodes) => {
                     for (nth, node) in nodes.iter().enumerate() {
-                        node.set_position(
+                        node.set_position(point(
                             (nth % 100) as f32 * 8.0 + time,
                             (nth / 100) as f32 * 8.0 + time,
-                        );
+                        ));
                     }
                 }
                 Scene::Sdk(shapes) => {
@@ -555,7 +572,10 @@ impl Guest for Script {
                 }
                 Scene::Still(nodes) => {
                     for (nth, node) in nodes.iter().enumerate() {
-                        node.set_position((nth % 100) as f32 * 8.0, (nth / 100) as f32 * 8.0);
+                        node.set_position(point(
+                            (nth % 100) as f32 * 8.0,
+                            (nth / 100) as f32 * 8.0,
+                        ));
                     }
                 }
                 Scene::Churn(count) => {
@@ -577,7 +597,7 @@ impl Guest for Script {
                 Scene::Rect(nodes) => {
                     for node in nodes.iter() {
                         shape::clear(node);
-                        shape::rect(node, 0.0, 0.0, 6.0 + time % 1.0, 6.0, 0.0);
+                        shape::rect(node, rect(0.0, 0.0, 6.0 + time % 1.0, 6.0), 0.0);
                         shape::fill(node, 0x3366_CCFF);
                     }
                 }
@@ -588,16 +608,17 @@ impl Guest for Script {
                         let Some(event) = device::event_at(nth) else {
                             break;
                         };
-                        last = Some([event.x, event.y]);
+                        last = Some([event.position.x, event.position.y]);
                     }
                     if let Some([x, y]) = last {
-                        node.set_position(x, y);
+                        node.set_position(point(x, y));
                     }
                 }
                 Scene::EventAt(count) => {
                     let mut sum = 0.0;
                     for _ in 0..*count {
-                        sum += device::event_at(std::hint::black_box(0)).map_or(0.0, |of| of.x);
+                        sum += device::event_at(std::hint::black_box(0))
+                            .map_or(0.0, |of| of.position.x);
                     }
                     std::hint::black_box(sum);
                 }
@@ -641,7 +662,7 @@ impl Guest for Script {
                 }
                 Scene::Dashboard(nodes) => {
                     for (nth, (number, node)) in nodes.iter().enumerate() {
-                        node.set_position(nth as f32, number.get());
+                        node.set_position(point(nth as f32, number.get()));
                     }
                 }
                 Scene::Charts(lists, verbs, points) => {
@@ -662,7 +683,7 @@ impl Guest for Script {
                     let at = pointer();
                     let right = f32::from(u8::from(key_down(Key::Right)));
                     if at.down {
-                        node.set_position(at.position.x + right, at.position.y);
+                        node.set_position(point(at.position.x + right, at.position.y));
                     }
                 }
                 Scene::Endless => loop {
@@ -687,7 +708,7 @@ impl Guest for Script {
                     unsafe { std::ptr::read_volatile(0xffff_fff0_usize as *const u32) };
                 }
                 Scene::Refused(node) => {
-                    node.set_position(f32::NAN, 0.0);
+                    node.set_position(point(f32::NAN, 0.0));
                     loop {
                         shape::set_path(node, &[], &[]);
                     }
@@ -740,7 +761,7 @@ impl Guest for Script {
                     particles.step(delta);
                     for (nth, node) in nodes.iter().enumerate() {
                         let [x, y] = particles.at(nth);
-                        node.set_position(x, y);
+                        node.set_position(point(x, y));
                     }
                 }
             }

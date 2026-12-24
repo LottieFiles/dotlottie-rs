@@ -98,7 +98,7 @@ impl Script for Light {
             }
         }
         let pool = Shape::new();
-        let shine = Gradient::radial(0.0, 0.0, REACH, 0.0, 0.0, 0.0);
+        let shine = Gradient::radial(Point::new(0.0, 0.0), REACH, Point::new(0.0, 0.0), 0.0);
         shine.set_stops(
             &[0.0, 0.2, 0.5, 0.8, 1.0],
             &[
@@ -193,7 +193,7 @@ impl Script for Light {
         // The lamp, its glow over all, and what flies about it.
         let lamp = Group::new();
         let glow = Shape::new();
-        let warmth = Gradient::radial(0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
+        let warmth = Gradient::radial(Point::new(0.0, 0.0), 1.0, Point::new(0.0, 0.0), 0.0);
         warmth.set_stops(&[0.0, 0.25, 1.0], &[0xFFD0_7090, 0xFF9A_3C38, 0xFF70_2000]);
         glow.ellipse(0.0, 0.0, 1.0, 1.0).fill_gradient(&warmth);
         let flame = Shape::new();

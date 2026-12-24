@@ -139,13 +139,17 @@ fn an_event_is_laid_out_as_the_wit_has_it() {
             ("modifiers", offset_of!(InputEvent, modifiers)),
             ("pointer", offset_of!(InputEvent, pointer)),
             ("code", offset_of!(InputEvent, code)),
-            ("x", offset_of!(InputEvent, x)),
-            ("y", offset_of!(InputEvent, y)),
-            ("dx", offset_of!(InputEvent, dx)),
-            ("dy", offset_of!(InputEvent, dy)),
+            ("position", offset_of!(InputEvent, x)),
+            ("movement", offset_of!(InputEvent, dx)),
             ("pressure", offset_of!(InputEvent, pressure)),
             ("age", offset_of!(InputEvent, age)),
         ]
+    );
+    // Of two numbers next to each other, x and then y, as those are here.
+    let ends = [offset_of!(InputEvent, y), offset_of!(InputEvent, dy)];
+    assert_eq!(
+        ends,
+        [offset_of!(InputEvent, x), offset_of!(InputEvent, dx)].map(|x| x + 4)
     );
     let size = sizes.size(&Type::Id(id)).size_wasm32();
     assert_eq!(size, mailbox::EVENT_LEN as usize);

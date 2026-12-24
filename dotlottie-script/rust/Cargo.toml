@@ -8,7 +8,7 @@ description = "Scripts for dotLottie, in Rust"
 publish = false
 
 [dependencies]
-wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc"] }
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc", "bitflags"] }
 
 [[example]]
 name = "fire"

@@ -107,7 +107,7 @@ fn wood(random: &mut Random, is_frame: bool) -> Rgba {
 impl Script for Explosion {
     fn init(stage: Size) -> Self {
         let mut random = Random::new(11);
-        let sky = Gradient::linear(0.0, 0.0, 0.0, stage.height);
+        let sky = Gradient::linear(Point::new(0.0, 0.0), Point::new(0.0, stage.height));
         sky.set_stops(&[0.0, 1.0], &[0xF3E3_C8FF, 0xE2C6_9AFF]);
         let back = Shape::new();
         back.rect(0.0, 0.0, stage.width, stage.height, 0.0)
@@ -135,7 +135,7 @@ impl Script for Explosion {
 
         let bomb = Group::new();
         let ball = Shape::new();
-        let shine = Gradient::radial(-7.0, -8.0, 26.0, -7.0, -8.0, 0.0);
+        let shine = Gradient::radial(Point::new(-7.0, -8.0), 26.0, Point::new(-7.0, -8.0), 0.0);
         shine.set_stops(&[0.0, 0.35, 1.0], &[0x8C8C_A8FF, 0x3A3A_4EFF, 0x1B1B_28FF]);
         ball.ellipse(0.0, 0.0, 22.0, 22.0).fill_gradient(&shine);
         let cap = Shape::new();
@@ -214,7 +214,7 @@ impl Script for Explosion {
         let ring = Shape::new();
         light.add(&ring);
         let flash = Shape::new();
-        let glare = Gradient::radial(0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
+        let glare = Gradient::radial(Point::new(0.0, 0.0), 1.0, Point::new(0.0, 0.0), 0.0);
         glare.set_stops(
             &[0.0, 0.3, 0.65, 1.0],
             &[0xFFFF_F0FF, 0xFFE0_80E0, 0xFF90_3060, 0xFF60_1000],

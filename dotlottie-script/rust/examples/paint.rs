@@ -47,10 +47,10 @@ impl Paint {
     }
 
     fn start(&mut self, event: &Event) {
-        let at = [event.x, event.y];
+        let at = [event.position.x, event.position.y];
         let shape = self.shape(at);
         // A dot, if it does not move.
-        shape.line_to(event.x + 0.01, event.y);
+        shape.line_to(event.position.x + 0.01, event.position.y);
         self.strokes[usize::from(event.pointer)] = Some(Stroke {
             shape,
             at,
@@ -66,8 +66,8 @@ impl Paint {
         if stroke.steps == STEPS {
             (stroke.shape, stroke.steps) = (self.shape(stroke.at), 0);
         }
-        stroke.shape.line_to(event.x, event.y);
-        stroke.at = [event.x, event.y];
+        stroke.shape.line_to(event.position.x, event.position.y);
+        stroke.at = [event.position.x, event.position.y];
         stroke.steps += 1;
         self.strokes[nth] = Some(stroke);
     }
@@ -109,7 +109,7 @@ impl Script for Paint {
                     self.strokes[usize::from(event.pointer)] = None;
                 }
                 BLUR => self.strokes = [const { None }; POINTERS],
-                WHEEL => self.thicken(event.dy * -0.002),
+                WHEEL => self.thicken(event.movement.y * -0.002),
                 _ => {}
             }
         }

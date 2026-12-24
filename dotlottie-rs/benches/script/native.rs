@@ -72,6 +72,12 @@ pub struct Point {
     pub y: f32,
 }
 
+impl Point {
+    pub const fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Rect;
 
@@ -372,16 +378,24 @@ pub mod raw {
             pub mod device {
                 use std::cell::RefCell;
 
+                /// None are held.
+                #[derive(Clone, Copy)]
+                pub struct Modifiers;
+
+                impl Modifiers {
+                    pub const fn empty() -> Self {
+                        Self
+                    }
+                }
+
                 #[derive(Clone, Copy)]
                 pub struct Event {
                     pub kind: u8,
-                    pub modifiers: u8,
+                    pub modifiers: Modifiers,
                     pub pointer: u16,
                     pub code: u32,
-                    pub x: f32,
-                    pub y: f32,
-                    pub dx: f32,
-                    pub dy: f32,
+                    pub position: crate::Point,
+                    pub movement: crate::Point,
                     pub pressure: f32,
                     pub age: f32,
                 }
@@ -735,15 +749,15 @@ impl Shape {
 pub struct Gradient(Tvg_Gradient);
 
 impl Gradient {
-    pub fn linear(x1: f32, y1: f32, x2: f32, y2: f32) -> Self {
+    pub fn linear(start: Point, end: Point) -> Self {
         let gradient = unsafe { tvg_linear_gradient_new() };
-        unsafe { tvg_linear_gradient_set(gradient, x1, y1, x2, y2) };
+        unsafe { tvg_linear_gradient_set(gradient, start.x, start.y, end.x, end.y) };
         Self(gradient)
     }
 
-    pub fn radial(cx: f32, cy: f32, r: f32, fx: f32, fy: f32, fr: f32) -> Self {
+    pub fn radial(center: Point, r: f32, focal: Point, fr: f32) -> Self {
         let gradient = unsafe { tvg_radial_gradient_new() };
-        unsafe { tvg_radial_gradient_set(gradient, cx, cy, r, fx, fy, fr) };
+        unsafe { tvg_radial_gradient_set(gradient, center.x, center.y, r, focal.x, focal.y, fr) };
         Self(gradient)
     }
 
@@ -784,13 +798,11 @@ pub trait Drawn {
         raw::dotlottie::script::device::EVENTS.with_borrow_mut(|events| {
             let event = |kind| device::Event {
                 kind,
-                modifiers: 0,
+                modifiers: device::Modifiers::empty(),
                 pointer: 0,
                 code,
-                x: 0.0,
-                y: 0.0,
-                dx: 0.0,
-                dy: 0.0,
+                position: Point { x: 0.0, y: 0.0 },
+                movement: Point { x: 0.0, y: 0.0 },
                 pressure: 0.0,
                 age: 0.0,
             };

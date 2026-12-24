@@ -1,21 +1,113 @@
+/// A script is a WebAssembly module inside a .lottie file. It draws, plays animations and
+/// sounds, and reacts to the pointer, the keys and data from the app. This file is all that is
+/// needed to write one, in any language that compiles to WebAssembly.
+///
+/// # Example
+///
+/// A ring that fills up to the input `progress`, from 0 to 1. In Rust, with `wit-bindgen` 0.64
+/// and `crate-type = ["cdylib"]`, built for the target `wasm32-unknown-unknown`:
+///
+/// ```rust
+/// wit_bindgen::generate!({ path: "script.wit", world: "script" });
+/// use dotlottie::script::{inputs, scene, shape, types::{Point, Size}};
+/// use std::cell::RefCell;
+///
+/// struct Ring { arc: scene::Node, progress: Option<u32>, shown: f32 }
+/// thread_local!(static RING: RefCell<Option<Ring>> = const { RefCell::new(None) });
+///
+/// struct Script;
+/// impl exports::dotlottie::script::lifecycle::Guest for Script {
+///     fn init(stage: Size) {
+///         let arc = scene::Node::new(scene::Kind::Shape);
+///         shape::ellipse(&arc, Point { x: 0.0, y: 0.0 }, 100.0, 100.0);
+///         shape::stroke(&arc, 20.0, 0x00C2A8FF);
+///         arc.set_position(Point { x: stage.width / 2.0, y: stage.height / 2.0 });
+///         scene::root().add(&arc); // Without this it is never drawn.
+///         let progress = inputs::find("progress", inputs::Kind::Number);
+///         RING.set(Some(Ring { arc, progress, shown: 0.0 }));
+///     }
+///
+///     fn update(delta: f32) {
+///         RING.with_borrow_mut(|ring| {
+///             let ring = ring.as_mut().unwrap();
+///             let target = ring.progress.map_or(1.0, inputs::number);
+///             ring.shown += (target - ring.shown) * (1.0 - (-6.0 * delta).exp());
+///             shape::set_trim(&ring.arc, 0.0, ring.shown, true);
+///         });
+///     }
+/// }
+/// export!(Script);
+/// ```
+///
+/// # The .lottie
+///
+/// A ZIP with `manifest.json`, scripts in `w/`, animations in `a/`, images in `i/`, fonts in
+/// `f/` and sounds in `u/`. The example is `w/ring.wasm`, with this manifest:
+///
+/// ```json
+/// {
+///   "version": "2",
+///   "animations": [],
+///   "scripts": [{ "id": "ring", "width": 400, "height": 400,
+///                 "inputs": [{ "id": "progress", "type": "number", "value": 0.5 }] }],
+///   "initial": { "script": "ring" }
+/// }
+/// ```
+///
+/// `width` and `height` are the stage. An input has an `id` and a `type`, which is a kind of
+/// `inputs`, and may have a `value` to start with. It may be `readonly`, if only the script
+/// sets it. A `choice` has `options`, each with a `value` and a `name`.
+///
+/// # The module
+///
+/// - A core module, not a component.
+/// - It exports `memory`, `dotlottie:script/lifecycle@0.1.0#init` and
+///   `dotlottie:script/lifecycle@0.1.0#update`. If it exports `_initialize`, that is called first.
+/// - It exports `cabi_realloc`, as the Component Model has it, if it uses `inputs.text`,
+///   `inputs.numbers` or workers. Binding generators add it.
+/// - It imports only what is in this file. There is no WASI, and one unknown import has the
+///   script refused. Leave out imports that are not used.
+/// - It has one memory. SIMD and bulk memory are allowed. Threads, relaxed SIMD, tail calls,
+///   exceptions and garbage collection are not. A device without SIMD refuses a module that has
+///   it.
+///
+/// # Rules
+///
+/// Units: angles are in radians and clockwise, as y points down. Times are in seconds.
+///
+/// Errors: a script that breaks a rule given here is stopped, and the app is told why. The
+/// animation under it plays on. These always stop it:
+/// - a number that is not finite;
+/// - a position, pivot, scale or matrix number beyond 1,000,000 or -1,000,000;
+/// - a path point, width, font size or other size beyond 100,000 or -100,000;
+/// - a call for one kind of node, such as those of `shape`, with a node of another kind;
+/// - a name longer than 1,024 bytes, or a text or name that is not UTF-8.
+///
+/// Limits: a script may have about 131,000 nodes, gradients, sounds, playbacks and workers at
+/// once, and 65,536 each of texts, pictures, animations and gradients. Its memory may be
+/// 256 MiB, and its module 16 MiB.
+///
+/// Time: how long a script computes is not limited, unless the app sets a limit. What it has
+/// the player do is: 2^27 steps a frame, and eight times that up to the end of `init`. Steps
+/// are counted the same on every device. A pixel that is decoded takes 4, one that is handed
+/// over 1, and a byte of text that is laid out 64.
 package dotlottie:script@0.1.0;
 
-// Angles are in radians and clockwise, as y points down. A number that is not
-// finite stops the script, and so does one that is too large: the place of a node
-// and the numbers of its matrix go to 1,000,000 either way, and a point or a width
-// of a shape to 100,000. A script is also stopped if it has the player do more in one
-// frame than there is time for.
-
 interface types {
-  type rgba = u32;                              // 0xRRGGBBAA
-  record point  { x: f32, y: f32 }
-  record size   { width: f32, height: f32 }
-  record rect   { x: f32, y: f32, width: f32, height: f32 }
+  /// A color as 0xRRGGBBAA. The channels are not multiplied by the alpha.
+  type rgba = u32;
+  record point { x: f32, y: f32 }
+  record size { width: f32, height: f32 }
+  record rect { x: f32, y: f32, width: f32, height: f32 }
+  /// Takes x to `a * x + c * y + tx`, and y to `b * x + d * y + ty`.
   record affine { a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32 }
 }
 
+/// The tree of nodes that is drawn.
 interface scene {
   use types.{point, rect, affine};
+
+  /// What a node is. It stays that. Only a group has children.
   enum kind { group, shape, text, picture, animation }
   enum blend { normal, multiply, screen, overlay, darken, lighten, color-dodge,
                color-burn, hard-light, soft-light, difference, exclusion, hue,
@@ -23,379 +115,536 @@ interface scene {
   enum mask { alpha, inverse-alpha, luma, inverse-luma, add, subtract,
               intersect, difference, lighten, darken }
 
+  /// Dropping a node does not take it off the stage: it stays for as long as what it is in
+  /// does, and can no longer be changed. One that is in nothing is gone once it is dropped.
   resource node {
+    /// A new node is in nothing, so it is not drawn until it is added. It is at 0, 0, not
+    /// rotated or scaled, visible and opaque, and its blend is `normal`.
     constructor(kind: kind);
-    // Copies all that is in it too, with clips and masks. The copy is nowhere yet, and
-    // its children can only be reached through it.
+    /// Copies the node and all that is in it, with clips and masks. The copy is in nothing,
+    /// and its children can only be reached through it.
     duplicate: func() -> node;
-    id: func() -> u32;                          // matches what `pick` returns
+    /// The number that `pick` answers for this node.
+    id: func() -> u32;
 
-    // A node is in one place: under a group, or the clip or the mask of another. It is
-    // taken from where it was. Groups go 256 deep.
-    add: func(child: borrow<node>);             // over the others
-    insert-before: func(child: borrow<node>, sibling: borrow<node>); // right under it
+    /// Puts `child` in this group, over the others in it. A node is in one place at a time,
+    /// in a group or as the clip or mask of a node, and is taken from where it was.
+    ///
+    /// This must be a group. The root, or a node that this one is in, cannot be added.
+    /// Nodes go 256 deep.
+    add: func(child: borrow<node>);
+    /// Puts `child` in this group, right under `sibling`, which must be in it. Otherwise it
+    /// is as `add`.
+    insert-before: func(child: borrow<node>, sibling: borrow<node>);
+    /// Takes the node from where it is. The root cannot be taken.
     detach: func();
 
-    set-position: func(x: f32, y: f32);
+    set-position: func(position: point);
     set-rotation: func(radians: f32);
+    /// 1 is the size as it is, and less than 0 mirrors.
     set-scale: func(x: f32, y: f32);
-    set-pivot: func(x: f32, y: f32);            // what it rotates and scales about
-    // Replaces the four above. The first of those set after it replaces all of it.
-    set-transform: func(m: affine);
+    /// The point of the node that it rotates and scales about.
+    set-pivot: func(pivot: point);
+    /// Places the node by a matrix, in place of position, rotation, scale and pivot. Setting
+    /// any of those four later drops the matrix, and the other three are as in a new node.
+    set-transform: func(matrix: affine);
 
-    set-opacity: func(opacity: f32);            // 0 to 1, or the nearer of the two
+    /// From 0 to 1. Values outside are clamped.
+    set-opacity: func(opacity: f32);
     set-visible: func(visible: bool);
     set-blend: func(blend: blend);
-    // What covers a node is where the node's siblings are, and stays there as the node
-    // moves. A clip is the stroke of its shape if that has a width, or else the fill,
-    // whatever their colours.
+    /// Shows only what is inside `shape`, which must be a shape, or all with none. The clip
+    /// is placed as the siblings of this node are, and stays there as the node moves. It is
+    /// the stroke of the shape if that has a width, or else its fill, whatever their colors.
     set-clip: func(shape: option<borrow<node>>);
+    /// Shows this node through `source`, or as it is with none, whatever `mask` is then. The
+    /// source is placed as a clip is.
     set-mask: func(source: option<borrow<node>>, mask: mask);
 
-    // On the stage, by what was set so far, drawn or not. A shape is there with its
-    // stroke, but dashes and trims are not looked at. A text, a picture and an animation
-    // are all of the box they are in. Effects are not looked at. Each of these three
-    // takes longer than a setter does, as the player has to answer.
-    //
-    // `bounds` is of all that is in it, seen or not. The tip of a mitred corner can be
-    // outside. None if it has no path.
+    // `bounds`, `contains` and `pick` go by what was set so far, drawn or not. Each takes
+    // longer than a setter, as the player has to answer.
+
+    /// The box on the stage that all in the node is in, seen or not. None if there is
+    /// nothing in it.
+    ///
+    /// Strokes count, but not dashes, trims, effects or the tips of mitred corners. A
+    /// text, a picture and an animation are all of their box.
     bounds: func() -> option<rect>;
-    // Whether a fill or stroke that has a colour is there. Clips count, and masks do not.
+    /// Whether a fill or stroke that has a color is at this point of the stage, seen or not.
+    /// Clips count. Masks, dashes, trims and effects do not. A text, a picture and an
+    /// animation are all of their box.
     contains: func(at: point) -> bool;
   }
+
+  /// The group that all that is drawn is in. It is the same one each time.
   root: func() -> node;
-  // The same of all that can be seen, from the top down: the id of the node that is
-  // there, or if the script has none of it, of the nearest group it is in that the
-  // script does have. 0 for none.
+  /// The topmost node that is seen at this point of the stage, by its `id`, found as
+  /// `contains` does. If the script has dropped that node, it is the nearest group around it
+  /// that the script still has. 0 if there is none.
   pick: func(at: point) -> u32;
 }
 
 interface paint {
-  use types.{rgba, affine};
+  use types.{rgba, point, affine};
+
+  /// What is drawn beyond the first and the last stop: their color, the gradient mirrored, or
+  /// the gradient repeated.
   enum spread { pad, reflect, repeat }
 
-  // A shape or a text takes a gradient as it is right then, in units of its own. For a
-  // change to show, give it the gradient again.
+  /// A shape or text takes a copy of a gradient as it is when it is given, in units of that
+  /// node. After changing a gradient, give it again for that to show. It must have stops by
+  /// the time it is given.
   resource gradient {
-    linear: static func(x1: f32, y1: f32, x2: f32, y2: f32) -> gradient;
-    radial: static func(cx: f32, cy: f32, r: f32, fx: f32, fy: f32, fr: f32) -> gradient;
-    conic: static func(cx: f32, cy: f32, radians: f32) -> gradient;   // starts to the right
-    set-stops: func(offsets: list<f32>, colors: list<rgba>);   // up to 16, from 0 to 1
+    linear: static func(start: point, end: point) -> gradient;
+    /// From the focal circle, where the first stop is, to the outer one.
+    radial: static func(center: point, radius: f32, focal: point, focal-radius: f32) -> gradient;
+    /// Around `center`, clockwise from `radians`, of which 0 is to the right.
+    conic: static func(center: point, radians: f32) -> gradient;
+    /// Replaces the stops: up to 16, with a color for each offset. Offsets go from 0 to 1,
+    /// none less than the one before. An offset that breaks this is clamped.
+    set-stops: func(offsets: list<f32>, colors: list<rgba>);
+    /// `pad` to start with.
     set-spread: func(spread: spread);
-    set-transform: func(m: affine);
+    set-transform: func(matrix: affine);
   }
 }
 
+/// What a shape node is: a path, with a fill and a stroke. To start with it has none of them.
+///
+/// A path has parts. Each starts with `move-to`, and may end with `close`. After that, or
+/// after `rect` or `ellipse`, which are whole parts, comes `move-to` again. Any of the others
+/// without a part to go on from stops the script.
 interface shape {
-  use types.{rgba};
+  use types.{rgba, point, rect as rectangle};
   use scene.{node};
   use paint.{gradient};
+
   enum cap { butt, round, square }
   enum join { miter, round, bevel }
   enum fill-rule { non-zero, even-odd }
 
-  // A path has parts. Each starts with `move-to` and may end with `close`, and
-  // what comes after that is another. `rect` and `ellipse` are whole parts.
-  clear: func(n: borrow<node>);                 // the path; keeps fill and stroke
-  move-to: func(n: borrow<node>, x: f32, y: f32);
-  line-to: func(n: borrow<node>, x: f32, y: f32);
-  cubic-to: func(n: borrow<node>, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32);
+  /// Removes the path. The fill and the stroke stay.
+  clear: func(n: borrow<node>);
+  move-to: func(n: borrow<node>, to: point);
+  line-to: func(n: borrow<node>, to: point);
+  /// A cubic Bézier curve, with two control points.
+  cubic-to: func(n: borrow<node>, control1: point, control2: point, to: point);
   close: func(n: borrow<node>);
-  rect: func(n: borrow<node>, x: f32, y: f32, width: f32, height: f32, radius: f32);
-  ellipse: func(n: borrow<node>, cx: f32, cy: f32, rx: f32, ry: f32);
-  // The whole path at once. A verb is 0 to close, 1 to move, 2 for a line and 3
-  // for a cubic, which take 0, 1, 1 and 3 points: x, y each.
+  /// `radius` is that of the corners. It starts at the top right corner and goes clockwise,
+  /// which is where a trim or a dash begins.
+  rect: func(n: borrow<node>, rect: rectangle, radius: f32);
+  /// It starts at the top and goes clockwise, which is where a trim or a dash begins.
+  ellipse: func(n: borrow<node>, center: point, radius-x: f32, radius-y: f32);
+  /// Replaces the path at once, which is the fastest way to set a long one.
+  ///
+  /// A verb is 0 to close, 1 to move, 2 for a line and 3 for a cubic. They take 0, 1, 1 and
+  /// 3 points, each an x and a y in `points`, which must have just as many as they take.
   set-path: func(n: borrow<node>, verbs: list<u8>, points: list<f32>);
 
+  /// Fills with a color. One with an alpha of 0 is none.
   fill: func(n: borrow<node>, color: rgba);
   fill-gradient: func(n: borrow<node>, gradient: borrow<gradient>);
+  /// `non-zero` to start with.
   set-fill-rule: func(n: borrow<node>, rule: fill-rule);
-  stroke: func(n: borrow<node>, width: f32, color: rgba);   // of no width, or less, for none
+  /// Strokes with a color. A width of 0 or less is no stroke.
+  stroke: func(n: borrow<node>, width: f32, color: rgba);
   stroke-gradient: func(n: borrow<node>, width: f32, gradient: borrow<gradient>);
-  // To start with, square, bevel and 4.
+  /// `square`, `bevel` and 4 to start with.
   set-stroke-style: func(n: borrow<node>, cap: cap, join: join, miter-limit: f32);
-  set-stroke-first: func(n: borrow<node>, first: bool);   // draw stroke under fill
-  // A dash, a gap and so on, or nothing for a whole line. More than some 65,000 of
-  // them on a shape stop the script, and fewer do if the stroke is wide.
+  /// Whether the stroke is drawn under the fill. False to start with.
+  set-stroke-first: func(n: borrow<node>, first: bool);
+  /// The lengths of a dash, a gap and so on, or an empty list for a whole line.
+  ///
+  /// More than 65,536 dashes on a shape stop the script. If the stroke is wider than 16,
+  /// each counts as many times as the width is 16.
   set-dash: func(n: borrow<node>, pattern: list<f32>, offset: f32);
-  // Draws from `begin` to `end` of the path, where 1 is all of it. It goes round:
-  // 0.75 to 1.25 is the last quarter and the first. `together` is each part by
-  // itself, all at once, and not one after the other.
+  /// Draws only from `begin` to `end` of the path, where 1 is its whole length. It goes
+  /// round: 0.75 to 1.25 is the last quarter and then the first.
+  ///
+  /// With `together` each part of the path is trimmed by itself, and without it they are
+  /// trimmed as one line, one after the other. 0, 1 and true to start with.
   set-trim: func(n: borrow<node>, begin: f32, end: f32, together: bool);
 }
 
+/// What a text node is. Its origin is the top left of the first line, or of its box if it has
+/// one. Sizes are in units of the node, and not in points.
 interface text {
   use types.{rgba, size};
   use scene.{node};
   use paint.{gradient};
+
   enum wrap { none, character, word, smart, ellipsis }
 
-  // The node is at the top left of the first line, or of its box if it has one. Sizes
-  // are in units of the node, not in points.
-  set-text: func(n: borrow<node>, text: string);          // up to 65,536 bytes
-  // By its name in the .lottie, with or without .ttf or .otf, or one that the app
-  // loaded. If there is none it is the font that is built in, as for "". To start with,
-  // that and 16.
+  /// Up to 65,536 bytes.
+  set-text: func(n: borrow<node>, text: string);
+  /// A font by its name in the .lottie, with or without .ttf or .otf, or one that the app
+  /// loaded. If there is none, or the name is empty, it is the font built into the player.
+  /// That one and a size of 16 to start with.
   set-font: func(n: borrow<node>, name: string, size: f32);
-  fill: func(n: borrow<node>, color: rgba);               // black to start with
+  /// Black to start with.
+  fill: func(n: borrow<node>, color: rgba);
   fill-gradient: func(n: borrow<node>, gradient: borrow<gradient>);
-  // Along the edge of the letters, half of it inside, over the fill. It is as wide
-  // whatever the size of the font is. It cannot be seen through: with an alpha of 0
-  // there is none, and else all of it.
+  /// A line along the edge of the letters, half of it inside, over the fill. Its width does
+  /// not change with the size of the font. It is opaque: with an alpha of 0 there is none,
+  /// and with any other all of it.
   set-outline: func(n: borrow<node>, width: f32, color: rgba);
-  set-italic: func(n: borrow<node>, shear: f32);          // 0 to 0.5
-  set-spacing: func(n: borrow<node>, letter: f32, line: f32);   // 1 as the font has it
-  set-align: func(n: borrow<node>, x: f32, y: f32);       // 0 start, 0.5 centre, 1 end
-  // What lines are broken to fit, and the text is aligned in. A side of 0 is none.
-  set-box: func(n: borrow<node>, width: f32, height: f32, wrap: wrap);
-  // These two have the text laid out, if it changed since.
+  /// How far the letters lean, from 0 to 0.5. Values outside are clamped.
+  set-italic: func(n: borrow<node>, shear: f32);
+  /// The space between letters and between lines, where 1 is as the font has it.
+  set-spacing: func(n: borrow<node>, letter: f32, line: f32);
+  /// 0 is the start, 0.5 the center and 1 the end, across and down.
+  set-align: func(n: borrow<node>, x: f32, y: f32);
+  /// The box that lines are broken to fit, and that the text is aligned in. A side of 0 is
+  /// no limit.
+  set-box: func(n: borrow<node>, size: size, wrap: wrap);
+  /// How many lines there are. This and `measure` lay the text out if it changed since.
   line-count: func(n: borrow<node>) -> u32;
-  measure: func(n: borrow<node>) -> size;       // of the ink across, and of the lines down
+  /// How wide the ink of the text is, and how high its lines are together.
+  measure: func(n: borrow<node>) -> size;
 }
 
+/// What a picture node is: an image of the .lottie, or pixels that the script made.
 interface picture {
   use types.{size};
   use scene.{node};
+
   enum filter { smooth, nearest }
 
-  // A PNG, a JPEG or a WebP of the .lottie, by its name. If there is none, or it is
-  // another kind of file, the node stays as it was and the answer is false. A file is
-  // decoded once, however many nodes show it.
+  /// Shows a PNG, JPEG or WebP by its name: one of the .lottie, or else one that the app gives
+  /// for that name, such as the photo of a user. If there is none, or it is not one of those,
+  /// the node stays as it was and the answer is false.
+  ///
+  /// A name is looked up once and decoded once, however many nodes show it, and the answer is
+  /// kept, false too. So load an image of the app's only once an input says that it is there,
+  /// and use a new name for a new image.
   load: func(n: borrow<node>, asset: string) -> bool;
-  // Red, green, blue and alpha, a byte each, row by row. The colours are not multiplied
-  // by the alpha.
+  /// Shows pixels: red, green, blue and alpha, a byte each, row by row from the top. The
+  /// colors are not multiplied by the alpha. `rgba` must have 4 * `width` * `height` bytes,
+  /// and neither side may be 0.
   set-pixels: func(n: borrow<node>, width: u32, height: u32, rgba: list<u8>);
-  // Stretches it, and any it has later. To start with, each is of its own size.
-  set-size: func(n: borrow<node>, width: f32, height: f32);
-  natural-size: func(n: borrow<node>) -> size;            // its own, 0 by 0 for none
-  set-filter: func(n: borrow<node>, filter: filter);      // how it looks when enlarged
+  /// Stretches this picture, and any that the node shows later. Until this is called, each is
+  /// of its natural size.
+  set-size: func(n: borrow<node>, size: size);
+  /// The size of the image itself, in pixels. 0 by 0 if there is none.
+  natural-size: func(n: borrow<node>) -> size;
+  /// How it looks when it is enlarged. `smooth` to start with.
+  set-filter: func(n: borrow<node>, filter: filter);
 }
 
+/// What an animation node is: one of the animations of the .lottie.
+///
+/// One that plays goes on before each `update`, by the time since the last.
 interface animation {
   use scene.{node};
+
+  /// How long the animation is, and its size.
   record info { frames: f32, seconds: f32, width: f32, height: f32 }
 
-  // One of the .lottie, by its id. It is still, at frame 0, until `play`, and has all of
-  // its frames to play. Speed and looping stay as they were. If there is none, the node
-  // stays as it was.
+  /// Shows an animation by its id. It is at frame 0 and paused, and its segment is all of it.
+  /// Speed and looping stay as they were set. If there is none the node stays as it was, and
+  /// the answer is none.
   load: func(n: borrow<node>, id: string) -> option<info>;
-  // From where it is, or from the start if it is at its end. The player has it go on
-  // before each `update`.
+  /// Plays from where it is, or from the start if it is at its end.
   play: func(n: borrow<node>);
   pause: func(n: borrow<node>);
+  /// Where it is, which can be between two frames.
   frame: func(n: borrow<node>) -> f32;
-  set-frame: func(n: borrow<node>, frame: f32);           // the nearest that it plays
-  set-speed: func(n: borrow<node>, speed: f32);           // 1; less than 0 is backwards
-  set-looping: func(n: borrow<node>, looping: bool);      // false to start with
-  set-segment: func(n: borrow<node>, begin: f32, end: f32);   // the frames that it plays
-  // It played to its end, and nothing has it play or set its frame since.
+  /// A frame outside the segment is clamped to it.
+  set-frame: func(n: borrow<node>, frame: f32);
+  /// 1 to start with. Less than 0 is backwards.
+  set-speed: func(n: borrow<node>, speed: f32);
+  /// False to start with.
+  set-looping: func(n: borrow<node>, looping: bool);
+  /// The frames that it plays, from `begin` to `end`. Those it does not have are left out.
+  set-segment: func(n: borrow<node>, begin: f32, end: f32);
+  /// Whether it played to its end, and was not played or set to a frame since. One that
+  /// loops is never complete.
   is-complete: func(n: borrow<node>) -> bool;
 }
 
-// What is done to all that a group draws, one after the other in the order of the calls,
-// and up to 8. They stay until `clear`. To change one, clear them and set all of them:
-// those that are as they were cost next to nothing.
+/// Effects on all that a group draws, which must be a group. They are done one after the
+/// other in the order of the calls, up to 8 of them, and stay until `clear`. To change one,
+/// clear them and set them all again: those that are as they were cost next to nothing.
 interface effects {
   use types.{rgba};
   use scene.{node};
+
+  /// Removes all of them.
   clear: func(n: borrow<node>);
-  // A sigma is how far it spreads, from 0 to 1,000: all of it is within three times that.
+  /// `sigma` is how far it spreads, from 0 to 1,000. All of it is within three times that.
   blur: func(n: borrow<node>, sigma: f32);
   motion-blur: func(n: borrow<node>, distance: f32, radians: f32);
-  // The angle is where it falls: 0 is to the right.
+  /// `radians` is where the shadow falls, of which 0 is to the right. `sigma` is as in `blur`.
   drop-shadow: func(n: borrow<node>, color: rgba, radians: f32, distance: f32, sigma: f32);
-  fill: func(n: borrow<node>, color: rgba);     // all of it in one colour
-  // What is black and what is white become these, and what is between is between. With
-  // an intensity of 0 all stays as it was, and with 1 nothing does. The alpha of the
-  // colours of these two is not looked at.
+  /// Draws all of it in one color.
+  fill: func(n: borrow<node>, color: rgba);
+  /// Takes black and white to these colors, and what is between to what is between them. An
+  /// intensity of 0 leaves all as it was, and 1 nothing. The alpha of the colors is ignored.
   tint: func(n: borrow<node>, black: rgba, white: rgba, intensity: f32);
-  tritone: func(n: borrow<node>, shadow: rgba, midtone: rgba, highlight: rgba, blend: f32);
+  /// As `tint`, with a color for the middle too. `intensity` is as there.
+  tritone: func(n: borrow<node>, shadow: rgba, midtone: rgba, highlight: rgba, intensity: f32);
 }
 
-// What people do. Everything since the last `update`, oldest first, is there to be read
-// until the next, as often as wanted.
+/// The pointer, the keys and the canvas.
+///
+/// Events are those since the last `update`, oldest first. They can be read until the next,
+/// as often as wanted. There are up to 254: when there are many, moves are added up so that
+/// presses are not lost. If presses alone are too many, those before are dropped, and a `blur`
+/// is there in their place.
 interface device {
-  use types.{rect};
+  use types.{point, rect};
 
-  // One thing that happened. What a kind has no use for is 0. Skip a kind that is not
-  // known: there may be more of them later.
-  //
-  //    1 pointer-move
-  //    2 pointer-down      code: 0 the left button or a finger, 1 middle, 2 right
-  //    3 pointer-up        the same
-  //    4 pointer-leave     the mouse left the canvas
-  //    5 pointer-cancel    the system took the finger over, so it was no click
-  //    6 wheel             dx, dy: how far
-  //    7 key-down          code: the key's number on the USB keyboard page, which is
-  //                        the same place on every keyboard: 4 is A, 79 is right
-  //    8 key-up            the same
-  //    9 text              code: the character that was typed
-  //   10 blur              the app lost the focus: nothing is held any more
-  record event {
-    kind: u8,
-    modifiers: u8,                              // bits: 1 shift, 2 control, 4 alt, 8 meta,
-                                                // 16 the key repeats
-    pointer: u16,                               // 0 the mouse, or a finger: from 1 to 16,
-                                                // the same until it is lifted
-    code: u32,                                  // which button, key or character
-    x: f32, y: f32,                             // where the pointer is, on the stage
-    dx: f32, dy: f32,                           // how far it moved or scrolled there
-    pressure: f32,                              // 0 to 1
-    age: f32,                                   // how many seconds before this `update`
+  flags modifiers {
+    shift,
+    control,
+    alt,
+    meta,
+    /// The key is held, and repeats.
+    repeat,
   }
-  event-at: func(index: u32) -> option<event>;  // none after the last
 
-  // The part of the stage that the canvas shows, which can be more than all of it.
+  /// One thing that happened. A field that its kind has no use for is 0.
+  record event {
+    /// What happened. A script must skip a kind that it does not know, as there may be more
+    /// of them later.
+    ///
+    /// - 1 pointer-move
+    /// - 2 pointer-down
+    /// - 3 pointer-up
+    /// - 4 pointer-leave: the mouse left the canvas
+    /// - 5 pointer-cancel: the system took the finger over, so it was no click
+    /// - 6 wheel
+    /// - 7 key-down
+    /// - 8 key-up
+    /// - 9 text: a character was typed
+    /// - 10 blur: the app lost the focus, and nothing is held any more
+    kind: u8,
+    modifiers: modifiers,
+    /// 0 is the mouse. A finger is 1 to 16, the same until it is lifted.
+    pointer: u16,
+    /// - pointer-down and -up: 0 the left button or a finger, 1 the middle, 2 the right.
+    /// - key-down and -up: the key's number on the USB keyboard page, which is the same place
+    ///   on every keyboard. 4 is A, and 79 is right.
+    /// - text: the character, as its Unicode code point.
+    code: u32,
+    /// Where the pointer is, on the stage.
+    position: point,
+    /// How far the pointer moved, or the wheel scrolled, on the stage.
+    movement: point,
+    /// From 0 to 1.
+    pressure: f32,
+    /// How many seconds before this `update` it happened.
+    age: f32,
+  }
+
+  /// The event of that number, from 0 on. None after the last.
+  event-at: func(index: u32) -> option<event>;
+  /// The part of the stage that the canvas shows, which can be more than all of it.
   viewport: func() -> rect;
 }
 
-// What the app and the script share: the `inputs` that the manifest lists for the script,
-// up to 256. An app can show them to people as controls. Both sides read and set them.
-//
-// What the app sets is there from the next `update` on, and what it set before the script
-// started is there in `init`. What the script sets it has itself at once, and the app once
-// the `init` or `update` is over. To set one to what it is already is no news to anybody.
+/// What the app and the script share: the `inputs` that the manifest lists for the script, up
+/// to 256. An app can show them to people as controls. Both sides read and set them.
+///
+/// This is how a script gets data, and how it asks the app for what it cannot do itself, such as
+/// a request to a server, a saved game or a link to open. Rows of data fit in a `text`, as JSON.
+/// Data that comes with the script, such as levels, can be in the module or be the `value` of an
+/// input.
+///
+/// What the app sets is there from the next `update` on, and what it set before the script
+/// started is there in `init`. What the script sets it can read at once, and the app is told
+/// once the `init` or `update` is over. Setting an input to what it already is tells nobody.
 interface inputs {
   use types.{rgba};
 
   enum kind { number, boolean, color, choice, text, trigger, numbers }
 
-  // Which input it is. It is the same for as long as the script runs, so look them up in
-  // `init`. Only one that `find` gave as that kind is good for the functions of a kind.
+  /// An input that `find` gave. It is the same for as long as the script runs, so look inputs
+  /// up in `init`. It is only for the functions of the kind it was found as.
   type input-id = u32;
-  find: func(id: string, kind: kind) -> option<input-id>;  // none, or of another kind
+  /// None if there is no input of that id, or it is of another kind.
+  find: func(id: string, kind: kind) -> option<input-id>;
 
-  // Whether the app set it since the last `update`. Not for what is there in `init`.
+  /// Whether the app set it since the last `update`. False in `init`.
   changed: func(of: input-id) -> bool;
 
-  // These cost no more than reading a variable, but for the last two: they are copies, so
-  // ask for one when it has `changed`.
+  // Reading costs no more than a variable does, but for `text` and `numbers`: those are
+  // copied, so ask for them when they `changed`.
+
   number: func(of: input-id) -> f32;
   boolean: func(of: input-id) -> bool;
   color: func(of: input-id) -> rgba;
-  choice: func(of: input-id) -> u32;            // the `value` of the option
+  /// The `value` of the option that is chosen.
+  choice: func(of: input-id) -> u32;
+  /// A copy.
   text: func(of: input-id) -> string;
+  /// A copy.
   numbers: func(of: input-id) -> list<f32>;
 
   set-number: func(of: input-id, value: f32);
   set-boolean: func(of: input-id, value: bool);
   set-color: func(of: input-id, value: rgba);
   set-choice: func(of: input-id, value: u32);
-  // All the texts and numbers of a script may come to 16 MiB.
+  /// All the texts and numbers of a script's inputs may come to 16 MiB.
   set-text: func(of: input-id, value: string);
+  /// These count to the same 16 MiB.
   set-numbers: func(of: input-id, value: list<f32>);
 
-  // A trigger has no value: something happens, and may do so more than once.
-  fired: func(of: input-id) -> u32;             // how often the app did since the last `update`
-  fire: func(of: input-id);                     // the app hears of it after what was set
+  /// How many times the app fired a trigger since the last `update`. A trigger has no value.
+  fired: func(of: input-id) -> u32;
+  /// Fires a trigger, which may be done more than once. The app is told of it after all that
+  /// was set.
+  fire: func(of: input-id);
 }
 
-// Sounds and music. A `sound` is what can be played, and a `playback` is one time that it
-// is played: ten coins at once are one sound and ten playbacks.
-//
-// Time goes on for a playback whether or not anybody hears it: muted, on a page that was
-// not touched yet, or in a player without sound. It stops while the script does. Dropping
-// a sound or a playback does not stop what is playing.
+/// Sounds and music. A `sound` is what can be played, and a `playback` is one time that it is
+/// played: ten coins at once are one sound and ten playbacks.
+///
+/// Time goes on for a playback whether or not anybody hears it: muted, on a page that nobody
+/// touched yet, or in a player without sound. It stops while the script does, and goes on by
+/// at most 0.25 seconds in one `update`.
 interface audio {
+  /// Dropping a sound does not stop what plays it. A script may have 1,024 of them.
   resource sound {
-    // An MP3 or a WAV of the .lottie, by its name. None if there is none, or if it is
-    // another kind of file. All that a script loads may come to twelve minutes.
+    /// An MP3 or a WAV of the .lottie, by its name. None if there is none, or if it is
+    /// another kind of file. All that a script loads may come to twelve minutes.
     load: static func(asset: string) -> option<sound>;
-    // One that the script made. Samples from -1 to 1, or the nearer of the two: left,
-    // right, left if stereo. There are 8,000 to 96,000 of them in a second, or twice as
-    // many. A script may hold some three minutes of such sounds, and what it let go
-    // counts until the player has too, which is a moment later.
+    /// A sound that the script made, of samples from -1 to 1. Values outside are clamped.
+    /// If it is stereo they are left, right, left and so on.
+    ///
+    /// `rate` is how many there are in a second for each side, from 8,000 to 96,000. A script
+    /// may hold 2^24 samples, some three minutes in stereo. What it let go of counts until the
+    /// player has too, a moment later.
     from-samples: static func(rate: u32, stereo: bool, samples: list<f32>) -> sound;
-    seconds: func() -> f32;                       // how long it is
-    // From its start, in `delay` seconds. All that is played in one `update` counts from
-    // the same moment. Up to 32 at once: then the oldest that does not loop ends.
+    /// How long it is.
+    seconds: func() -> f32;
+    /// Plays it from its start, in `delay` seconds. All that is played in one `update` counts
+    /// from the same moment.
+    ///
+    /// Up to 32 play at once. One more ends the oldest that does not loop. If all of them
+    /// loop it is not played, and is over at once.
     play: func(delay: f32) -> playback;
   }
 
-  // What is set before it starts counts from its start.
+  /// What is set before it starts counts from its start. Dropping a playback does not stop it,
+  /// and setting anything of one that is over does nothing.
   resource playback {
-    set-looping: func(looping: bool);             // false to start with
-    // These two get there evenly in so many seconds, or at once with 0. To start with,
-    // both are 1.
-    set-volume: func(volume: f32, seconds: f32);  // 0 to 1, or the nearer of the two
-    set-speed: func(speed: f32, seconds: f32);    // 0.25 to 4; 2 is an octave higher
+    /// False to start with.
+    set-looping: func(looping: bool);
+    /// Gets to a volume from 0 to 1 evenly in so many seconds, or at once with 0. Values
+    /// outside are clamped. 1 to start with.
+    set-volume: func(volume: f32, seconds: f32);
+    /// The same for a speed from 0.25 to 4, where 2 is an octave higher. 1 to start with.
+    set-speed: func(speed: f32, seconds: f32);
     pause: func();
     resume: func();
-    stop: func(seconds: f32);                     // fades out for so long, and is over
-    position: func() -> option<f32>;              // in seconds; none once it is over
+    /// Fades out for so many seconds, and is over then.
+    stop: func(seconds: f32);
+    /// Where in the sound it is, in seconds. None once it is over.
+    position: func() -> option<f32>;
   }
 }
 
+/// What every script must export.
 interface lifecycle {
   use types.{size};
+
+  /// Called once, before all else. The size of the stage stays the same: see
+  /// `device.viewport` for what of it the canvas shows.
   init: func(stage: size);
-  update: func(delta: f32);                     // each frame; seconds since the last
+  /// Called each frame, with the seconds since the last. That can be 0, and is not capped: it
+  /// may be long after the app was in the background.
+  update: func(delta: f32);
 }
 
-// Work on every core there is.
+/// Work on every core there is.
 interface jobs {
-  // Has `work.job` called with each number below `count`, up to 65,535, in no order and
-  // on any thread, and goes on once all are done. A job sees the script's memory as it
-  // is. It may write what no other job reads or writes, and call nothing of the player's,
-  // nor have the memory grow: that stops the script. Globals, but for memory, are for each
-  // job as they were here, and what a job sets them to is gone after it. It has a stack of
-  // its own, of 64 KiB, and one that needs more stops the script.
+  /// Has `work.job` called with each number below `count`, up to 65,535, in no order and on
+  /// any thread, and goes on once all are done. Where there are no threads it does them one
+  /// after the other, and the result is the same.
+  ///
+  /// A job sees the script's memory as it is. It must only write what no other job reads or
+  /// writes. Globals, but for memory, are for each job as they were here, and what a job sets
+  /// them to is gone after it.
+  ///
+  /// A job stops the script if it:
+  /// - grows the memory;
+  /// - needs more than its 64 KiB of stack;
+  /// - calls the player, but for these: `node.id`, `device.event-at`, `device.viewport`, and of
+  ///   `inputs` `changed`, `number`, `boolean`, `color`, `choice` and `fired`.
   run: func(count: u32);
 }
 
+/// Only for a script with `with-jobs`.
 interface work {
+  /// Does the job of that number: see `jobs.run`.
   job: func(index: u32);
 }
 
-// Work that takes longer than a frame. A worker is a copy of the script that has a memory of
-// its own, and is on a thread of its own as far as there are any. What is sent to it and
-// back is copied, so it works on any web page.
+/// Work that takes longer than a frame. A worker is a copy of the script that has a memory of
+/// its own, and runs beside it as far as there are threads. What is sent to it and back is
+/// copied, so it works on any web page.
 interface workers {
-  // Up to 16 of a script. It stays, with all it has in its memory, until it is dropped.
+  /// Up to 16 of a script. It stays, with all it has in its memory, until it is dropped. A
+  /// worker that fails stops the script.
   resource worker {
-    // It has what the script had before `init`, which is not called there.
+    /// It starts with the memory that the script had before `init`, which is not called there.
     constructor();
-    // Has `inbox.message` called there, after those sent before. A message may have 16 MiB,
-    // and up to 1,024 of up to 64 MiB may wait.
+    /// Has `inbox.message` called there, after the messages that were sent before. One may
+    /// have 16 MiB. Up to 1,024 may wait, and they may come to 64 MiB.
     post: func(message: list<u8>);
-    // The next of what it answered. That is there from the start of the frame after, and
-    // which that is differs from one device to another.
+    /// Takes the next answer, or none if there is none yet. Answers are there from the start of
+    /// a later frame, and which that is differs from one device to another.
     poll: func() -> option<list<u8>>;
   }
 
-  // Only in a worker: answers the script that made it, once for a message, or more often,
-  // or not at all. Nothing else of the player's does anything there: what reads finds
-  // nothing, and the rest stops the script. So does a worker that fails. One message may
-  // take about 2^31 instructions.
+  /// Answers the script. Only for a worker, in `inbox.message`: once for a message, or more
+  /// often, or not at all. An answer may have 16 MiB.
+  ///
+  /// A worker must call nothing else of the player's.
   answer: func(message: list<u8>);
 }
 
+/// Only for a script with `with-workers`.
 interface inbox {
+  /// Called in a worker for each message, in the order they were sent.
   message: func(message: list<u8>);
 }
 
+/// What every script is built against.
+///
+/// A script with jobs or workers has more to export. For one, put a world of your own at the end
+/// of your copy of this file, and build against that:
+///
+/// ```wit
+/// world my-script {
+///   include script;
+///   include with-jobs;
+/// }
+/// ```
 world script {
-  import types; import scene; import paint; import shape;
-  import text; import picture; import animation; import effects;
-  import device; import inputs; import audio;
+  import types;
+  import scene;
+  import paint;
+  import shape;
+  import text;
+  import picture;
+  import animation;
+  import effects;
+  import device;
+  import inputs;
+  import audio;
   export lifecycle;
 }
 
-// One that has jobs.
-world script-with-jobs {
-  include script;
+/// To include for work on every core.
+world with-jobs {
   import jobs;
   export work;
 }
 
-// One that has workers.
-world script-with-workers {
-  include script;
+/// To include for work that takes longer than a frame.
+world with-workers {
   import workers;
   export inbox;
-}
-
-world script-with-jobs-and-workers {
-  include script-with-jobs;
-  include script-with-workers;
 }

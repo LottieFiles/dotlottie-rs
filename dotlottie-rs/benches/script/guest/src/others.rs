@@ -8,6 +8,7 @@ use crate::dotlottie::script::{
     shape,
     text::{self, Wrap},
 };
+use crate::{point, rect, size};
 
 /// Has every one of some nodes do one thing, all of which changes what it is but for
 /// `SameEffects`.
@@ -130,7 +131,7 @@ impl Other {
             match self.kind() {
                 Kind::Group => {
                     let square = Node::new(Kind::Shape);
-                    shape::rect(&square, 0.0, 0.0, 6.0, 6.0, 0.0);
+                    shape::rect(&square, rect(0.0, 0.0, 6.0, 6.0), 0.0);
                     shape::fill(&square, 0x3366_CCFF);
                     node.add(&square);
                 }
@@ -149,7 +150,7 @@ impl Other {
                     }
                 }
             }
-            node.set_position((nth % 100) as f32 * 8.0, (nth / 100) as f32 * 8.0);
+            node.set_position(point((nth % 100) as f32 * 8.0, (nth / 100) as f32 * 8.0));
             root.add(&node);
             node
         });
@@ -182,24 +183,24 @@ impl Other {
             Self::Italic => text::set_italic(node, (w - 6.0) / 2.0),
             Self::Spacing => text::set_spacing(node, w - 5.0, 1.0),
             Self::Align => text::set_align(node, w - 6.0, 0.0),
-            Self::Box => text::set_box(node, w * 3.0, 0.0, Wrap::Character),
+            Self::Box => text::set_box(node, size(w * 3.0, 0.0), Wrap::Character),
             Self::Lines => {
                 say(node, (time * 1000.0) as u32);
-                node.set_pivot(text::line_count(node) as f32, w);
+                node.set_pivot(point(text::line_count(node) as f32, w));
             }
             Self::Measure => {
                 say(node, (time * 1000.0) as u32);
                 let size = text::measure(node);
-                node.set_pivot(size.width.round(), size.height.round());
+                node.set_pivot(point(size.width.round(), size.height.round()));
             }
             Self::Load => {
                 picture::load(node, if is_odd { "other" } else { "picture" });
             }
             Self::Pixels => picture::set_pixels(node, 8, 8, &[(w * 20.0) as u8; 256]),
-            Self::Size => picture::set_size(node, w, w),
+            Self::Size => picture::set_size(node, size(w, w)),
             Self::NaturalSize => {
                 let size = picture::natural_size(node);
-                node.set_pivot(size.width, w);
+                node.set_pivot(point(size.width, w));
             }
             Self::Filtering => {
                 let filter = if is_odd {
@@ -216,7 +217,7 @@ impl Other {
                 animation::play(node);
                 animation::pause(node);
             }
-            Self::Frame => node.set_pivot(animation::frame(node).round(), w),
+            Self::Frame => node.set_pivot(point(animation::frame(node).round(), w)),
             Self::SetFrame => animation::set_frame(node, w),
             Self::Speed => animation::set_speed(node, w),
             Self::Looping => animation::set_looping(node, is_odd),

@@ -42,9 +42,9 @@ mod sound;
 mod workers;
 
 pub use device::{
-    key_down, key_pressed, key_released, pointer, pointers, viewport, Event, Key, Pointer, ALT,
-    BLUR, CONTROL, KEY_DOWN, KEY_UP, META, POINTER_CANCEL, POINTER_DOWN, POINTER_LEAVE,
-    POINTER_MOVE, POINTER_UP, REPEAT, SHIFT, TEXT, WHEEL,
+    key_down, key_pressed, key_released, pointer, pointers, viewport, Event, Key, Modifiers,
+    Pointer, BLUR, KEY_DOWN, KEY_UP, POINTER_CANCEL, POINTER_DOWN, POINTER_LEAVE, POINTER_MOVE,
+    POINTER_UP, TEXT, WHEEL,
 };
 pub use inputs::{
     BooleanInput, ChoiceInput, ColorInput, NumberInput, NumbersInput, TextInput, TriggerInput,
@@ -61,8 +61,16 @@ pub use workers::{Work, Worker};
 #[doc(hidden)]
 pub mod raw {
     wit_bindgen::generate!({
+        inline: "
+            package dotlottie:all;
+            world all {
+                include dotlottie:script/script@0.1.0;
+                include dotlottie:script/with-jobs@0.1.0;
+                include dotlottie:script/with-workers@0.1.0;
+            }
+        ",
         path: "../../dotlottie-rs/wit",
-        world: "script-with-jobs-and-workers",
+        generate_all,
         pub_export_macro: true,
         export_macro_name: "export_raw",
     });
@@ -77,6 +85,12 @@ pub use raw::dotlottie::script::types::{Affine, Point, Rect, Rgba, Size};
 pub use scene::{Blend, Kind, Mask};
 pub use shape::{Cap, FillRule, Join};
 pub use text::Wrap;
+
+impl Point {
+    pub const fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+}
 
 /// What a script is. [`export!`] has the player run it.
 pub trait Script: Sized + 'static {
@@ -170,7 +184,7 @@ impl Node {
     }
 
     pub fn set_position(&self, x: f32, y: f32) -> &Self {
-        self.raw.set_position(x, y);
+        self.raw.set_position(Point { x, y });
         self
     }
 
@@ -199,7 +213,7 @@ impl Node {
 
     /// What it rotates and scales about.
     pub fn set_pivot(&self, x: f32, y: f32) -> &Self {
-        self.raw.set_pivot(x, y);
+        self.raw.set_pivot(Point { x, y });
         self
     }
 
@@ -367,17 +381,18 @@ impl Shape {
     }
 
     pub fn move_to(&self, x: f32, y: f32) -> &Self {
-        shape::move_to(&self.0.raw, x, y);
+        shape::move_to(&self.0.raw, Point { x, y });
         self
     }
 
     pub fn line_to(&self, x: f32, y: f32) -> &Self {
-        shape::line_to(&self.0.raw, x, y);
+        shape::line_to(&self.0.raw, Point { x, y });
         self
     }
 
     pub fn cubic_to(&self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) -> &Self {
-        shape::cubic_to(&self.0.raw, x1, y1, x2, y2, x, y);
+        let [control1, control2] = [(x1, y1), (x2, y2)].map(|(x, y)| Point { x, y });
+        shape::cubic_to(&self.0.raw, control1, control2, Point { x, y });
         self
     }
 
@@ -387,12 +402,18 @@ impl Shape {
     }
 
     pub fn rect(&self, x: f32, y: f32, width: f32, height: f32, radius: f32) -> &Self {
-        shape::rect(&self.0.raw, x, y, width, height, radius);
+        let rect = Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        shape::rect(&self.0.raw, rect, radius);
         self
     }
 
     pub fn ellipse(&self, cx: f32, cy: f32, rx: f32, ry: f32) -> &Self {
-        shape::ellipse(&self.0.raw, cx, cy, rx, ry);
+        shape::ellipse(&self.0.raw, Point { x: cx, y: cy }, rx, ry);
         self
     }
 
@@ -509,7 +530,7 @@ impl Text {
     }
 
     pub fn set_box(&self, width: f32, height: f32, wrap: Wrap) -> &Self {
-        text::set_box(&self.0.raw, width, height, wrap);
+        text::set_box(&self.0.raw, Size { width, height }, wrap);
         self
     }
 
@@ -534,7 +555,7 @@ impl Picture {
     }
 
     pub fn set_size(&self, width: f32, height: f32) -> &Self {
-        picture::set_size(&self.0.raw, width, height);
+        picture::set_size(&self.0.raw, Size { width, height });
         self
     }
 

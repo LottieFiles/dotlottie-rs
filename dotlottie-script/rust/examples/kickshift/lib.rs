@@ -15,6 +15,7 @@ mod draw;
 mod hud;
 #[path = "../kit/mod.rs"]
 mod kit;
+mod marks;
 mod models;
 mod parts;
 mod play;

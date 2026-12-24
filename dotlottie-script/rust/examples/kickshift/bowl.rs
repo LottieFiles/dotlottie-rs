@@ -14,6 +14,7 @@ use dotlottie_script::*;
 
 use super::{
     data::Arena,
+    marks,
     parts::{downwards, faded, filled, glow, hex, lit, mix, put, Art, WHITE},
     v3::{heading, v3, Camera, Disc, Pen, V3},
     world::{
@@ -127,8 +128,69 @@ fn arc(middle: V3, radius: f32, from: f32, to: f32, width: f32) -> Vec<V3> {
     outside.chain(inside).collect()
 }
 
-/// A person in the stands, and when it jumps.
-type Fan = (Quad, f32);
+/// The tiers of the stands: how far out and how high each starts, and how many steps it has.
+const TIERS: [(f32, f32, usize); 2] = [(0.0, WALL_HEIGHT, 5), (210.0, 318.0, 4)];
+/// How deep and how high a step is.
+const STEP: (f32, f32) = (42.0, 28.0);
+/// The wall behind the last step, from its foot to its top, and how far in the roof on it reaches.
+const BACK: [(f32, f32); 3] = [(378.0, 430.0), (378.0, 462.0), (276.0, 484.0)];
+/// There are stairs at one in so many points of the outline.
+const STAIRS: usize = 5;
+
+/// A person in the stands.
+#[derive(Clone, Copy, Debug)]
+struct Fan {
+    foot: V3,
+    /// Which stretch of the outline it is at.
+    stretch: usize,
+    size: f32,
+    /// When it jumps.
+    phase: f32,
+}
+
+/// What people look like, as how far to the right and up: sitting still, with their arms up,
+/// and from afar. And their heads, near and far.
+const SITTING: [(f32, f32); 6] = [
+    (-7.0, 0.0),
+    (-9.0, 14.0),
+    (-5.0, 20.0),
+    (5.0, 20.0),
+    (9.0, 14.0),
+    (7.0, 0.0),
+];
+const CHEERING: [(f32, f32); 8] = [
+    (-6.5, 0.0),
+    (-13.0, 33.0),
+    (-9.0, 34.0),
+    (-4.0, 20.0),
+    (4.0, 20.0),
+    (9.0, 34.0),
+    (13.0, 33.0),
+    (6.5, 0.0),
+];
+const SMALL: [(f32, f32); 4] = [(-7.5, 0.0), (-7.5, 19.0), (7.5, 19.0), (7.5, 0.0)];
+const HEAD: [(f32, f32); 6] = [
+    (-5.5, 24.0),
+    (-5.5, 29.5),
+    (-2.5, 32.5),
+    (2.5, 32.5),
+    (5.5, 29.5),
+    (5.5, 24.0),
+];
+const SMALL_HEAD: [(f32, f32); 4] = [(-5.0, 22.0), (-5.0, 31.0), (5.0, 31.0), (5.0, 22.0)];
+
+/// How light and how dark the heads are.
+const HEADS: [u32; 2] = [0xF0C39B, 0x8A5A3C];
+
+/// A flag in the stands.
+#[derive(Clone, Copy, Debug)]
+struct Flag {
+    foot: V3,
+    along: V3,
+    /// Whose it is.
+    team: usize,
+    phase: f32,
+}
 
 /// The points of the arena.
 struct Plan {
@@ -143,11 +205,29 @@ struct Plan {
     walls: Vec<Vec<V3>>,
     /// Stretches of wall by how dark they are.
     shades: [Vec<Vec<V3>>; SHADES],
+    /// Where the walls meet the floor.
+    feet: Vec<Vec<V3>>,
+    frames: Vec<Quad>,
     boards: [Vec<Quad>; 3],
+    sheens: Vec<Quad>,
+    /// What is on the boards that are dark, and on those that are light.
+    marks: [Vec<Vec<V3>>; 2],
     rails: Vec<Vec<V3>>,
     goal_backs: Vec<Quad>,
-    stands: [Vec<Vec<V3>>; 4],
-    crowd: [Vec<Fan>; 3],
+    /// All of the stands at each stretch of the outline.
+    blocks: Vec<Quad>,
+    steps: Vec<Vec<V3>>,
+    seats: Vec<Vec<V3>>,
+    stairs: Vec<Quad>,
+    stand_shades: [Vec<Vec<V3>>; SHADES],
+    roof: Vec<Vec<V3>>,
+    lamps: Vec<(V3, usize)>,
+    /// What hangs between the tiers, on the side of each team.
+    banners: [Vec<Vec<V3>>; 2],
+    /// Those for each team, and those for neither.
+    crowd: [Vec<Fan>; 4],
+    heads: [Vec<Fan>; HEADS.len()],
+    flags: Vec<Flag>,
 }
 
 /// The outline of the pitch, to put strips of wall and stand along.
@@ -180,6 +260,26 @@ impl Ring {
         (0..PIECES).map(piece).collect()
     }
 
+    /// How much a stretch faces away from the light, as one of the shades.
+    fn level(&self, index: usize) -> usize {
+        let next = self.0[(index + 1) % self.0.len()];
+        let away = (self.0[index].out + next.out)
+            .norm()
+            .dot(LIGHT.flat().norm());
+
+        ((away + 1.0) * 0.5 * (SHADES as f32 - 0.01)) as usize
+    }
+
+    /// Four corners at a stretch, low and high.
+    fn quad(&self, index: usize, low: (f32, f32), high: (f32, f32)) -> Quad {
+        [
+            self.at(index, low),
+            self.at(index + 1, low),
+            self.at(index + 1, high),
+            self.at(index, high),
+        ]
+    }
+
     /// The stretches that are alike, one after the other, as where each starts and ends.
     fn alike<K: PartialEq>(&self, look: impl Fn(usize) -> K) -> Vec<(usize, usize, K)> {
         let mut runs: Vec<(usize, usize, K)> = Vec::new();
@@ -196,7 +296,7 @@ impl Ring {
 }
 
 impl Plan {
-    fn new() -> Self {
+    fn new(arena: &Arena) -> Self {
         let ring = Ring(outline());
         let count = ring.0.len();
 
@@ -220,45 +320,53 @@ impl Plan {
             far.chain(near).collect()
         };
 
-        // The stands climb away from the top of the wall in four rows.
-        const ROWS: [(f32, f32); 5] = [
-            (0.0, WALL_HEIGHT),
-            (110.0, 232.0),
-            (220.0, 318.0),
-            (315.0, 416.0),
-            (410.0, 520.0),
-        ];
-        let stands = std::array::from_fn(|row| ring.band(ROWS[row], ROWS[row + 1]));
-        let mut crowd: [Vec<Fan>; 3] = Default::default();
-        let mut random = Random::new(0x51AD);
-        for rows in ROWS.windows(2) {
-            for index in 0..count {
-                let quad = [
-                    ring.at(index, rows[0]),
-                    ring.at(index + 1, rows[0]),
-                    ring.at(index + 1, rows[1]),
-                    ring.at(index, rows[1]),
-                ];
-                let across = quad[1] - quad[0];
-                let people = ((across.len() / 95.0) as usize).clamp(1, 3);
-                for _ in 0..people {
-                    let (u, v) = (random.between(0.08, 0.92), random.between(0.1, 0.75));
-                    let low = quad[0].lerp(quad[1], u);
-                    let high = quad[3].lerp(quad[2], u);
-                    let foot = low.lerp(high, v);
-                    let side = across.norm() * 8.0;
-                    let rise = (high - low).norm() * 22.0;
-                    let person = [
-                        foot - side,
-                        foot + side,
-                        foot + side + rise,
-                        foot - side + rise,
-                    ];
-                    crowd[(random.unit() * 3.0) as usize].push((person, random.between(0.0, TAU)));
-                }
-            }
+        let ends = TIERS.map(|(out, z, rows)| {
+            let rows = rows as f32;
+
+            ((out, z), (out + STEP.0 * rows, z + STEP.1 * rows))
+        });
+        let [lower, upper] = ends;
+        let slopes = [lower, upper, (BACK[0], BACK[1])];
+        let mut stand_shades: [Vec<Vec<V3>>; SHADES] = Default::default();
+        for (from, to, level) in ring.alike(|index| ring.level(index)) {
+            let strips = slopes.map(|(low, high)| ring.strip(from, to, low, high));
+            stand_shades[level].extend(strips);
         }
+        // The backs of the seats, along each step.
+        let seats = steps().flat_map(|(out, z)| ring.band((out + 32.0, z), (out + 35.0, z + 13.0)));
+        let stairs = (0..count).step_by(STAIRS).flat_map(|index| {
+            let along = v3(-ring.0[index].out.y, ring.0[index].out.x, 0.0) * 13.0;
+            let at = |place| ring.at(index, place);
+
+            ends.map(|(low, high)| {
+                [
+                    at(low) - along,
+                    at(low) + along,
+                    at(high) + along,
+                    at(high) - along,
+                ]
+            })
+        });
+        let side = |index: usize| {
+            let middle = ring.at(index, (0.0, 0.0)) + ring.at(index + 1, (0.0, 0.0));
+
+            usize::from(middle.x > 0.0)
+        };
+        let mut banners: [Vec<Vec<V3>>; 2] = Default::default();
+        for (from, to, side) in ring.alike(side) {
+            let (low, high) = ((lower.1).1 + 5.0, (upper.0).1 - 4.0);
+            let out = (lower.1).0 - 1.0;
+            banners[side].push(ring.strip(from, to, (out, low), (out, high)));
+        }
+        let lamps = (0..count).step_by(3).map(|index| {
+            let (out, z) = BACK[2];
+
+            (ring.at(index, (out + 8.0, z - 5.0)), index)
+        });
         let (walls, shades) = Self::walls(&ring);
+        let (crowd, heads, flags) = Self::people(&ring);
+        let (frames, boards, sheens, marks) = Self::boards(&ring, arena);
+        let is_mouth = |index: usize| ring.0[index].is_mouth;
 
         Self {
             turf,
@@ -269,12 +377,96 @@ impl Plan {
             tints: [-1.0, 1.0].map(Self::area),
             walls,
             shades,
-            boards: Self::boards(&ring),
+            feet: ring
+                .alike(is_mouth)
+                .into_iter()
+                .filter(|&(.., is_mouth)| !is_mouth)
+                .map(|(from, to, _)| ring.strip(from, to, (-1.0, 0.0), (-1.0, 11.0)))
+                .collect(),
+            frames,
+            boards,
+            sheens,
+            marks,
             rails: ring.band((-1.5, WALL_HEIGHT - 13.0), (-1.5, WALL_HEIGHT)),
             goal_backs: Self::goal_backs(),
-            stands,
+            blocks: (0..count)
+                .map(|index| ring.quad(index, lower.0, BACK[0]))
+                .collect(),
+            // Steps, what is between the tiers, and the wall at the back, one over the other.
+            steps: [lower, (lower.1, upper.0), upper, (BACK[0], BACK[1])]
+                .into_iter()
+                .flat_map(|(low, high)| ring.band(low, high))
+                .collect(),
+            seats: seats.collect(),
+            stairs: stairs.collect(),
+            stand_shades,
+            roof: ring.band(BACK[1], BACK[2]),
+            lamps: lamps.collect(),
+            banners,
             crowd,
+            heads,
+            flags,
         }
+    }
+
+    /// Who is in the stands, by what they wear and again by their heads, and their flags.
+    fn people(ring: &Ring) -> ([Vec<Fan>; 4], [Vec<Fan>; HEADS.len()], Vec<Flag>) {
+        const APART: f32 = 24.0;
+
+        let mut random = Random::new(0x51AD);
+        let mut crowd: [Vec<Fan>; 4] = Default::default();
+        let mut heads: [Vec<Fan>; HEADS.len()] = Default::default();
+        let mut flags = Vec::new();
+        for (nth, (out, z)) in steps().enumerate() {
+            for stretch in 0..ring.0.len() {
+                let step = (out + 20.0, z);
+                let (from, to) = (ring.at(stretch, step), ring.at(stretch + 1, step));
+                let long = (to - from).len();
+                // Nobody sits on the stairs.
+                let stairs = |index: usize| {
+                    if index.is_multiple_of(STAIRS) {
+                        22.0
+                    } else {
+                        0.0
+                    }
+                };
+                let start = stairs(stretch);
+                let end = long - stairs((stretch + 1) % ring.0.len());
+                let seats = ((end - start) / APART).max(0.0) as usize;
+                for seat in 0..seats {
+                    if random.unit() < 0.16 {
+                        continue;
+                    }
+                    let along = start + (seat as f32 + random.between(0.3, 0.7)) * APART;
+                    let foot = from.lerp(to, along / long);
+                    let fan = Fan {
+                        foot,
+                        stretch,
+                        size: random.between(0.88, 1.08),
+                        phase: random.between(0.0, TAU),
+                    };
+                    // Each team has more people at its own end.
+                    let is_away = random.unit() < 0.5 + foot.x / HALF_LEN * 0.6;
+                    let wears = match random.unit() {
+                        cut if cut < 0.62 => usize::from(is_away),
+                        cut if cut < 0.88 => 2,
+                        _ => 3,
+                    };
+                    crowd[wears].push(fan);
+                    heads[usize::from(random.unit() < 0.4)].push(fan);
+                }
+                if nth % 3 == 1 && random.unit() < 0.16 {
+                    flags.push(Flag {
+                        foot: from.lerp(to, 0.5),
+                        along: (to - from).norm(),
+                        team: usize::from(from.x > 0.0),
+                        phase: random.between(0.0, TAU),
+                    });
+                }
+            }
+        }
+
+        (crowd, heads, flags)
     }
 
     /// The lines on the floor, but for those that go all the way round.
@@ -351,40 +543,74 @@ impl Plan {
             ring.strip(from, to, (0.0, foot(is_mouth)), (0.0, WALL_HEIGHT))
         };
         let is_mouth = |index: usize| ring.0[index].is_mouth;
-        let light = LIGHT.flat().norm();
-        let level = |index: usize| {
-            let next = ring.0[(index + 1) % ring.0.len()];
-            let away = (ring.0[index].out + next.out).norm().dot(light);
-
-            ((away + 1.0) * 0.5 * (SHADES as f32 - 0.01)) as usize
-        };
         let walls = ring.alike(is_mouth).into_iter().map(strip).collect();
         let mut shades: [Vec<Vec<V3>>; SHADES] = Default::default();
-        for (from, to, (level, is_mouth)) in ring.alike(|index| (level(index), is_mouth(index))) {
+        for (from, to, (level, is_mouth)) in
+            ring.alike(|index| (ring.level(index), is_mouth(index)))
+        {
             shades[level].push(strip((from, to, is_mouth)));
         }
 
         (walls, shades)
     }
 
-    fn boards(ring: &Ring) -> [Vec<Quad>; 3] {
+    /// The boards along the walls: their frames, they by color, what shines on them and what is
+    /// on them.
+    #[allow(clippy::type_complexity)]
+    fn boards(
+        ring: &Ring,
+        arena: &Arena,
+    ) -> (Vec<Quad>, [Vec<Quad>; 3], Vec<Quad>, [Vec<Vec<V3>>; 2]) {
+        let (mut frames, mut sheens) = (Vec::new(), Vec::new());
         let mut boards: [Vec<Quad>; 3] = Default::default();
+        let mut all: [Vec<Vec<V3>>; 2] = Default::default();
         let mut nth = 0;
         for index in 0..ring.0.len() {
             let (post, next) = (ring.0[index], ring.0[(index + 1) % ring.0.len()]);
-            if (post.out - next.out).len() < 1e-3 && !post.is_mouth {
-                let inward = post.out * -1.5;
-                let (a, b) = (
-                    post.at.lerp(next.at, 0.04) + inward,
-                    post.at.lerp(next.at, 0.96) + inward,
-                );
-                let up = |z: f32| v3(0.0, 0.0, z);
-                boards[nth % 3].push([a + up(26.0), b + up(26.0), b + up(116.0), a + up(116.0)]);
-                nth += 1;
+            if (post.out - next.out).len() > 1e-3 || post.is_mouth {
+                continue;
             }
+            let along = (next.at - post.at).norm();
+            // So far from the ends and from the floor, and so far before the wall.
+            let quad = |aside: f32, low: f32, high: f32, before: f32| {
+                let at = |post: Post, aside: f32, z: f32| {
+                    post.at + along * aside - post.out * before + v3(0.0, 0.0, z)
+                };
+
+                [
+                    at(post, aside, low),
+                    at(next, -aside, low),
+                    at(next, -aside, high),
+                    at(post, aside, high),
+                ]
+            };
+            frames.push(quad(5.0, 22.0, 122.0, 1.5));
+            let board = quad(10.0, 27.0, 117.0, 2.5);
+            boards[nth % 3].push(board);
+            let across = |from: f32, to: f32| {
+                let (low, high) = ((board[0], board[1]), (board[3], board[2]));
+
+                [
+                    low.0.lerp(low.1, from),
+                    low.0.lerp(low.1, to),
+                    high.0.lerp(high.1, to + 0.12),
+                    high.0.lerp(high.1, from + 0.12),
+                ]
+            };
+            sheens.extend([across(0.1, 0.3), across(0.36, 0.42)]);
+            let marks = match nth % 4 {
+                0 => marks::word("KICKSHIFT", &board),
+                2 => marks::word("DRIFT", &board),
+                _ => marks::arrows(3, &board),
+            };
+            let color = arena.boards[nth % 3];
+            let [red, green, blue] = [16, 8, 0].map(|shift| (color >> shift & 255) as f32);
+            let is_light = red * 0.3 + green * 0.59 + blue * 0.11 > 150.0;
+            all[usize::from(is_light)].extend(marks);
+            nth += 1;
         }
 
-        boards
+        (frames, boards, sheens, all)
     }
 
     fn goal_backs() -> Vec<Quad> {
@@ -409,6 +635,13 @@ impl Plan {
     }
 }
 
+/// Where each step of the stands starts, from the first to the last.
+fn steps() -> impl Iterator<Item = (f32, f32)> {
+    TIERS.into_iter().flat_map(|(out, z, rows)| {
+        (0..rows).map(move |row| (out + STEP.0 * row as f32, z + STEP.1 * row as f32))
+    })
+}
+
 /// Lays a circle of radius 1 on the floor, with `u` and `v` from its middle to its edge.
 pub fn lay(disc: &Shape, camera: &Camera, middle: V3, u: V3, v: V3, opacity: f32) {
     // One that is partly behind the camera is not drawn, and must not be missed at once.
@@ -420,6 +653,11 @@ pub fn lay(disc: &Shape, camera: &Camera, middle: V3, u: V3, v: V3, opacity: f32
     if let (true, Disc::Whole(matrix)) = (is_there, seen) {
         disc.set_transform(matrix).set_opacity(opacity);
     }
+}
+
+/// What someone in the stands wears. The light is on the pitch, and so are the eyes.
+fn dim(arena: &Arena, color: u32) -> u32 {
+    mix(color, arena.stands[0], arena.contrast * 0.8)
 }
 
 /// Between two colors as the player takes them.
@@ -439,8 +677,18 @@ pub struct Bowl {
     sky: Shape,
     skyline: Vec<Art>,
     ground: Shape,
-    stands: Vec<Shape>,
-    crowd: Vec<Shape>,
+    roof: Shape,
+    steps: Shape,
+    seats: Shape,
+    stairs: Shape,
+    banners: [Shape; 2],
+    stand_shades: Vec<Shape>,
+    crowd: [Shape; 4],
+    heads: [Shape; HEADS.len()],
+    poles: Shape,
+    flags: [Shape; 2],
+    /// The lamps under the roof, from their widest glow to what is brightest.
+    lamps: [Shape; 3],
     slab: Shape,
     turf: Shape,
     stripes: Shape,
@@ -462,7 +710,11 @@ pub struct Bowl {
     pub inside: Group,
     walls: Shape,
     shades: Vec<Shape>,
+    feet: Shape,
+    frames: Shape,
     boards: Vec<Shape>,
+    sheens: Shape,
+    marks: [Shape; 2],
     rails: Shape,
 }
 
@@ -478,13 +730,23 @@ impl Bowl {
 
         // In the order they are drawn in.
         Self {
-            plan: Plan::new(),
+            plan: Plan::new(arena),
             arena,
             sky: fill(WHITE),
             skyline: (0..2).filter_map(|_| Art::load(root, arena.sky)).collect(),
             ground: fill(hex(arena.ground)),
-            stands: each(&arena.stands),
-            crowd: each(&arena.crowd),
+            roof: fill(WHITE),
+            steps: fill(WHITE),
+            seats: fill(WHITE),
+            stairs: fill(faded(arena.stands[2], 0.7)),
+            banners: [(); 2].map(|()| fill(WHITE)),
+            stand_shades: (0..SHADES).map(shade).collect(),
+            crowd: [0, 0, arena.crowd[0], arena.crowd[1]].map(|color| fill(hex(dim(arena, color)))),
+            heads: HEADS.map(|color| fill(hex(dim(arena, color)))),
+            poles: fill(hex(arena.stands[2])),
+            flags: [(); 2].map(|()| fill(WHITE)),
+            lamps: [0.1, 0.22, 1.0]
+                .map(|alpha| fill(faded(0xFFF8E0, alpha * (0.3 + 0.7 * arena.flood)))),
             slab: fill(hex(mix(arena.turf[1], arena.shade, 0.62))),
             turf: fill(WHITE),
             stripes: fill(faded(0xFFFFFF, arena.stripe)),
@@ -506,7 +768,11 @@ impl Bowl {
             inside: put(root, Group::new()),
             walls: fill(hex(arena.wall)),
             shades: (0..SHADES).map(shade).collect(),
+            feet: fill(faded(arena.shade, 0.45)),
+            frames: fill(hex(mix(arena.shade, 0x0B0F18, 0.65))),
             boards: each(&arena.boards),
+            sheens: fill(faded(0xFFFFFF, 0.16)),
+            marks: [0xFFFFFF, 0x141A28].map(|color| fill(faded(color, 0.92))),
             rails: fill(hex(arena.rail)),
         }
     }
@@ -519,6 +785,11 @@ impl Bowl {
     pub fn set_colors(&self, colors: [u32; 2]) {
         for (tint, color) in self.tints.iter().zip(colors) {
             tint.fill(faded(color, self.arena.tint));
+        }
+        for (nth, color) in colors.into_iter().enumerate() {
+            self.banners[nth].fill(hex(color));
+            self.flags[nth].fill(hex(color));
+            self.crowd[nth].fill(hex(dim(self.arena, color)));
         }
     }
 
@@ -556,21 +827,106 @@ impl Bowl {
         }
     }
 
-    /// `hop` is how high the crowd jumps.
-    fn draw_stands(&self, camera: &Camera, pen: &mut Pen, clock: f32, hop: f32) {
-        for (strips, shape) in self.plan.stands.iter().zip(&self.stands) {
+    /// `cheer` is how glad the crowd is.
+    fn draw_stands(&self, camera: &Camera, pen: &mut Pen, clock: f32, cheer: f32) {
+        let plan = &self.plan;
+        // What is far away is low on the stage, and has more air before it.
+        let horizon = camera.horizon();
+        let air = |color: u32| {
+            let far = mix(color, self.arena.sky_colors[2], 0.3);
+            let stops = [(0.0, hex(color)), (1.0, hex(far))];
+
+            downwards(horizon - camera.focal * 0.5, horizon, &stops)
+        };
+        let [step, seat, _, roof] = self.arena.stands;
+        for (strips, shape, color) in [
+            (&plan.roof, &self.roof, roof),
+            (&plan.steps, &self.steps, step),
+            (&plan.seats, &self.seats, seat),
+        ] {
+            strips.iter().for_each(|strip| pen.ribbon(camera, strip));
+            pen.give_to(shape);
+            shape.fill_gradient(&air(color));
+        }
+        let is_seen = |quad: &&Quad| !camera.is_outside || camera.faces(quad);
+        let stairs = plan.stairs.iter().filter(is_seen);
+        stairs.for_each(|quad| pen.add(camera, quad));
+        pen.give_to(&self.stairs);
+        let banners = plan.banners.iter().zip(&self.banners);
+        let shades = plan.stand_shades.iter().zip(&self.stand_shades);
+        for (strips, shape) in banners.chain(shades) {
             strips.iter().for_each(|strip| pen.ribbon(camera, strip));
             pen.give_to(shape);
         }
-        for (people, shape) in self.plan.crowd.iter().zip(&self.crowd) {
-            for (quad, phase) in people {
-                if camera.behind(quad[0], 60.0) || camera.is_outside && !camera.faces(quad) {
-                    continue;
-                }
-                let up = v3(0.0, 0.0, (clock * 11.0 + phase).sin().max(0.0) * hop);
-                pen.add(camera, &quad.map(|corner| corner + up));
+
+        let is_seen = |quad: &Quad| {
+            let middle = quad[0].lerp(quad[2], 0.5);
+            let reach = (quad[2] - quad[0]).len() * 0.5;
+
+            camera.shows(camera.see(middle), reach) && is_seen(&quad)
+        };
+        let seen: Vec<bool> = plan.blocks.iter().map(is_seen).collect();
+        self.draw_crowd(camera, pen, &seen, clock, cheer);
+
+        for flag in plan.flags.iter() {
+            let top = flag.foot + v3(0.0, 0.0, 92.0);
+            let side = flag.along * 1.3;
+            pen.ribbon(
+                camera,
+                &[flag.foot - side, flag.foot + side, top + side, top - side],
+            );
+        }
+        pen.give_to(&self.poles);
+        for (team, shape) in self.flags.iter().enumerate() {
+            for flag in plan.flags.iter().filter(|flag| flag.team == team) {
+                let at = |step: usize, z: f32| {
+                    let far = step as f32 / 5.0;
+                    let wave = (clock * 6.0 + flag.phase - far * 4.5).sin() * far * 7.0;
+
+                    flag.foot + flag.along * (far * 66.0) + v3(0.0, 0.0, z + wave)
+                };
+                let low = (0..=5).map(|step| at(step, 52.0));
+                let high = (0..=5).rev().map(|step| at(step, 92.0));
+                pen.ribbon(camera, &low.chain(high).collect::<Vec<_>>());
             }
             pen.give_to(shape);
+        }
+
+        for (shape, radius) in self.lamps.iter().zip([44.0, 24.0, 9.0]) {
+            for &(at, _) in plan.lamps.iter().filter(|(_, stretch)| seen[*stretch]) {
+                pen.ball(camera, at, radius);
+            }
+            pen.give_to(shape);
+        }
+    }
+
+    /// Those in the blocks that are seen: all that they wear first, and then their heads, which
+    /// are before what those behind them wear.
+    fn draw_crowd(&self, camera: &Camera, pen: &mut Pen, seen: &[bool], clock: f32, cheer: f32) {
+        let mut add = |fans: &[Fan], shape: &Shape, is_head: bool| {
+            for fan in fans.iter().filter(|fan| seen[fan.stretch]) {
+                let up = (clock * 11.0 + fan.phase).sin().max(0.0);
+                let at = camera.see(fan.foot + v3(0.0, 0.0, up * cheer * 16.0));
+                if at.z < 80.0 || !camera.shows(at, 16.0) {
+                    continue;
+                }
+                let is_far = camera.scale_at(at.z) < 0.62;
+                let outline: &[(f32, f32)] = match (is_head, is_far) {
+                    (true, true) => &SMALL_HEAD,
+                    (true, false) => &HEAD,
+                    _ if up * cheer > 0.25 => &CHEERING,
+                    (false, true) => &SMALL,
+                    (false, false) => &SITTING,
+                };
+                pen.figure(camera, at, fan.size, outline);
+            }
+            pen.give_to(shape);
+        };
+        for (fans, shape) in self.plan.crowd.iter().zip(&self.crowd) {
+            add(fans, shape, false);
+        }
+        for (fans, shape) in self.plan.heads.iter().zip(&self.heads) {
+            add(fans, shape, true);
         }
     }
 
@@ -683,11 +1039,29 @@ impl Bowl {
             strips.iter().for_each(|strip| pen.ribbon(camera, strip));
             pen.give_to(shape);
         }
-        for (quads, shape) in plan.boards.iter().zip(&self.boards) {
-            let quads = quads.iter();
+        plan.feet.iter().for_each(|strip| pen.ribbon(camera, strip));
+        pen.give_to(&self.feet);
+        let boards = plan.boards.iter().zip(&self.boards);
+        for (quads, shape) in [(&plan.frames, &self.frames)]
+            .into_iter()
+            .chain(boards)
+            .chain([(&plan.sheens, &self.sheens)])
+        {
             quads
+                .iter()
                 .filter(|quad| !camera.is_outside || camera.faces(quad))
                 .for_each(|quad| pen.add(camera, quad));
+            pen.give_to(shape);
+        }
+        for (marks, shape) in plan.marks.iter().zip(&self.marks) {
+            marks
+                .iter()
+                .filter(|mark| {
+                    let out = (mark[1] - mark[0]).cross(mark[2] - mark[0]);
+
+                    !camera.is_outside || out.dot(camera.pos - mark[0]) < 0.0
+                })
+                .for_each(|mark| pen.add(camera, mark));
             pen.give_to(shape);
         }
         plan.rails
@@ -707,7 +1081,7 @@ impl Bowl {
         cheer: f32,
     ) {
         self.draw_sky(camera, port);
-        self.draw_stands(camera, pen, clock, cheer * 16.0);
+        self.draw_stands(camera, pen, clock, cheer);
         self.draw_floor(camera, pen, pads);
         self.draw_walls(camera, pen);
     }

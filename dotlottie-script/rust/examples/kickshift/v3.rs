@@ -392,11 +392,6 @@ impl Camera {
         true
     }
 
-    /// Whether a point is well behind the camera.
-    pub fn behind(&self, point: V3, by: f32) -> bool {
-        (point - self.pos).dot(self.fwd) < -by
-    }
-
     /// Adds a line between two points to `path`, cut the same way.
     pub fn line(&self, a: V3, b: V3, path: &mut Path) -> bool {
         let (mut a, mut b) = (self.see(a), self.see(b));
@@ -503,6 +498,41 @@ impl Pen {
                 }
             }
         }
+    }
+
+    /// Adds a circle that always faces the camera.
+    pub fn ball(&mut self, camera: &Camera, middle: V3, radius: f32) {
+        let seen = camera.see(middle);
+        if seen.z < NEAR + radius || !camera.shows(seen, radius) {
+            return;
+        }
+        let (tx, ty) = camera.place(seen);
+        let radius = radius * camera.scale_at(seen.z);
+        let matrix = Affine {
+            a: radius,
+            b: 0.0,
+            c: 0.0,
+            d: radius,
+            tx,
+            ty,
+        };
+        oval(&mut self.path, &matrix, false);
+    }
+
+    /// Adds what stands upright at that place and always faces the camera, as an outline of how
+    /// far to the right and up.
+    pub fn figure(&mut self, camera: &Camera, seen: Seen, size: f32, outline: &[(f32, f32)]) {
+        let (x, y) = camera.place(seen);
+        let size = size * camera.scale_at(seen.z);
+        for (nth, (right, up)) in outline.iter().enumerate() {
+            let (x, y) = (x + right * size, y - up * size);
+            if nth == 0 {
+                self.path.move_to(x, y);
+            } else {
+                self.path.line_to(x, y);
+            }
+        }
+        self.path.close();
     }
 
     /// Has the shape be all that was added since the last.

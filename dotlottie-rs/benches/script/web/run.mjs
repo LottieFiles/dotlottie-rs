@@ -77,6 +77,7 @@ const files = {
   "/simd.wasm": await guest("simd", "-Ctarget-feature=+simd128"),
   "/deep.wasm": await guest("scalar", "", "examples/deep", ["--example", "deep"]),
   "/crew.wasm": await guest("scalar", "", "examples/crew", ["--example", "crew"]),
+  "/system.wasm": await guest("scalar", "", "examples/system", ["--example", "system"]),
   "/fractal.wasm": await readFile(join(examples, "fractal.wasm")),
   "/threads.js": await readFile(join(crate, "src/script/runtime/threads.js")),
 };

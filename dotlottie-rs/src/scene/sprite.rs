@@ -365,6 +365,9 @@ impl Scene {
     pub(super) fn copy_sprite(&mut self, slot: usize, index: u16) -> Result<u16, Refused> {
         let from = &self.sprites[index];
         let (lottie, is_empty) = (from.lottie, from.is_empty());
+        let work = from.filled.as_ref().map_or(0, |filled| filled.work());
+        self.spend(work)?;
+        let from = &self.sprites[index];
         let filled = from.filled.as_ref().map(|filled| Box::new(filled.anew()));
         let sprite = Sprite {
             animation: ptr::null_mut(),

@@ -285,9 +285,13 @@ on ThorVG, with neither.
 - Some slots of an animation are not found, as ThorVG ends the process when they are filled, or
   does nothing: see its own bugs. They are those of a mask, of an effect, of a dash, of a
   place that is one number for each side, of a turn in 3D, of a zigzag (but for its size), of
-  how a text follows a path, of what the letters of a text turn about, and of a text that names
-  no font. Nor is one whose id is at things of two kinds. Gradients and paths could be filled,
-  and the contract has no way to.
+  how a text follows a path, of what the letters of a text turn about, of a text that names no
+  font, and of a shape that is hidden. Nor is one whose id is also at any of those, at things of
+  two types, or twice in one shape. To ThorVG how opaque something is, is another type than
+  other numbers, and a place another than a size. Gradients and paths could be filled, and the
+  contract has no way to.
+- An animation in which any object has a key twice has no slots to a script, as ThorVG and the
+  player would each take another of the two.
 - WAMR refuses a function with more than some 32,000 locals, more than 4,096
   values on the stack, and some code after an `unreachable` that is valid but that
   no compiler was seen to write.
@@ -350,7 +354,18 @@ pixels of one, which was not measured here since.
   null. For the points and the radius of a zigzag it is `LottieParser::parse`, which has no way
   to read what they are, and takes the null for a property. To see it: give one of them a `sid`
   and call `set_scalar_slot` with that. Scripts do not find such slots, but **nothing keeps an
-  app from filling them**.
+  app from filling them**, nor those of the next two.
+- **Filling the slot of a hidden shape writes to memory that was let go of.** `parseObject`
+  deletes a shape with `"hd": true`, and what `registerSlot` kept still points to it. The same
+  goes for the glyphs of a font that is not there. Mostly something else is there by then, and
+  nothing is to be seen. To see it: `set_color_slot` for the fill of such a group, under
+  `libgmalloc`, stops in `LottieSlot::apply`.
+- **An id that is at properties of two types is read as the first of them.**
+  `LottieOverride::apply` casts to the type of what it writes to, and not of what it was given:
+  with an id at both how opaque a layer is and how far it is turned, the former is a byte of a
+  float. Slots are told apart by `djb2Encode` of their ids alone, so it takes no more than two
+  ids with the same number, such as `Ab` and `BA`. And of two in one object with one id only the
+  first is filled, and is left so when the slot is reset.
 - **A text that names no font is a crash** where the player has an asset resolver:
   `updateURLFont` takes the length of a null. It is as it is drawn, with no slot and no script.
 - **A rectangle that masks counts as its four corners**, to whole pixels: its own stroke

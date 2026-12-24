@@ -1,6 +1,10 @@
 //! A minimal, allocation-conscious JSON DOM.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+/// Up to how many keys of an object are looked through one by one.
+const FEW_KEYS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value<'a> {
@@ -28,10 +32,22 @@ impl core::fmt::Display for ParseError {
 impl<'a> Value<'a> {
     /// Parse a complete JSON document.
     pub fn parse(input: &'a str) -> Result<Value<'a>, ParseError> {
+        Self::read(input, false)
+    }
+
+    /// The same, but refuses an object that has a key twice, and a key with a zero in it. What
+    /// those are is for each reader to say, and others say something else.
+    #[cfg_attr(not(feature = "script"), allow(dead_code))]
+    pub fn parse_strict(input: &'a str) -> Result<Value<'a>, ParseError> {
+        Self::read(input, true)
+    }
+
+    fn read(input: &'a str, is_strict: bool) -> Result<Value<'a>, ParseError> {
         let mut p = Parser {
             s: input.as_bytes(),
             src: input,
             i: 0,
+            is_strict,
         };
         p.skip_ws();
         let v = p.value(0)?;
@@ -255,6 +271,7 @@ struct Parser<'a> {
     s: &'a [u8],
     src: &'a str,
     i: usize,
+    is_strict: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -487,7 +504,9 @@ impl<'a> Parser<'a> {
 
     fn object(&mut self, depth: u32) -> Result<Value<'a>, ParseError> {
         self.expect(b'{', "expected object")?;
-        let mut pairs = Vec::new();
+        let mut pairs: Vec<(Cow<'a, str>, Value<'a>)> = Vec::new();
+        // Where each key is, once there are too many to look through all of them for each.
+        let mut places = BTreeMap::new();
         self.skip_ws();
         if self.peek() == Some(b'}') {
             self.i += 1;
@@ -500,10 +519,25 @@ impl<'a> Parser<'a> {
             self.expect(b':', "expected ':'")?;
             self.skip_ws();
             let value = self.value(depth + 1)?;
-            // Last occurrence of a duplicate key wins, matching serde_json.
-            if let Some(slot) = pairs.iter_mut().find(|(k, _)| *k == key) {
-                slot.1 = value;
+            let before = if pairs.len() < FEW_KEYS {
+                pairs.iter().position(|(k, _)| *k == key)
             } else {
+                if places.is_empty() {
+                    let keys = pairs.iter().enumerate();
+                    places = keys.map(|(nth, (k, _))| (k.clone(), nth)).collect();
+                }
+                places.get(&key).copied()
+            };
+            if self.is_strict && (before.is_some() || key.contains('\0')) {
+                return Err(self.err("a repeated key"));
+            }
+            // Last occurrence of a duplicate key wins, matching serde_json.
+            if let Some(nth) = before {
+                pairs[nth].1 = value;
+            } else {
+                if !places.is_empty() {
+                    places.insert(key.clone(), pairs.len());
+                }
                 pairs.push((key, value));
             }
             self.skip_ws();
@@ -538,6 +572,29 @@ mod tests {
             Value::String(Cow::Borrowed(s)) => assert_eq!(s, "plain"),
             other => panic!("expected borrowed string, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_last_of_a_repeated_key_is_taken_or_none() {
+        // Few of them, and as many as are looked up.
+        for count in [2, 100] {
+            let keys: Vec<_> = (0..count).map(|nth| format!("\"k{nth}\":{nth}")).collect();
+            let once = format!("{{{}}}", keys.join(","));
+            let value = Value::parse(&once).unwrap();
+            assert_eq!(value.as_object().unwrap().len(), count);
+            assert_eq!(Value::parse_strict(&once), Ok(value));
+            for (nth, by) in [(0, "k0"), (count - 1, "\\u006b0"), (1, "k1")] {
+                let twice = format!("{{{},\"{by}\":true}}", keys.join(","));
+                let value = Value::parse(&twice).unwrap();
+                assert_eq!(value.as_object().unwrap().len(), count, "{nth}");
+                assert!(Value::parse_strict(&twice).is_err(), "{twice}");
+                let key = by.replace("\\u006b", "k");
+                assert_eq!(value.get(&key), Some(&Value::Bool(true)));
+            }
+        }
+        assert!(Value::parse(r#"{"a\u0000b":1}"#).is_ok());
+        assert!(Value::parse_strict(r#"{"a\u0000b":1}"#).is_err());
+        assert!(Value::parse_strict(r#"{"a":"a\u0000b","b":{"a":1}}"#).is_ok());
     }
 
     #[test]

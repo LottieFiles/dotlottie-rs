@@ -6,7 +6,7 @@
 //! reads what it is told, an image too, whenever that is told again.
 
 use std::collections::btree_map::{BTreeMap, Entry};
-use std::ffi::CStr;
+use std::ffi::{c_char, c_ulong, CStr};
 
 use super::{channels, sizes, tvg};
 use super::{Refused, Scene};
@@ -18,6 +18,8 @@ const BYTE_WORK: usize = 16;
 /// And one of a text to be laid out.
 const TEXT_WORK: usize = 64;
 const MAX_TEXT: usize = 1 << 16;
+/// How long the id of a slot may be, as a script cannot ask for a longer one.
+const MAX_NAME: usize = 1 << 10;
 /// The bits of a slot's id that say which it is of its animation. Those above say which
 /// animation that is.
 const NTH_BITS: u32 = 16;
@@ -37,8 +39,8 @@ pub(super) struct Open {
 /// What a slot is filled with.
 enum Fill {
     Color,
-    /// All that the designer set of it.
-    Text(TextSlot),
+    /// All that the designer set of it, and how long that is when it is written down.
+    Text(TextSlot, usize),
     /// How large the image is that is there.
     Image([f32; 2]),
     Number,
@@ -50,149 +52,280 @@ impl Fill {
     const fn kind(&self) -> u32 {
         match self {
             Self::Color => 0,
-            Self::Text(_) => 1,
+            Self::Text(..) => 1,
             Self::Image(_) => 2,
             Self::Number => 3,
             Self::Point => 4,
         }
     }
 
-    /// What the property that is at `key` is filled with. `None` for what no script fills.
-    fn of(property: &Value, key: &str) -> Option<Self> {
-        match key {
-            "assets" => {
-                let sides = ["w", "h"].map(|side| property.f32_field(side).unwrap_or_default());
-                let is_image =
-                    property.str_field("p").is_some() && property.get("layers").is_none();
-                (is_image && sides != [0.0; 2]).then_some(Self::Image(sides))
+    /// What a property that is a `ty` is filled with, if it starts as `start`.
+    fn of(ty: Type, start: &Value) -> Option<Self> {
+        match ty {
+            Type::Image => {
+                let sides = ["w", "h"].map(|side| start.f32_field(side).unwrap_or_default());
+                (sides != [0.0; 2]).then_some(Self::Image(sides))
             }
-            "d" => {
+            Type::Text => {
                 // ThorVG looks for the font that each names.
-                let text = text_slot_from_json(property)?;
+                let text = text_slot_from_json(start)?;
                 let mut texts = text.keyframes.iter().map(|frame| &frame.text_document);
-                texts
-                    .all(|text| text.font_name.is_some())
-                    .then_some(Self::Text(text))
-            }
-            _ => {
-                let value = property.get("k")?;
-                // Of one that moves it is what it starts as.
-                let start = value.as_array().and_then(<[_]>::first);
-                let value = start.and_then(|frame| frame.get("s")).unwrap_or(value);
-                let count = match value.as_array() {
-                    Some(numbers) if numbers.iter().all(Value::is_number) => numbers.len(),
-                    None if value.is_number() => 1,
-                    _ => return None,
-                };
-                match (key, count) {
-                    (_, 1) => Some(Self::Number),
-                    ("c" | "fc" | "sc", 3 | 4) => Some(Self::Color),
-                    ("a" | "e" | "p" | "s", 2 | 3) => Some(Self::Point),
-                    _ => None,
+                if !texts.all(|text| text.font_name.is_some()) {
+                    return None;
                 }
+                let len = slot_to_json_string(&SlotType::Text(text.clone())).len();
+                Some(Self::Text(text, len))
             }
+            // A place that is one number for each side has none of its own.
+            _ if start.get("k").is_none() => None,
+            Type::Color => Some(Self::Color),
+            Type::Float | Type::Opacity => Some(Self::Number),
+            Type::Scalar | Type::Vector => Some(Self::Point),
         }
     }
 }
 
-/// Where a property is.
-#[derive(Clone, Copy)]
-struct At<'v> {
-    key: &'v str,
-    /// What the object it is in is at, and says it is.
-    within: &'v str,
-    ty: &'v str,
-    is_in_mask: bool,
+/// What ThorVG has a property as. All that have the same id it fills with what the first of
+/// them is, so they have to be the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Type {
+    Color,
+    Text,
+    Image,
+    Float,
+    Opacity,
+    /// A size, a scale, or what something turns about.
+    Scalar,
+    /// A place, which may move along a curve.
+    Vector,
 }
 
-impl At<'_> {
-    /// Whether ThorVG can have the property filled. There are others that it knows as slots.
-    /// Of most of them it does not know whose they are, and of some it has no way to read
+/// What an object in an animation is, by where it is. It is how ThorVG goes through one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Asset,
+    Layer,
+    Transform,
+    /// Which is one of many, by its `ty`.
+    Shape,
+    /// How the copies of a repeater are moved.
+    Copies,
+    Text,
+    Align,
+    /// Some letters of a text: which they are, and how they look.
+    Range,
+    Selector,
+    Style,
+    /// What ThorVG does not know, or has no slots in that can be filled. For some of those that
+    /// it does find there it does not know whose they are, and of others it has no way to read
     /// what they are to be: either ends the process.
-    fn is_open(self) -> bool {
-        let is_known = match self.key {
-            // The points and the radius of a star.
-            "pt" | "or" => self.ty == "sr",
-            "r" => self.ty != "zz",
-            "a" | "c" | "d" | "e" | "eo" | "fc" | "fo" | "h" | "ir" | "is" | "ls" | "ml" | "ne"
-            | "o" | "os" | "p" | "s" | "sa" | "sc" | "sk" | "sm" | "so" | "sw" | "t" | "tm"
-            | "w" | "xe" | "assets" => true,
-            _ => false,
+    Other,
+}
+
+impl Place {
+    /// What is at `key` of what is here.
+    fn at(self, ty: &str, key: &str) -> Self {
+        match (self, ty, key) {
+            (Self::Asset, _, "layers") => Self::Layer,
+            (Self::Layer, _, "ks") => Self::Transform,
+            (Self::Layer, _, "shapes") | (Self::Shape, "gr", "it") => Self::Shape,
+            (Self::Layer, _, "t") => Self::Text,
+            (Self::Shape, "rp", "tr") => Self::Copies,
+            (Self::Text, _, "a") => Self::Range,
+            (Self::Text, _, "m") => Self::Align,
+            (Self::Range, _, "s") => Self::Selector,
+            (Self::Range, _, "a") => Self::Style,
+            _ => Self::Other,
+        }
+    }
+
+    /// What the property at `key` of what is here is, if it can be filled.
+    fn property(self, ty: &str, key: &str) -> Option<Type> {
+        let at = match self {
+            // One of a group is as that of a layer.
+            Self::Shape if ty == "tr" => Self::Transform,
+            _ => self,
         };
-        // What the letters of a text turn about, which it does not know.
-        let is_of_letters = [self.within, self.key] == ["a"; 2];
-        // Within a place is how a text follows a path.
-        is_known && !is_of_letters && !self.is_in_mask && self.within != "p"
+
+        Some(match (at, ty, key) {
+            (Self::Layer, _, "tm") => Type::Float,
+            (Self::Transform | Self::Copies, _, "a" | "s") => Type::Scalar,
+            (Self::Transform | Self::Copies, _, "p") => Type::Vector,
+            (Self::Transform | Self::Copies, _, "r") => Type::Float,
+            (Self::Transform, _, "sa" | "sk") => Type::Float,
+            (Self::Transform, _, "o") | (Self::Copies, _, "eo" | "so") => Type::Opacity,
+            (Self::Shape, "rc" | "el", "s") => Type::Scalar,
+            (Self::Shape, "rc" | "el" | "sr", "p") => Type::Vector,
+            (Self::Shape, "rc" | "sr" | "rd", "r") => Type::Float,
+            (Self::Shape, "sr", "ir" | "is" | "or" | "os" | "pt") => Type::Float,
+            (Self::Shape, "fl" | "st", "c") => Type::Color,
+            (Self::Shape, "fl" | "st" | "gf" | "gs", "o") => Type::Opacity,
+            (Self::Shape, "st" | "gs", "w") => Type::Float,
+            (Self::Shape, "gf" | "gs", "e" | "s") => Type::Scalar,
+            (Self::Shape, "gf" | "gs", "a" | "h") => Type::Float,
+            (Self::Shape, "tm", "e" | "o" | "s") => Type::Float,
+            (Self::Shape, "rp", "c" | "o") => Type::Float,
+            (Self::Shape, "op", "a" | "ml") => Type::Float,
+            (Self::Shape, "pb", "a") | (Self::Shape, "zz", "s") => Type::Float,
+            (Self::Text, _, "d") => Type::Text,
+            (Self::Align, _, "a") => Type::Scalar,
+            (Self::Selector, _, "a" | "e" | "ne" | "o" | "s" | "sm" | "xe") => Type::Float,
+            (Self::Style, _, "fc" | "sc") => Type::Color,
+            (Self::Style, _, "fo" | "o" | "so") => Type::Opacity,
+            (Self::Style, _, "ls" | "r" | "sw" | "t") => Type::Float,
+            (Self::Style, _, "p") => Type::Vector,
+            (Self::Style, _, "s") => Type::Scalar,
+            _ => return None,
+        })
     }
 }
 
-/// The slots there are, by their ids. One that is not to be filled is `None`.
-type Found = BTreeMap<Box<str>, Option<Fill>>;
+/// A property that says that it is a slot.
+struct Found<'v> {
+    id: &'v str,
+    /// Which object of ThorVG's it is of.
+    owner: u32,
+    /// What it is and is made of. `None` if it cannot be filled.
+    what: Option<(Type, &'v Value<'v>)>,
+}
 
-/// Looks for slots in `value`, which is at `at`. `starts` are what those are that say so
-/// in one place for all of the animation.
-fn look<'v>(value: &'v Value, at: At<'v>, starts: Option<&Value>, found: &mut Found) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                look(item, at, starts, found);
+/// Looks through an animation for all that is a slot, also where none can be filled: an id that
+/// is there too is not to be filled anywhere.
+#[derive(Default)]
+struct Search<'v> {
+    found: Vec<Found<'v>>,
+    owners: u32,
+}
+
+impl<'v> Search<'v> {
+    /// Looks in what is at a `place`. If it is a property it is a `ty`. Whether any string in
+    /// it has a brace.
+    fn look(&mut self, value: &'v Value<'v>, place: Place, ty: Option<Type>, owner: u32) -> bool {
+        let fields = match value {
+            Value::Array(items) => {
+                let mut has_brace = false;
+                for item in items {
+                    has_brace |= self.look(item, place, None, owner);
+                }
+                return has_brace;
             }
+            Value::Object(fields) => fields,
+            Value::String(text) => return text.contains(['{', '}']),
+            _ => return false,
+        };
+        let is_part = matches!(
+            place,
+            Place::Copies | Place::Align | Place::Selector | Place::Style | Place::Other
+        );
+        let owner = if is_part {
+            owner
+        } else {
+            self.owners += 1;
+            self.owners
+        };
+        let first = self.found.len();
+        if let Some(id) = value.str_field("sid") {
+            let is_image = place == Place::Asset
+                && value.str_field("p").is_some()
+                && value.get("layers").is_none();
+            let ty = if is_image { Some(Type::Image) } else { ty };
+            let what = ty.map(|ty| (ty, value));
+            self.found.push(Found { id, owner, what });
         }
-        Value::Object(fields) => {
-            if let Some(id) = value.str_field("sid") {
-                let start = starts.and_then(|of| of.get(id)?.get("p")).unwrap_or(value);
-                let fill = Fill::of(start, at.key).filter(|_| at.is_open());
-                let kind = |fill: &Option<Fill>| fill.as_ref().map(Fill::kind);
-                match found.entry(id.into()) {
-                    Entry::Vacant(slot) => {
-                        slot.insert(fill);
-                    }
-                    // ThorVG fills all that have the id, as if each were what the first is.
-                    Entry::Occupied(mut slot) => {
-                        if kind(slot.get()) != kind(&fill) {
-                            slot.insert(None);
-                        }
-                    }
+
+        let kind = value.str_field("ty").unwrap_or_default();
+        let mut has_brace = false;
+        for (key, field) in fields {
+            // Those of an effect are not known to ThorVG.
+            if place == Place::Layer && key == "ef" {
+                continue;
+            }
+            let ty = place.property(kind, key);
+            has_brace |= key.contains(['{', '}']);
+            has_brace |= self.look(field, place.at(kind, key), ty, owner);
+        }
+        if place == Place::Shape {
+            // ThorVG has let go of one that is hidden, and still writes to it.
+            let is_gone = !matches!(value.get("hd"), None | Some(Value::Bool(false)));
+            // It counts braces to find what one is that does not start by saying so, those in
+            // strings too, and so may take it for another.
+            let is_unsure = has_brace && fields.first().is_none_or(|(key, _)| key != "ty");
+            if is_gone || is_unsure {
+                for found in &mut self.found[first..] {
+                    found.what = None;
                 }
             }
-            let ty = value.str_field("ty").unwrap_or_default();
-            for (key, field) in fields {
-                // Those of an effect are not known to ThorVG.
-                if key == "ef" {
-                    continue;
-                }
-                let at = At {
-                    key,
-                    within: at.key,
-                    ty,
-                    is_in_mask: at.is_in_mask || key == "masksProperties",
-                };
-                look(field, at, starts, found);
-            }
         }
-        _ => {}
+
+        has_brace
     }
+
+    /// Those that can be filled, in the order of their ids. `starts` are what those are that
+    /// say so in one place for all of the animation.
+    fn slots(self, starts: &BTreeMap<&str, &Value>) -> Vec<(Box<str>, Fill)> {
+        let mut ids: BTreeMap<c_ulong, Found<'v>> = BTreeMap::new();
+        for found in self.found {
+            match ids.entry(hash_of(found.id)) {
+                Entry::Vacant(slot) => {
+                    slot.insert(found);
+                }
+                Entry::Occupied(mut slot) => {
+                    let first = slot.get_mut();
+                    let ty = |found: &Found| found.what.map(|(ty, _)| ty);
+                    // Of two that are of one object it fills the first only.
+                    let is_same = first.id == found.id && first.owner != found.owner;
+                    if !is_same || ty(first) != ty(&found) {
+                        first.what = None;
+                    }
+                    first.owner = found.owner;
+                }
+            }
+        }
+        let mut slots: Vec<_> = ids
+            .into_values()
+            .filter(|found| found.id.len() <= MAX_NAME)
+            .filter_map(|found| {
+                let (ty, value) = found.what?;
+                let start = starts.get(found.id).and_then(|start| start.get("p"));
+                Some((found.id.into(), Fill::of(ty, start.unwrap_or(value))?))
+            })
+            .collect();
+        slots.sort_unstable_by(|(a, _): &(Box<str>, _), (b, _)| a.cmp(b));
+        slots.truncate(1 << NTH_BITS);
+
+        slots
+    }
+}
+
+/// The number that ThorVG knows an id by: `djb2Encode`. It ends at a zero, and two ids can have
+/// the same.
+fn hash_of(id: &str) -> c_ulong {
+    let bytes = id.bytes().take_while(|&byte| byte != 0);
+    bytes.fold(5381, |hash: c_ulong, byte| {
+        hash.wrapping_mul(33)
+            .wrapping_add(byte as c_char as c_ulong)
+    })
 }
 
 impl Open {
     fn read(data: &[u8]) -> Self {
         let json = std::str::from_utf8(data).ok();
-        let Some(json) = json.and_then(|json| Value::parse(json).ok()) else {
+        let Some(json) = json.and_then(|json| Value::parse_strict(json).ok()) else {
             return Self::default();
         };
-        let mut found = Found::new();
+        let mut search = Search::default();
         for (key, field) in json.as_object().unwrap_or_default() {
-            if matches!(&**key, "assets" | "layers") {
-                let at = At {
-                    key,
-                    within: "",
-                    ty: "",
-                    is_in_mask: false,
-                };
-                look(field, at, json.get("slots"), &mut found);
-            }
+            let place = match &**key {
+                "assets" => Place::Asset,
+                "layers" => Place::Layer,
+                "slots" => continue,
+                _ => Place::Other,
+            };
+            search.look(field, place, None, 0);
         }
-        let slots = found.into_iter().filter_map(|(id, fill)| Some((id, fill?)));
+        let starts = json.get("slots").and_then(Value::as_object);
+        let starts = starts.into_iter().flatten();
+        let starts = starts.map(|(id, start)| (&**id, start)).collect();
 
         // Where they are is told from where the time of the animation starts, and not from
         // the first frame it shows.
@@ -206,7 +339,7 @@ impl Open {
         });
 
         Self {
-            slots: slots.take(1 << NTH_BITS).collect(),
+            slots: search.slots(&starts),
             markers: markers.collect(),
         }
     }
@@ -227,6 +360,8 @@ struct Told {
     json: Vec<u8>,
     /// What ThorVG has it as, or 0.
     code: u32,
+    /// What it takes ThorVG to read it, as steps.
+    work: usize,
     is_stale: bool,
 }
 
@@ -240,6 +375,15 @@ impl Filled {
         copy.is_stale = !copy.slots.is_empty();
 
         copy
+    }
+
+    /// What it takes to fill all of them once more, as steps.
+    pub(super) fn work(&self) -> usize {
+        let work = self.slots.values().map(|told| {
+            let read = BYTE_WORK * told.json.len();
+            told.work.saturating_add(read)
+        });
+        work.fold(0, usize::saturating_add)
     }
 
     /// Has ThorVG have the slots as they are here.
@@ -342,12 +486,13 @@ impl Scene {
         Ok((nth, name, fill))
     }
 
-    /// Fills a slot with what `write` makes of what it is, if that is of the kind to be.
-    /// Whether it was filled with something else.
+    /// Fills a slot with what `write` makes of what it is, if that is of the kind to be. That
+    /// takes ThorVG so much `work` to read. Whether it was filled with something else.
     fn fill_slot(
         &mut self,
         id: u32,
         slot: u32,
+        work: usize,
         write: impl FnOnce(&Fill, &mut String) -> bool,
     ) -> Result<bool, Refused> {
         let (nth, name, fill) = self.slot_of(id, slot)?;
@@ -362,15 +507,21 @@ impl Scene {
         }
         json.push('\0');
 
-        self.tell_slot(id, nth, json.into_bytes())
+        self.tell_slot(id, nth, json.into_bytes(), work)
     }
 
-    fn tell_slot(&mut self, id: u32, nth: u16, json: Vec<u8>) -> Result<bool, Refused> {
+    fn tell_slot(
+        &mut self,
+        id: u32,
+        nth: u16,
+        json: Vec<u8>,
+        work: usize,
+    ) -> Result<bool, Refused> {
         let filled = self.sprite(id)?.filled.get_or_insert_default();
         let told = filled.slots.entry(nth).or_default();
         let is_other = told.json != json;
         if is_other {
-            (told.json, told.is_stale) = (json, true);
+            (told.json, told.work, told.is_stale) = (json, work, true);
             filled.is_stale = true;
         }
 
@@ -379,7 +530,7 @@ impl Scene {
 
     pub(crate) fn set_slot_color(&mut self, id: u32, slot: u32, to: u32) -> Result<(), Refused> {
         let [r, g, b, _] = channels(to).map(|channel| f32::from(channel) / 255.0);
-        self.fill_slot(id, slot, |fill, out| {
+        self.fill_slot(id, slot, 0, |fill, out| {
             write_value(out, |out| {
                 write_seq(out, &[r, g, b], |of, out| write_f32(*of, out))
             });
@@ -391,7 +542,7 @@ impl Scene {
 
     pub(crate) fn set_slot_number(&mut self, id: u32, slot: u32, to: f32) -> Result<(), Refused> {
         let [to] = sizes([to])?;
-        self.fill_slot(id, slot, |fill, out| {
+        self.fill_slot(id, slot, 0, |fill, out| {
             write_value(out, |out| write_f32(to, out));
             matches!(fill, Fill::Number)
         })?;
@@ -406,7 +557,7 @@ impl Scene {
         to: [f32; 2],
     ) -> Result<(), Refused> {
         let to = sizes(to)?;
-        self.fill_slot(id, slot, |fill, out| {
+        self.fill_slot(id, slot, 0, |fill, out| {
             write_value(out, |out| {
                 write_seq(out, &to, |of, out| write_f32(*of, out))
             });
@@ -422,9 +573,15 @@ impl Scene {
             return Err("a text longer than 65,536 bytes");
         }
         let to = std::str::from_utf8(to).map_err(|_| "a text that is not UTF-8")?;
-        self.spend(TEXT_WORK * to.len())?;
-        self.fill_slot(id, slot, |fill, out| {
-            let Fill::Text(text) = fill else {
+        // One that changes over time says it in each of its frames.
+        let Fill::Text(text, len) = self.slot_of(id, slot)?.2 else {
+            return Err(ANOTHER_KIND);
+        };
+        let work = to.len().saturating_mul(text.keyframes.len());
+        let work = work.saturating_add(*len).saturating_mul(TEXT_WORK);
+        self.spend(work)?;
+        self.fill_slot(id, slot, work, |fill, out| {
+            let Fill::Text(text, _) = fill else {
                 return false;
             };
             let mut text = text.clone();
@@ -454,7 +611,7 @@ impl Scene {
         let Some(work) = self.image_work(name)? else {
             return Ok(false);
         };
-        let is_other = self.fill_slot(id, slot, |fill, out| {
+        let is_other = self.fill_slot(id, slot, work, |fill, out| {
             let Fill::Image([w, h]) = *fill else {
                 return false;
             };
@@ -487,7 +644,7 @@ impl Scene {
         let (nth, ..) = self.slot_of(id, slot)?;
         // One that was never filled is so already.
         if self.sprite(id)?.filled.is_some() {
-            self.tell_slot(id, nth, Vec::new())?;
+            self.tell_slot(id, nth, Vec::new(), 0)?;
         }
 
         Ok(())
@@ -500,4 +657,167 @@ fn write_value(out: &mut String, value: impl FnOnce(&mut String)) {
     property.field("a").push('0');
     value(property.field("k"));
     property.finish();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COLOR: u32 = 0;
+    const NUMBER: u32 = 3;
+    const POINT: u32 = 4;
+
+    fn found(json: &str) -> Vec<(String, u32)> {
+        let open = Open::read(json.as_bytes());
+        let slots = open.slots.iter();
+        slots
+            .map(|(id, fill)| (id.to_string(), fill.kind()))
+            .collect()
+    }
+
+    /// Of a layer with these shapes.
+    fn found_in(shapes: &str) -> Vec<(String, u32)> {
+        found(&format!(r#"{{"layers":[{{"ty":4,"shapes":[{shapes}]}}]}}"#))
+    }
+
+    fn fill(id: &str) -> String {
+        format!(r#"{{"ty":"fl","c":{{"sid":"{id}","k":[1,0,0]}}}}"#)
+    }
+
+    fn is(expected: &[(&str, u32)]) -> Vec<(String, u32)> {
+        let expected = expected.iter();
+        expected
+            .map(|(id, kind)| ((*id).to_owned(), *kind))
+            .collect()
+    }
+
+    /// ThorVG casts all that have an id to what the first of them is, so the kinds of the contract
+    /// are not enough: to it, how opaque something is, is not a number as others are.
+    #[test]
+    fn an_id_is_of_one_type() {
+        let two = |a: &str, b: &str| {
+            let property = |of: &str| of.replace('$', r#"{"sid":"x","k":[1,2]}"#);
+            found_in(&format!("{},{}", property(a), property(b)))
+        };
+        let of = [
+            (r#"{"ty":"rd","r":$}"#, NUMBER),
+            (r#"{"ty":"fl","o":$}"#, NUMBER),
+            (r#"{"ty":"fl","c":$}"#, COLOR),
+            (r#"{"ty":"el","p":$}"#, POINT),
+            (r#"{"ty":"el","s":$}"#, POINT),
+        ];
+        for (a, (one, kind)) in of.iter().enumerate() {
+            for (b, (other, _)) in of.iter().enumerate() {
+                let expected = if a == b { is(&[("x", *kind)]) } else { is(&[]) };
+                assert_eq!(two(one, other), expected, "{one} {other}");
+            }
+        }
+        // It fills only the first of two that one object has.
+        let twice = r#"{"ty":"tm","s":{"sid":"x","k":1},"e":{"sid":"x","k":1}}"#;
+        assert_eq!(found_in(twice), is(&[]));
+        assert_eq!(found_in(&twice.replacen("\"x\"", "\"y\"", 1)).len(), 2);
+    }
+
+    /// It knows them by a number, which two can have, and which ends at a zero.
+    #[test]
+    fn ids_that_thorvg_takes_for_the_same_are_none() {
+        assert_eq!(hash_of("Ab"), hash_of("BA"));
+        assert_eq!(hash_of("a"), hash_of("a\0b"));
+        assert_ne!(hash_of("é"), hash_of("e"));
+        for (one, other) in [("Ab", "BA"), ("a", "a\\u0000b")] {
+            assert_eq!(found_in(&fill(one)).len(), 1);
+            assert_eq!(found_in(&fill(other)).len(), 1);
+            let both = format!("{},{}", fill(one), fill(other));
+            assert_eq!(found_in(&both), is(&[]), "{one}");
+            // Where the other cannot be filled at all.
+            let mask = format!(r#"[{{"o":{{"sid":"{other}","k":1}}}}]"#);
+            let json = format!(
+                r#"{{"layers":[{{"masksProperties":{mask},"shapes":[{}]}}]}}"#,
+                fill(one)
+            );
+            assert_eq!(found(&json), is(&[]), "{one}");
+        }
+    }
+
+    /// It lets go of a shape that is hidden, and of the glyphs of a font that is not there, and
+    /// writes to them all the same.
+    #[test]
+    fn what_thorvg_let_go_of_is_none() {
+        let hidden = |hd: &str| {
+            let group = r#"{"ty":"gr","it":[$],"hd":@}"#;
+            found_in(&group.replace('$', &fill("x")).replace('@', hd))
+        };
+        assert_eq!(hidden("false"), is(&[("x", COLOR)]));
+        for hd in ["true", "1", "null", "\"\""] {
+            assert_eq!(hidden(hd), is(&[]), "{hd}");
+        }
+        // Also if it is to be seen elsewhere.
+        let one = fill("x").replace("\"ty\"", "\"hd\":true,\"ty\"");
+        assert_eq!(found_in(&format!("{one},{}", fill("x"))), is(&[]));
+
+        let glyph = format!(
+            r#"{{"layers":[{{"shapes":[{}]}}],"chars":[{{"data":{{"shapes":[{}]}}}}]}}"#,
+            fill("x"),
+            fill("x")
+        );
+        assert_eq!(found(&glyph), is(&[]));
+        assert_eq!(found(&glyph.replacen("\"x\"", "\"y\"", 1)).len(), 1);
+    }
+
+    /// Whatever ThorVG could read in another way is as if it had no slots.
+    #[test]
+    fn what_can_be_read_in_two_ways_is_none() {
+        // What it is comes last, which is as good, but where strings have braces.
+        let last = |name: &str| {
+            let shape = r#"{"nm":"$","c":{"sid":"x","k":[1,0,0]},"ty":"fl"}"#;
+            found_in(&shape.replace('$', name))
+        };
+        assert_eq!(last("a"), is(&[("x", COLOR)]));
+        for name in ["{", "}", "a {b}"] {
+            assert_eq!(last(name), is(&[]), "{name}");
+            let first = fill("x").replace("\"c\"", &format!("\"nm\":\"{name}\",\"c\""));
+            assert_eq!(found_in(&first), is(&[("x", COLOR)]), "{name}");
+        }
+        for twice in [
+            r#"{"ty":"zz","ty":"sr","pt":{"sid":"x","k":1}}"#,
+            r#"{"ty":"fl","c":{"sid":"y","sid":"x","k":[1,0,0]}}"#,
+            r#"{"ty":"fl","hd\u0000":true,"c":{"sid":"x","k":[1,0,0]}}"#,
+        ] {
+            assert_eq!(found_in(twice), is(&[]), "{twice}");
+        }
+        for broken in [
+            "",
+            "[]",
+            "{",
+            r#"{"layers":7}"#,
+            r#"{"layers":[{"ks":[[]]}]}"#,
+        ] {
+            assert_eq!(found(broken), is(&[]), "{broken}");
+        }
+        assert!(Open::read(b"{\"nm\":\"\xFF\"}").slots.is_empty());
+        let long = fill(&"x".repeat(MAX_NAME + 1));
+        assert_eq!(found_in(&long), is(&[]));
+        assert_eq!(found_in(&long.replacen('x', "", 1)).len(), 1);
+    }
+
+    /// Those that say what they start as in one place, however many there are.
+    #[test]
+    fn many_are_found_in_no_time() {
+        let count = 20_000;
+        let starts: Vec<_> = (0..count)
+            .map(|nth| format!(r#""{nth}":{{"p":{{"k":[1,0,0]}}}}"#))
+            .collect();
+        let shapes: Vec<_> = (0..count)
+            .map(|nth| format!(r#"{{"ty":"fl","c":{{"sid":"{nth}"}}}}"#))
+            .collect();
+        let json = format!(
+            r#"{{"slots":{{{}}},"layers":[{{"shapes":[{}]}}]}}"#,
+            starts.join(","),
+            shapes.join(",")
+        );
+        let start = std::time::Instant::now();
+        assert_eq!(found(&json).len(), count);
+        // It takes some 60 ms with no optimization, and took minutes when each was looked for.
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
 }

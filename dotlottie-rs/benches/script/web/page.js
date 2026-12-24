@@ -326,6 +326,34 @@ async function checkSharing(core, wasm) {
   return failed;
 }
 
+/** What a script is told by the system is what the page knows, and the page reads what it logs. */
+function checkSystem(core, wasm) {
+  const failed = [];
+  const player = new core.DotLottiePlayerWasm();
+  player.setup_sw_target(SIDE, SIDE);
+  const lines = () => {
+    const all = [];
+    for (let line; (line = player.poll_script_log()) !== undefined; ) all.push(line);
+    return all;
+  };
+  player.set_script_seed(4_000_000_000);
+  player.load_script_data(wasm, SIDE, SIDE);
+  const [seed, now, ...rest] = lines();
+  if (seed !== "seed 4000000000") failed.push(`a script has the seed that is set: ${seed}`);
+  const [, seconds, offset] = now?.split(" ").map(Number) ?? [];
+  // Some pages of a test have a clock that is a little off.
+  if (!(Math.abs(seconds - Date.now() / 1000) < 5)) failed.push(`a script knows the time: ${now}`);
+  if (offset !== new Date().getTimezoneOffset() * -60) failed.push(`a script knows the time here: ${now}`);
+  const expected = ["a space is measured: true", "nothing is found: true"];
+  if (String(rest) !== String(expected)) failed.push(`a script logs what it finds: ${rest}`);
+  player.tick(FRAME);
+  if (player.script_error() === undefined) failed.push("a script that panics is stopped");
+  const [last] = lines();
+  if (last !== "é") failed.push(`what a script logs is there after it failed: ${last}`);
+  player.free();
+  return failed;
+}
+
 /**
  * Scripts have workers: in threads, of which `hasThreads` says whether the page allows any,
  * or on the page's own.
@@ -529,6 +557,7 @@ globalThis.run = async ({ hashes, each, effects: names, isMeasured }) => {
   failed.push(...await checkSharing(core, effects.lava));
   failed.push(...(await checkStacks(core, await bytes("/deep.wasm"))));
   failed.push(...(await checkCrew(core, await bytes("/crew.wasm"), true)));
+  failed.push(...checkSystem(core, await bytes("/system.wasm")));
   const results = isMeasured && !globalThis.crossOriginIsolated ? measure(core, { scalar, simd }, effects, each) : {};
   if (isMeasured) results[globalThis.crossOriginIsolated ? "jobs/threads" : "jobs/one after another"] = jobs.took;
 

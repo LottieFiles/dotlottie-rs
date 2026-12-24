@@ -16,6 +16,10 @@ crate-type = ["cdylib"]
 name = "crew"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "system"
+crate-type = ["cdylib"]
+
 [dependencies]
 dotlottie-script = { path = "../../../../dotlottie-script/rust" }
 wit-bindgen = { version = "0.64", default-features = false, features = ["macros"] }

@@ -55,6 +55,7 @@ pub(super) fn asset(name: &str) -> Option<Vec<u8>> {
         Some(("filled", slot)) => slot,
         None if name == "open" => "",
         None if name == "every" => return Some(every().into_bytes()),
+        None if name == "often" => return Some(often().into_bytes()),
         _ => return None,
     };
     let mut json = OPEN.to_owned();
@@ -307,6 +308,48 @@ fn a_script_fills_what_it_found() {
     assert!(player.pixels() == shows("filled:turn", "7"));
 }
 
+/// `open` with a text that is another in each of 100 frames.
+fn often() -> String {
+    let json = String::from_utf8(asset("open").unwrap()).unwrap();
+    let from = json.find(r#"{"s":{"f":"Public""#).unwrap();
+    let to = from + json[from..].find("}]").unwrap() + 1;
+    let frames: Vec<_> = (0..100)
+        .map(|nth| json[from..to].replace(r#""t":0}"#, &format!(r#""t":{nth}}}"#)))
+        .collect();
+
+    format!("{}{}{}", &json[..from], frames.join(","), &json[to..])
+}
+
+/// What ThorVG has to read is counted, however little a script says to have it do that.
+#[test]
+fn what_it_takes_to_fill_slots_is_counted() {
+    let _player = player();
+    let mut scene = Scene::new(assets()).unwrap();
+    let once = shown(&mut scene, "open");
+    let often = shown(&mut scene, "often");
+    let [text, texts] =
+        [once, often].map(|id| scene.find_slot(id, b"text", TEXT).unwrap().unwrap());
+    scene.flush().unwrap();
+    let long = [b'a'; 1 << 16];
+    scene.set_slot_text(once, text, &long).unwrap();
+    scene.set_slot_text(often, texts, b"short").unwrap();
+    assert!(scene.set_slot_text(often, texts, &long).is_err());
+
+    // As often as it is copied, which needs no other call.
+    let copies = |scene: &mut Scene, id| {
+        scene.flush().unwrap();
+        let copy = |_: &u32| {
+            let to = scene.reserve().unwrap();
+            scene.duplicate(id, to).is_ok()
+        };
+        (0..200).take_while(copy).count()
+    };
+    let plain = shown(&mut scene, "open");
+    assert_eq!(copies(&mut scene, plain), 200);
+    let filled = copies(&mut scene, once);
+    assert!((1..60).contains(&filled), "{filled}");
+}
+
 /// They are counted from the first frame that is shown, which is not the first of the time that
 /// the designer had.
 #[test]
@@ -443,8 +486,9 @@ fn every() -> String {
             number("effect-o")
         ),
         format!(
-            r#""ty":5,{still},"t":{{"a":[{range}],"d":{},"m":{{"a":{{"k":[0,0]}}}},"p":{{}}}}"#,
-            document("+text", public)
+            r#""ty":5,{still},"t":{{"a":[{range}],"d":{},"m":{{"a":{}}},"p":{{}}}}"#,
+            document("+text", public),
+            point("+align")
         ),
         // ThorVG ends the process for one that is drawn.
         format!(
@@ -465,6 +509,16 @@ fn every() -> String {
             number("two-places"),
             point("two-kinds"),
             number("two-places")
+        ),
+        // To ThorVG those are not one type, though both are numbers.
+        format!(
+            r#""ty":4,"ks":{{"o":{},"r":{},"p":{{"k":[0,0]}},"a":{{"k":[0,0]}},"s":{{"k":[100,100]}}}},"shapes":[{{"ty":"gr","hd":true,"it":[{{"ty":"fl","c":{},"o":{{"k":100}}}}]}},{{"nm":"a","c":{},"o":{{"k":100}},"ty":"fl"}},{{"ty":"tm","m":1,"s":{},"e":{},"o":{{"k":0}}}}]"#,
+            number("two-types"),
+            number("two-types"),
+            color("hidden"),
+            color("+type-last"),
+            number("twice"),
+            number("twice")
         ),
         format!(r#""ty":2,"refId":"i",{still}"#),
         format!(

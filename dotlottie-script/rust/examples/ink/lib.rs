@@ -14,7 +14,7 @@ use dotlottie_script::*;
 use self::{
     bells::Bells,
     fluid::{between, Fluid, ACROSS},
-    kit::{math::middle, Color, F32x4, Label, Random, Vec2},
+    kit::{math::middle, Color, F32x4, Random, Vec2},
 };
 
 const WIDTHS: [usize; 3] = [480, 960, 1280];
@@ -161,8 +161,6 @@ struct Ink {
     bells: Bells,
     stage: Size,
     picture: Picture,
-    /// What it says until somebody draws.
-    words: Group,
 }
 
 impl Ink {
@@ -201,20 +199,6 @@ impl Script for Ink {
         let picture = Picture::new();
         picture.set_size(stage.width, stage.height);
         root().add(&picture);
-        let words = Group::new();
-        root().add(&words);
-        for (text, y, mut label) in [
-            ("Draw on it", 652.0, Label::new(30.0, Color::WHITE, 0.9)),
-            (
-                "A fluid worked out 60 times a second. Every drop is a note.",
-                682.0,
-                Label::new(18.0, Color::hex(0xb9bbd6), 0.0),
-            ),
-        ] {
-            label.say(text);
-            label.put(40.0, y);
-            words.add(&label);
-        }
 
         Self {
             fluid: Fluid::new(),
@@ -231,7 +215,6 @@ impl Script for Ink {
             bells: Bells::new(),
             stage,
             picture,
-            words,
         }
     }
 
@@ -307,7 +290,6 @@ impl Script for Ink {
         self.fluid.step(delta);
         self.dye.carry(&self.fluid, delta);
         self.dye.finish(&self.picture);
-        self.words.set_visible(self.idle > 2.0 && self.time < 14.0);
     }
 }
 

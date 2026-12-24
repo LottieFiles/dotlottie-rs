@@ -19,9 +19,9 @@ mod shapes;
 use dotlottie_script::*;
 
 use self::{
-    kit::{math::middle, Color, Label, Random, Vec2},
+    kit::{math::middle, Random, Vec2},
     light::Light,
-    motion::{move_all, Block, Well, LANE},
+    motion::{move_all, Block, Well},
     pad::Pad,
     shapes::{Finder, Shape},
 };
@@ -52,7 +52,6 @@ struct Particles {
     pad: Pad,
     stage: Size,
     picture: Picture,
-    count: Label,
 }
 
 impl Particles {
@@ -62,7 +61,6 @@ impl Particles {
         while self.blocks.len() < blocks {
             self.blocks.push(Block::new(&mut random));
         }
-        self.count.say(&grouped(blocks * LANE));
     }
 
     /// More of them while frames come in time, and fewer once they do not.
@@ -127,30 +125,11 @@ impl Particles {
     }
 }
 
-/// A number with its thousands apart.
-fn grouped(number: usize) -> String {
-    let (millions, rest) = (number / 1_000_000, number % 1_000_000);
-    let (thousands, ones) = (rest / 1000, rest % 1000);
-
-    if millions > 0 {
-        format!("{millions},{thousands:03},{ones:03}")
-    } else {
-        format!("{thousands},{ones:03}")
-    }
-}
-
 impl Script for Particles {
     fn init(stage: Size) -> Self {
         let picture = Picture::new();
         picture.set_size(stage.width, stage.height);
         root().add(&picture);
-        let count = Label::new(34.0, Color::WHITE, 1.0);
-        count.put(36.0, 660.0);
-        root().add(&count);
-        let mut hint = Label::new(17.0, Color::hex(0x9aa0c8), 0.0);
-        hint.say("particles, each worked out every frame");
-        hint.put(37.0, 686.0);
-        root().add(&hint);
 
         let mut particles = Self {
             blocks: Vec::with_capacity(SIZES[2]),
@@ -167,7 +146,6 @@ impl Script for Particles {
             pad: Pad::new(),
             stage,
             picture,
-            count,
         };
         particles.fill(SIZES[0]);
 

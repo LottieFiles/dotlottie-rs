@@ -19,7 +19,6 @@ pub enum Shape {
     Name,
     Heart,
     Rings,
-    Claim,
 }
 
 /// From a point to another.
@@ -30,25 +29,17 @@ impl Shape {
         match self {
             Self::Name => Self::Heart,
             Self::Heart => Self::Rings,
-            Self::Rings => Self::Claim,
-            Self::Claim => Self::Name,
+            Self::Rings => Self::Name,
         }
     }
 
     /// The outlines of a shape that is letters.
     fn lines(self) -> Vec<Line> {
-        let center = WIDTH as f32 / 2.0;
-        let texts: &[_] = match self {
-            Self::Name => &[("dotLottie", 440.0, 270.0)],
-            Self::Claim => &[
-                ("every frame,", 320.0, 180.0),
-                ("by a plugin", 520.0, 180.0),
-            ],
-            Self::Heart | Self::Rings => &[],
-        };
-        let letters = texts
-            .iter()
-            .flat_map(|&(text, y, size)| outlines(text, Vec2::new(center, y), size));
+        if self != Self::Name {
+            return Vec::new();
+        }
+        let middle = Vec2::new(WIDTH as f32 / 2.0, 440.0);
+        let letters = outlines("LottieFiles", middle, 240.0);
         let mut lines = Vec::new();
         let (mut at, mut start) = (Vec2::ZERO, Vec2::ZERO);
         for segment in letters {
@@ -172,7 +163,7 @@ impl Message for Shape {
     }
 
     fn read(from: &mut &[u8]) -> Option<Self> {
-        let all = [Self::Name, Self::Heart, Self::Rings, Self::Claim];
+        let all = [Self::Name, Self::Heart, Self::Rings];
 
         all.get(usize::from(u8::read(from)?)).copied()
     }

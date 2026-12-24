@@ -615,7 +615,9 @@ player). What differs:
 - Their sounds are made once by a worker, and not on an audio thread as they are played: none
   moves from left to right. The chords of `particles` open with speed by mixing two sounds, and
   the wind of `glide` by being played faster.
-- The words are in the font of the player, over the picture, and say "script" for "plugin".
+- The words are in the font of the player, over the picture, and say "script" for "plugin". Since
+  that was compared, `ink` and `particles` have none any more, and the particles spell
+  "LottieFiles". The times are from before.
 - `glide` makes its land over 185 frames and not before the first, which froze it for 0.7 s.
 - `particles` has the outlines of its letters with it, of Cantarell (SIL OFL 1.1).
 

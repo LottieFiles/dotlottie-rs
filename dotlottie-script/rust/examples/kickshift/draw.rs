@@ -13,7 +13,7 @@ use dotlottie_script::*;
 use super::{
     bowl::{is_outside, lay, Bowl, LIGHT},
     data::Arena,
-    models::{Role, Tint, MODELS},
+    models::{Tint, MODELS},
     parts::{center, faded, filled, glow, hex, lit, mix, polygon, put, words, Art, WHITE},
     v3::{heading, v3, Camera, Pen, Seen, NEAR, V3},
     world::{
@@ -30,9 +30,40 @@ const BALL_TURN: f32 = 120.0;
 /// How far aside a shadow is for each unit that what throws it is above the floor.
 const SHADOW: V3 = v3(0.25, 0.31, 0.0);
 
-fn brightness(normal: V3) -> f32 {
-    let facing = normal.dot(LIGHT);
-    0.7 + 0.4 * facing.max(0.0) + 0.12 * facing.min(0.0)
+/// What decides how the faces of a car look.
+struct Look {
+    paint: u32,
+    dark: u32,
+    to_eye: V3,
+}
+
+impl Look {
+    fn shade(&self, tint: Tint, normal: V3) -> u32 {
+        // How rough it is, and how much of the light it throws back.
+        let (color, gloss) = match tint {
+            Tint::Paint => (self.paint, 0.38),
+            Tint::Under => (mix(self.paint, 0x000000, 0.5), 0.0),
+            Tint::Stripe => (0xF6F8FA, 0.3),
+            Tint::Glass => (0x24405C, 0.9),
+            Tint::Sheen => (0x6FA3C8, 0.4),
+            Tint::Metal => (0xC4CDD6, 0.7),
+            Tint::Trim => return 0x23272F,
+            Tint::Tyre => return if normal.z > 0.35 { 0x2A2D35 } else { 0x17191E },
+            Tint::Dark => return 0x0E1015,
+            Tint::Lamp => return 0xFFF6CF,
+            Tint::Tail => return 0xFF2E45,
+        };
+        // Light goes round a corner a little, and what is turned away takes the color of
+        // shadows rather than black.
+        let facing = normal.dot(LIGHT) * 0.5 + 0.5;
+        let shadow = mix(mix(color, 0x000000, 0.38), self.dark, 0.3);
+        let lit = mix(shadow, color, facing * 1.35);
+        let half = (LIGHT + self.to_eye).norm();
+        let shine = normal.dot(half).max(0.0).powi(26) * gloss;
+        let sky = normal.z.max(0.0) * 0.035;
+
+        mix(lit, 0xFFFFFF, sky + shine)
+    }
 }
 
 /// Turns a sprite by `angle` and scales it, with its point `at` put at `(x, y)`.
@@ -239,7 +270,11 @@ struct CarNode {
     is_inside: bool,
     world: Vec<V3>,
     seen: Vec<Seen>,
-    batch: Path,
+    /// Its parts, those that are drawn first at the start.
+    order: Vec<usize>,
+    /// How far its wheels are turned, and where it was.
+    spin: f32,
+    last: V3,
 }
 
 /// The name of who drives, on a plate so that it can be read over anything.
@@ -493,7 +528,9 @@ impl Scene {
                 is_inside: false,
                 world: vec![V3::ZERO; points],
                 seen: vec![V3::ZERO; points],
-                batch: Path::new(),
+                order: Vec::new(),
+                spin: 0.0,
+                last: V3::ZERO,
             });
         }
         self.order.clear();
@@ -628,127 +665,91 @@ impl Scene {
         let to_eye = camera.pos - origin;
         let eye = v3(to_eye.dot(ex), to_eye.dot(ey), to_eye.dot(ez)) + pivot;
 
-        let (sin_s, cos_s) = (pose.steer * 0.5).sin_cos();
+        // The wheels turn by how far it went the way it faces.
+        let ahead = (pose.pos - car.last).dot(heading(pose.heading));
+        car.last = pose.pos;
+        if ahead.abs() < 120.0 {
+            car.spin = (car.spin - ahead / 14.0) % TAU;
+        }
+        let steer = (pose.steer * 0.5).sin_cos();
+        let still = (0.0, 1.0);
         for part in &model.parts {
-            let steers = matches!(part.role, Role::Wheel(_, true));
-            for at in part.points.0..part.points.1 {
-                let mut point = model.points[at];
-                if steers {
-                    point = part.center + (point - part.center).turned(sin_s, cos_s);
-                }
-                let world = place(point);
-                car.world[at] = world;
-                car.seen[at] = camera.see(world);
+            let points = part.points.0..part.points.1;
+            let seen = car.world[points.clone()]
+                .iter_mut()
+                .zip(&mut car.seen[points.clone()]);
+            for (&point, (world, seen)) in model.points[points].iter().zip(seen) {
+                let point = part.wheel.map_or(point, |wheel| {
+                    let (sin, cos) = car.spin.sin_cos();
+                    let v = point - wheel.middle;
+                    let v = v3(v.x * cos - v.z * sin, v.y, v.x * sin + v.z * cos);
+                    let (sin, cos) = if wheel.steers { steer } else { still };
+
+                    wheel.middle + v.turned(sin, cos)
+                });
+                *world = place(point);
+                *seen = camera.see(*world);
             }
         }
 
-        // Far parts first.
-        let mut parts: [(f32, f32, usize); 8] = [(0.0, 0.0, usize::MAX); 8];
-        for (slot, part) in model.parts.iter().enumerate().take(8) {
-            let key = match part.role {
-                Role::Body => 0.0,
-                Role::Top | Role::Wing => {
-                    if eye.z > model.deck {
-                        1.0
-                    } else {
-                        -1.0
-                    }
-                }
-                Role::Wheel(side, _) => {
-                    if eye.y * side as f32 > model.half_width || eye.z < 8.0 {
-                        2.0
-                    } else {
-                        -2.0
-                    }
-                }
-            };
-            parts[slot] = (key, -camera.see(place(part.center)).z, slot);
-        }
-        let used = model.parts.len().min(8);
-        parts[..used].sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        model.order(eye, &mut car.order);
+        let look = Look {
+            paint: car.look.paint,
+            dark: self.dark,
+            to_eye: to_eye.norm(),
+        };
+        let is_near = seen_at.z < 1400.0;
+        // What comes out alike one after the other is one shape.
+        let path = &mut self.pen.path;
+        path.clear();
+        let mut color = None;
+        for &nth in &car.order {
+            let part = &model.parts[nth];
+            for face in part.faces.iter().filter(|face| is_near || !face.is_detail) {
+                let corner = |at: u16| (car.world[at as usize], car.seen[at as usize]);
+                // As a wheel turns so do its faces, so where they look is found anew.
+                let normal = match part.wheel {
+                    Some(_) => {
+                        let [a, b, c] = [0, face.at.len() / 3, face.at.len() * 2 / 3]
+                            .map(|nth| corner(face.at[nth]).0);
 
-        let paint = car.look.paint;
-        for &(_, _, slot) in &parts[..used] {
-            let part = &model.parts[slot];
-            let steers = matches!(part.role, Role::Wheel(_, true));
-            // Tyres and trim are dark enough to take one shade a part, and
-            // so one shape.
-            let mut dark: Option<Tint> = None;
-            car.batch.clear();
-            'faces: for face in &part.faces {
-                let mut normal = face.normal;
-                if steers {
-                    normal = normal.turned(sin_s, cos_s);
-                }
-                let normal = ex * normal.x + ey * normal.y + ez * normal.z;
-                let first = car.world[face.at[0] as usize];
-                if normal.dot(camera.pos - first) <= 0.0 {
+                        (b - a).cross(c - a).norm()
+                    }
+                    None => ex * face.normal.x + ey * face.normal.y + ez * face.normal.z,
+                };
+                if normal.dot(camera.pos - corner(face.at[0]).0) <= 0.0
+                    || face.at.iter().any(|&at| corner(at).1.z <= NEAR)
+                {
                     continue;
                 }
-                let batched = matches!(face.tint, Tint::Tyre | Tint::Trim);
-                if face.at.iter().any(|&at| car.seen[at as usize].z <= NEAR) {
-                    continue 'faces;
-                }
-                let path = if batched {
-                    &mut car.batch
-                } else {
-                    &mut self.pen.path
-                };
-                if !batched {
+                let new = look.shade(face.tint, normal);
+                if let Some(old) = color.filter(|&old| old != new) {
+                    car.pool.draw(path, hex(old));
                     path.clear();
                 }
-                for (corner, &at) in face.at.iter().enumerate() {
-                    let (x, y) = camera.place(car.seen[at as usize]);
-                    if corner == 0 {
+                color = Some(new);
+                for (nth, &at) in face.at.iter().enumerate() {
+                    let (x, y) = camera.place(corner(at).1);
+                    if nth == 0 {
                         path.move_to(x, y);
                     } else {
                         path.line_to(x, y);
                     }
                 }
                 path.close();
-                if batched {
-                    dark = Some(face.tint);
-                    continue 'faces;
-                }
-                if let Some(tint) = dark.take() {
-                    let color = if tint == Tint::Tyre {
-                        0x1A1C22
-                    } else {
-                        0x2B303A
-                    };
-                    car.pool.draw(&car.batch, hex(color));
-                    car.batch.clear();
-                }
-                let light = brightness(normal);
-                let color = match face.tint {
-                    Tint::Paint => lit(paint, light),
-                    Tint::Under => lit(paint, light * 0.5),
-                    Tint::Glass => lit(0x2C4660, light * 1.12),
-                    Tint::Tyre | Tint::Trim => 0x1A1C22,
-                    Tint::Hub => lit(0xC9D1DA, light),
-                    Tint::Lamp => 0xFFF4C2,
-                    Tint::Tail => 0xFF3347,
-                    Tint::Stripe => lit(0xF4F6F8, light),
-                };
-                car.pool.draw(&self.pen.path, hex(color));
-            }
-            if let Some(tint) = dark {
-                let color = if tint == Tint::Tyre {
-                    0x1A1C22
-                } else {
-                    0x2B303A
-                };
-                car.pool.draw(&car.batch, hex(color));
             }
         }
-        self.pen.path.clear();
+        if let Some(color) = color {
+            car.pool.draw(path, hex(color));
+        }
+        path.clear();
         car.pool.end();
         self.sorting.push((seen_at.z, Thing::Car(index)));
 
         // The flame trails from the tail.
         if let Some(flame) = &car.flame {
-            let tail = place(v3(-58.0, 0.0, 19.0));
-            let tip = place(v3(-150.0, 0.0, 19.0));
+            let tail = place(v3(-60.0, 0.0, 17.0));
+            let tip = place(v3(-152.0, 0.0, 17.0));
             match (pose.boosting, camera.project(tail), camera.project(tip)) {
                 (true, Some((tx, ty, depth)), Some((px, py, _))) => {
                     let (dx, dy) = (tx - px, ty - py);

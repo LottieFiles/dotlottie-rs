@@ -94,6 +94,8 @@ struct Shared {
     /// What is to be sent, or to be done here.
     messages: VecDeque<Message>,
     answers: Vec<Message>,
+    /// Those that were not collected: a page that draws nothing goes on to hear of more.
+    answered: Held,
     /// What was not answered yet.
     held: Held,
     failure: Option<ScriptError>,
@@ -138,10 +140,6 @@ impl Hand {
         hand
     }
 
-    fn is_there(&self) -> bool {
-        self.thread.borrow().is_some()
-    }
-
     fn worker(&self, id: u32) -> Option<Rc<RefCell<Shared>>> {
         let workers = self.workers.borrow();
         let found = workers.iter().find(|(own, _)| *own == id);
@@ -165,8 +163,18 @@ impl Hand {
             return;
         };
         let mut worker = worker.borrow_mut();
+        if worker.failure.is_some() {
+            return;
+        }
         if let Ok(answer) = get(&data, "answer").dyn_into() {
-            worker.answers.push(answer);
+            match worker.answered.add(len(&answer), TOO_MANY_ANSWERS) {
+                Ok(()) => worker.answers.push(answer),
+                Err(why) => {
+                    worker.failure = Some(ScriptError::Refused(why));
+                    worker.answers.clear();
+                    self.forget(id);
+                }
+            }
         } else if let Some(len) = get(&data, "done").as_f64() {
             worker.held.remove(len as usize);
         } else {
@@ -183,6 +191,14 @@ impl Hand {
                 None if get(&why, "isSpent").is_truthy() => ScriptError::OutOfFuel,
                 None => ScriptError::Trap(format!("in a worker, {}", words())),
             });
+        }
+    }
+
+    /// Has the thread let go of a worker, once it has done what that was sent.
+    fn forget(&self, id: u32) {
+        if let Some(thread) = &*self.thread.borrow() {
+            // If it cannot be told it keeps a memory until it ends.
+            let _ = object(&[("id", &id.into())]).and_then(|gone| thread.post(&gone));
         }
     }
 
@@ -316,6 +332,7 @@ impl Worker {
             program: program.clone(),
             messages: VecDeque::new(),
             answers: Vec::new(),
+            answered: Held::default(),
             held: Held::default(),
             failure: None,
         }));
@@ -349,6 +366,7 @@ impl Worker {
             return Err(why);
         }
         answers.extend(shared.answers.drain(..));
+        shared.answered = Held::default();
         let Shared {
             place: Place::Here(own),
             messages,
@@ -378,10 +396,7 @@ impl Drop for Worker {
             .workers
             .borrow_mut()
             .retain(|(id, _)| *id != self.id);
-        if let (true, Some(thread)) = (self.hand.is_there(), &*self.hand.thread.borrow()) {
-            // If it cannot be told it keeps a memory until it ends.
-            let _ = object(&[("id", &self.id.into())]).and_then(|gone| thread.post(&gone));
-        }
+        self.hand.forget(self.id);
     }
 }
 

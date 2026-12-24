@@ -30,6 +30,8 @@ impl Work for Echo {
             4 => {
                 Shape::new();
             }
+            // Of ten there are more than may wait.
+            6 => return (self.asked, ask.nth, vec![0; 8 << 20]),
             5 => jobs::run(&mut [0; 9], |nth, it| *it = nth),
             _ => {}
         }
@@ -61,8 +63,9 @@ impl Script for Crew {
             .rect(0.0, 0.0, stage.width, stage.height, 0.0)
             .fill(0xFF0000FF);
         root().add(&shape);
-        let workers: Vec<Worker<Echo>> = (0..WORKERS).map(|_| Worker::new()).collect();
         let does = stage.width as u32;
+        let count = if does == 6 { 1 } else { WORKERS };
+        let workers: Vec<Worker<Echo>> = (0..count).map(|_| Worker::new()).collect();
         for (at, worker) in workers.iter().enumerate() {
             for nth in 0..2 * LENGTHS.len() {
                 worker.post(&Ask {

@@ -536,6 +536,8 @@ each:
   a browser has none to give, and natively it was not tried.
 - Where a page allows no workers, one message of each worker is done as a frame starts. It is
   there so that a script still works, not to be fast.
+- What a script takes for its workers has a limit also when it drops them, or when nothing is
+  drawn that would collect their answers: 7 threads, and 64 MB of answers for each worker.
 - They made the web build 29 KB larger, of 1.6 MB before it is compressed.
 - Firefox 155 crashes, with the whole tab, when a worker from a `blob:` is ended by `terminate`
   before it has read its first message. Ten lines of plain JavaScript do it. So the player tells

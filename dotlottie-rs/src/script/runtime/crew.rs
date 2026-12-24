@@ -5,10 +5,7 @@
 use std::{
     collections::VecDeque,
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{
-        atomic::{AtomicU32, Ordering},
-        Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
-    },
+    sync::{atomic::Ordering, Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
 };
 
@@ -140,31 +137,43 @@ impl Shared {
     }
 }
 
-#[derive(Default)]
 struct Due {
-    workers: VecDeque<Arc<Shared>>,
+    /// Those with a message that no thread has.
+    waiting: VecDeque<Arc<Shared>>,
+    /// How many workers there are.
+    workers: u32,
+    /// How many threads there are, with those that are at a message of a worker that was
+    /// dropped: a script that drops one after the other gets no more of them.
     threads: u32,
-    is_over: bool,
 }
 
-/// What the threads share.
-#[derive(Default)]
-struct Common {
+/// The threads. Each ends once there is no worker, and nobody waits for that: it may be long
+/// at a message.
+struct Crew {
     due: Mutex<Due>,
     wake: Condvar,
 }
 
-impl Common {
+static CREW: Crew = Crew {
+    due: Mutex::new(Due {
+        waiting: VecDeque::new(),
+        workers: 0,
+        threads: 0,
+    }),
+    wake: Condvar::new(),
+};
+
+impl Crew {
     fn push(&self, worker: Arc<Shared>) {
-        locked(&self.due).workers.push_back(worker);
+        locked(&self.due).waiting.push_back(worker);
         self.wake.notify_one();
     }
 
     /// What a thread does until no script has workers.
     fn attend(&self) {
         let mut due = locked(&self.due);
-        while !due.is_over {
-            let Some(worker) = due.workers.pop_front() else {
+        while due.workers > 0 {
+            let Some(worker) = due.waiting.pop_front() else {
                 due = self.wake.wait(due).unwrap_or_else(PoisonError::into_inner);
                 continue;
             };
@@ -175,52 +184,25 @@ impl Common {
             }
             due = locked(&self.due);
         }
-    }
-}
-
-/// The threads, for as long as there is a worker.
-struct Crew {
-    common: Arc<Common>,
-    cores: u32,
-    /// How many workers there are.
-    workers: AtomicU32,
-}
-
-impl Crew {
-    fn get() -> Arc<Self> {
-        static CREW: Mutex<Weak<Crew>> = Mutex::new(Weak::new());
-
-        let mut crew = locked(&CREW);
-        if let Some(crew) = crew.upgrade() {
-            return crew;
-        }
-        let made = Arc::new(Self {
-            common: Arc::default(),
-            cores: thread::available_parallelism().map_or(1, |cores| cores.get() as u32),
-            workers: AtomicU32::new(0),
-        });
-        *crew = Arc::downgrade(&made);
-
-        made
+        due.threads -= 1;
+        // Of workers that were dropped.
+        due.waiting.clear();
     }
 
-    /// Has a thread for each worker, up to one less than there are cores. Whether there is
-    /// any.
-    fn start(&self) -> bool {
-        let most = self
-            .cores
-            .min(THREADS.load(Ordering::Relaxed))
-            .min(MAX_LANES);
-        let wanted = self.workers.load(Ordering::Relaxed).min((most - 1).max(1));
-        let mut due = locked(&self.common.due);
+    /// Counts one more worker, and has a thread for each, up to one less than there are
+    /// cores. Whether there is any.
+    fn join(&'static self) -> bool {
+        let cores = thread::available_parallelism().map_or(1, |cores| cores.get() as u32);
+        let most = cores.min(THREADS.load(Ordering::Relaxed)).min(MAX_LANES);
+        let mut due = locked(&self.due);
+        due.workers += 1;
+        let wanted = due.workers.min((most - 1).max(1));
         while due.threads < wanted {
-            let common = Arc::clone(&self.common);
             let thread = thread::Builder::new()
                 .name("dotlottie-worker".into())
-                .spawn(move || {
-                    if let Some(_env) = ThreadEnv::new() {
-                        common.attend();
-                    }
+                .spawn(|| match ThreadEnv::new() {
+                    Some(_env) => self.attend(),
+                    None => locked(&self.due).threads -= 1,
                 });
             if thread.is_err() {
                 break;
@@ -230,30 +212,29 @@ impl Crew {
 
         due.threads > 0
     }
+
+    fn leave(&self) {
+        let mut due = locked(&self.due);
+        due.workers -= 1;
+        if due.workers == 0 {
+            drop(due);
+            self.wake.notify_all();
+        }
+    }
 }
 
-impl Drop for Crew {
-    /// Nobody waits for the threads: one may be long at a message. It ends after that, and
-    /// has all it needs until then.
-    fn drop(&mut self) {
-        let mut due = locked(&self.common.due);
-        due.is_over = true;
-        due.workers.clear();
-        drop(due);
-        self.common.wake.notify_all();
-    }
+#[cfg(test)]
+pub(crate) fn threads() -> u32 {
+    locked(&CREW.due).threads
 }
 
 /// A worker, as its script has it.
 pub(crate) struct Worker {
-    crew: Arc<Crew>,
     shared: Arc<Shared>,
 }
 
 impl Worker {
     pub(crate) fn start(program: &Program) -> Option<Self> {
-        let crew = Crew::get();
-        crew.workers.fetch_add(1, Ordering::Relaxed);
         let worker = Self {
             shared: Arc::new(Shared {
                 answers: Arc::default(),
@@ -261,10 +242,10 @@ impl Worker {
                 program: program.clone(),
                 vm: Mutex::default(),
             }),
-            crew,
         };
 
-        worker.crew.start().then_some(worker)
+        // Dropped, it is not counted any more.
+        CREW.join().then_some(worker)
     }
 
     pub(crate) fn post(&mut self, message: &[u8]) -> Result<(), Refused> {
@@ -277,7 +258,7 @@ impl Worker {
         inbox.messages.push_back(message.to_vec());
         if !std::mem::replace(&mut inbox.is_due, true) {
             drop(inbox);
-            self.crew.common.push(Arc::clone(&self.shared));
+            CREW.push(Arc::clone(&self.shared));
         }
 
         Ok(())
@@ -302,6 +283,6 @@ impl Drop for Worker {
         inbox.is_over = true;
         inbox.messages.clear();
         drop(inbox);
-        self.crew.workers.fetch_sub(1, Ordering::Relaxed);
+        CREW.leave();
     }
 }

@@ -396,6 +396,12 @@ fn no_export_means_something_to_the_engine() {
     script.update(0.0).unwrap();
     assert_eq!(script.vm.read(AT), 1);
 
+    // An engine only checks this of what it takes for a start function.
+    let answers = "(func $start (result i64 i64) (i64.const -1) (i64.const -1)) (start $start)";
+    let wasm = self::script("", answers, "(i32.const 0)");
+    let refused = Script::load(&wasm, [1.0, 1.0], Assets::default());
+    assert!(matches!(refused, Err(ScriptError::Unsupported(_))));
+
     let takes = "(func (export \"_initialize\") (param i32))";
     let refused = Script::load(
         &self::script("", takes, "(i32.const 0)"),

@@ -374,6 +374,14 @@ async function checkCrew(core, wasm, hasThreads) {
     failed.push(`workers do ${does}: no answer`);
     drawer.free();
   }
+  // One answers more and more while the page draws nothing. Without threads it is asked less.
+  if (hasThreads) {
+    const flooded = start(6);
+    await new Promise((done) => setTimeout(done, 1500));
+    flooded.tick(FRAME);
+    if (!/more answers/.test(flooded.script_error())) failed.push(`too many answers: ${flooded.script_error()}`);
+    flooded.free();
+  }
   // They go while their workers start, and while they work.
   for (let nth = 0; nth < 30; nth++) {
     const short = start(nth % 5 + 1);

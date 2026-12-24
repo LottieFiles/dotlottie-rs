@@ -1857,8 +1857,9 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
     }
     let start = sections.iter().find(|(id, _)| *id == section::START);
     let start = start.map(|(_, body)| Reader(body).u32()).transpose()?;
-    if start.is_some_and(|start| start >= functions) {
-        return refused("a function it does not have");
+    // The host calls it, so no engine sees that it is one, and checks this.
+    if start.is_some_and(|start| !is(start, &[], None)) {
+        return refused("a start function that takes or answers something");
     }
     check_elements(body(section::ELEMENT), functions)?;
     // The types the linker adds are after the script's.

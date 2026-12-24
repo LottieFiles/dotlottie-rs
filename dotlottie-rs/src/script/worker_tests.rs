@@ -320,6 +320,27 @@ fn a_script_goes_while_its_worker_works() {
     assert_eq!(run(ROOM, echo, &body), Ok(1));
 }
 
+/// One that makes and drops workers which do not end gets no more threads by it.
+#[test]
+fn dropped_workers_do_not_add_threads() {
+    let body = "(call $drop (global.get $worker)) (global.set $worker (call $new))
+        (call $post (global.get $worker) (i32.const 0) (i32.const 0))";
+    let _player = player();
+    let mut script = load(&script(ROOM, "(loop $l (br $l))", body)).unwrap();
+    for _ in 0..40 {
+        script.update(0.0).unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+        assert!(super::runtime::workers::threads() < super::link::MAX_LANES);
+    }
+    drop(script);
+    // And they end.
+    let start = Instant::now();
+    while super::runtime::workers::threads() > 0 {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// The same module has jobs, which run while a worker does, and none in the worker.
 #[test]
 fn a_script_has_jobs_and_workers() {

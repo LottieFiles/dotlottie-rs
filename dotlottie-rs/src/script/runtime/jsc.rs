@@ -21,6 +21,37 @@ use crate::script::{
     ScriptError,
 };
 
+/// Of nothing: here a script gets no workers, and is stopped once it asks for one.
+pub(crate) enum Program {}
+
+pub(crate) mod workers {
+    use std::collections::VecDeque;
+
+    use super::{Program, Refused, ScriptError};
+
+    pub(crate) type Message = Vec<u8>;
+
+    pub(crate) fn len(message: &Message) -> usize {
+        message.len()
+    }
+
+    pub(crate) enum Worker {}
+
+    impl Worker {
+        pub(crate) fn start(program: &Program) -> Option<Self> {
+            match *program {}
+        }
+
+        pub(crate) fn post(&mut self, _: &[u8]) -> Result<(), Refused> {
+            match *self {}
+        }
+
+        pub(crate) fn collect(&mut self, _: &mut VecDeque<Message>) -> Result<(), ScriptError> {
+            match *self {}
+        }
+    }
+}
+
 /// Whether the linker is to check that each access is in the memory.
 ///
 /// Where it compiles, the engine leaves that to the machine, and does not catch

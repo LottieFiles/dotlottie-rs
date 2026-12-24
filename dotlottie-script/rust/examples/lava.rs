@@ -94,7 +94,7 @@ impl Script for Lava {
             blob.at[1] = 0.5 + 0.44 * turn.sin();
         }
         let blobs = &self.blobs;
-        parallel(&mut self.rows, |nth, row| {
+        jobs::run(&mut self.rows, |nth, row| {
             draw(row, nth as f32 * (1.0 / SIDE as f32), blobs);
         });
         let pixels = self.rows.as_flattened().as_flattened();

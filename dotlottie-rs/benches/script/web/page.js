@@ -290,6 +290,10 @@ async function checkSharing(core, wasm) {
       super.terminate();
       now--;
     }
+    postMessage(message, ...more) {
+      super.postMessage(message, ...more);
+      if (message.isOver) now--;
+    }
   };
   const start = () => {
     const drawer = new core.DotLottiePlayerWasm();
@@ -318,6 +322,80 @@ async function checkSharing(core, wasm) {
   if (most !== wanted || made !== wanted || now !== 0) failed.push(`players share ${wanted} workers: ${made} were made, ${most} at a time, and ${now} are left`);
   return failed;
 }
+
+/**
+ * Scripts have workers: in threads, of which `hasThreads` says whether the page allows any,
+ * or on the page's own.
+ */
+async function checkCrew(core, wasm, hasThreads) {
+  const failed = [];
+  const Own = globalThis.Worker;
+  let [now, ready] = [0, 0];
+  globalThis.Worker = class extends Own {
+    constructor(...args) {
+      super(...args);
+      now++;
+      this.addEventListener("message", ({ data }) => (ready += data.isReady ? 1 : 0));
+    }
+    terminate() {
+      super.terminate();
+      now--;
+    }
+    postMessage(message, ...more) {
+      super.postMessage(message, ...more);
+      if (message.isOver) now--;
+    }
+  };
+  const rests = () => new Promise((done) => setTimeout(done, 1));
+  const start = (does) => {
+    const drawer = new core.DotLottiePlayerWasm();
+    drawer.setup_sw_target(SIDE, SIDE);
+    drawer.load_script_data(wasm, does, SIDE);
+    return drawer;
+  };
+  const isGreen = (drawer) => drawer.get_pixel_buffer().some((part, at) => at % 4 === 1 && part > 100);
+  // What each does, and what is to come of it.
+  const all = [[1], [1], [2, /in a worker/], [3, /./], [4, /a worker may not/], [5, /a worker may not/]];
+  const players = all.map(([does, why]) => ({ does, why, drawer: start(does) }));
+  const from = performance.now();
+  while (players.length && performance.now() - from < 30000) {
+    for (const player of [...players]) {
+      const { does, why, drawer } = player;
+      drawer.tick(FRAME);
+      const error = drawer.script_error();
+      if (error === undefined && !(does === 1 && isGreen(drawer))) continue;
+      if (does === 1 ? error !== undefined : !why.test(error)) failed.push(`workers do ${does}: ${error}`);
+      players.splice(players.indexOf(player), 1);
+      drawer.free();
+    }
+    await rests();
+  }
+  for (const { does, drawer } of players) {
+    failed.push(`workers do ${does}: no answer`);
+    drawer.free();
+  }
+  // They go while their workers start, and while they work.
+  for (let nth = 0; nth < 30; nth++) {
+    const short = start(nth % 5 + 1);
+    for (let n = 0; n < nth % 6; n++) {
+      short.tick(FRAME);
+      await rests();
+    }
+    short.free();
+  }
+  globalThis.Worker = Own;
+  if (now !== 0) failed.push(`${now} threads of workers are left`);
+  if (ready > 0 !== hasThreads) failed.push(`${ready} threads had workers`);
+  return failed;
+}
+
+/** Only that, on a page that has rules for workers. */
+globalThis.crew = async (hasThreads, url) => {
+  const core = await import("/core/dotlottie_rs.js");
+  await core.default();
+  if (url) core.set_script_threads_url(url);
+  return checkCrew(core, await bytes("/crew.wasm"), hasThreads);
+};
 
 function measure(core, { scalar, simd }, effects, each) {
   // ThorVG is initialized while there is a player.
@@ -434,6 +512,7 @@ globalThis.run = async ({ hashes, each, effects: names, isMeasured }) => {
   if (jobs.why !== undefined) failed.push(`jobs run: ${jobs.why}`);
   failed.push(...await checkSharing(core, effects.lava));
   failed.push(...(await checkStacks(core, await bytes("/deep.wasm"))));
+  failed.push(...(await checkCrew(core, await bytes("/crew.wasm"), true)));
   const results = isMeasured && !globalThis.crossOriginIsolated ? measure(core, { scalar, simd }, effects, each) : {};
   if (isMeasured) results[globalThis.crossOriginIsolated ? "jobs/threads" : "jobs/one after another"] = jobs.took;
 

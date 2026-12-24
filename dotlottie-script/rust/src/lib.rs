@@ -34,10 +34,11 @@ use std::ops::Deref;
 
 pub mod device;
 mod inputs;
-mod jobs;
+pub mod jobs;
 mod path;
 mod random;
 mod sound;
+mod workers;
 
 pub use device::{
     key_down, key_pressed, key_released, pointer, pointers, viewport, Event, Key, Pointer, ALT,
@@ -47,19 +48,19 @@ pub use device::{
 pub use inputs::{
     BooleanInput, ChoiceInput, ColorInput, NumberInput, NumbersInput, TextInput, TriggerInput,
 };
-#[doc(hidden)]
-pub use jobs::job;
-pub use jobs::parallel;
 pub use path::Path;
 pub use random::Random;
 pub use sound::{Playback, Sound};
+#[doc(hidden)]
+pub use workers::message as answer_message;
+pub use workers::{Message, Work, Worker};
 
 /// What `script.wit` has, as it is.
 #[doc(hidden)]
 pub mod raw {
     wit_bindgen::generate!({
         path: "../../dotlottie-rs/wit",
-        world: "script-with-jobs",
+        world: "script-with-jobs-and-workers",
         pub_export_macro: true,
         export_macro_name: "export_raw",
     });
@@ -114,7 +115,13 @@ macro_rules! export {
 
             impl $crate::raw::exports::dotlottie::script::work::Guest for Exported {
                 fn job(index: u32) {
-                    $crate::job(index);
+                    $crate::jobs::job(index);
+                }
+            }
+
+            impl $crate::raw::exports::dotlottie::script::inbox::Guest for Exported {
+                fn message(message: ::std::vec::Vec<u8>) {
+                    $crate::answer_message(message);
                 }
             }
 

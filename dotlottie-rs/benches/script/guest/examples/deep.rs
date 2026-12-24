@@ -25,7 +25,7 @@ impl Script for Deep {
 
     fn update(&mut self, _: f32) {
         let kib = self.kib;
-        parallel(&mut self.items, |nth, item| {
+        jobs::run(&mut self.items, |nth, item| {
             // The others take a while, so that the last is any thread's.
             *item = (0..20_000).fold(0, |sum, n| std::hint::black_box(sum ^ n));
             if nth == 31 {

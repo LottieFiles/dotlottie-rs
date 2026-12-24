@@ -52,9 +52,9 @@ pub(super) fn script(frames: &[&str]) -> Vec<u8> {
     let (mut imports, mut data) = (String::new(), String::new());
     let mut names = BTreeSet::from(["n"]);
     let mut at = 1024;
-    // Those with jobs are in `job_tests`, and with inputs in `inputs_tests`.
+    // Those with jobs are in `job_tests`, and so on.
     let drawn = FUNCTIONS.iter().enumerate();
-    let is_drawn = |of: &str| of != "jobs" && of != "inputs";
+    let is_drawn = |of: &str| of != "jobs" && of != "inputs" && of != "workers";
     for (nth, function) in drawn.filter(|(_, function)| is_drawn(function.interface)) {
         let num = |num: &Num| if *num == Num::I32 { "i32" } else { "f32" };
         let params: Vec<_> = function
@@ -101,7 +101,12 @@ pub(super) fn script(frames: &[&str]) -> Vec<u8> {
                     Param::I32 if word.starts_with(|first: char| first.is_ascii_alphabetic()) => {
                         write!(args, "(global.get ${word})").unwrap();
                     }
-                    Param::I32 | Param::ToTwo | Param::ToFour | Param::ToFive | Param::ToNine => {
+                    Param::I32
+                    | Param::ToTwo
+                    | Param::ToThree
+                    | Param::ToFour
+                    | Param::ToFive
+                    | Param::ToNine => {
                         write!(args, "(i32.const {word})").unwrap();
                     }
                     Param::Bytes if word.starts_with('\'') => {

@@ -85,7 +85,7 @@ impl Scene {
             Kind::Group | Kind::Filtered(_) | Kind::Picture(_) | Kind::Animation(_) => unsafe {
                 tvg::tvg_scene_new()
             },
-            Kind::Gradient(_) | Kind::Sound | Kind::Playback => {
+            Kind::Gradient(_) | Kind::Sound | Kind::Playback | Kind::Worker => {
                 return Err("a copy of what is no node")
             }
         };
@@ -106,7 +106,12 @@ impl Scene {
             Kind::Text(index) => Kind::Text(self.copy_text(slot, index)?),
             Kind::Picture(index) => Kind::Picture(self.copy_picture(slot, index)?),
             Kind::Animation(index) => Kind::Animation(self.copy_sprite(slot, index)?),
-            Kind::Group | Kind::Shape | Kind::Gradient(_) | Kind::Sound | Kind::Playback => kind,
+            Kind::Group
+            | Kind::Shape
+            | Kind::Gradient(_)
+            | Kind::Sound
+            | Kind::Playback
+            | Kind::Worker => kind,
         };
         self.nodes[slot].kind = kind;
         // The copy ThorVG made of a shape has them.

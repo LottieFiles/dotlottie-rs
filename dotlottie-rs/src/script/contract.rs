@@ -20,7 +20,8 @@ pub(crate) enum Param {
     Words,
     /// Where the answer goes, which is two numbers of four bytes.
     ToTwo,
-    /// The same, of four, of five and of nine.
+    /// The same, of three, of four, of five and of nine.
+    ToThree,
     ToFour,
     ToFive,
     ToNine,
@@ -30,7 +31,12 @@ impl Param {
     /// The numbers it crosses the boundary as.
     pub(crate) const fn flat(self) -> &'static [Num] {
         match self {
-            Self::I32 | Self::ToTwo | Self::ToFour | Self::ToFive | Self::ToNine => &[Num::I32],
+            Self::I32
+            | Self::ToTwo
+            | Self::ToThree
+            | Self::ToFour
+            | Self::ToFive
+            | Self::ToNine => &[Num::I32],
             Self::F32 => &[Num::F32],
             Self::Bytes | Self::Words => &[Num::I32, Num::I32],
         }
@@ -40,6 +46,7 @@ impl Param {
     pub(crate) const fn answers(self) -> usize {
         match self {
             Self::ToTwo => 2,
+            Self::ToThree => 3,
             Self::ToFour => 4,
             Self::ToFive => 5,
             Self::ToNine => 9,
@@ -68,6 +75,8 @@ pub(crate) enum How {
     Set,
     /// Copied to where the script's own `cabi_realloc` has room for it.
     Copy,
+    /// The same of what a worker answered, if it did.
+    Take,
     /// Answers [`ROOT`].
     Root,
     /// Answers what it was passed.
@@ -279,6 +288,13 @@ contract! {
         PlaybackPosition Ask "[method]playback.position"(I32, ToTwo);
         PlaybackDrop Tape "[resource-drop]playback"(I32);
     }
+    "workers" {
+        WorkerNew New "[constructor]worker"() -> I32;
+        WorkerPost Tape "[method]worker.post"(I32, Bytes);
+        WorkerPoll Take "[method]worker.poll"(I32, ToThree);
+        WorkerDrop Tape "[resource-drop]worker"(I32);
+        WorkersAnswer Ask "answer"(Bytes);
+    }
 }
 
 /// The function a module imports as `name` of `module`, whichever version of
@@ -297,6 +313,7 @@ pub(crate) enum Hook {
     Init,
     Update,
     Job,
+    Message,
 }
 
 impl Hook {
@@ -308,6 +325,7 @@ impl Hook {
             ("lifecycle", "init") => Some(Self::Init),
             ("lifecycle", "update") => Some(Self::Update),
             ("work", "job") => Some(Self::Job),
+            ("inbox", "message") => Some(Self::Message),
             _ => None,
         }
     }
@@ -317,6 +335,7 @@ impl Hook {
             Self::Init => &[Num::F32, Num::F32],
             Self::Update => &[Num::F32],
             Self::Job => &[Num::I32],
+            Self::Message => &[Num::I32, Num::I32],
         }
     }
 }

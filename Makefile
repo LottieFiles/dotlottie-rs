@@ -136,7 +136,7 @@ bench-script:
 script-examples:
 	RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --release --examples --target wasm32-unknown-unknown --manifest-path dotlottie-script/rust/Cargo.toml --target-dir dotlottie-script/target
 	@mkdir -p release/script-examples
-	@for name in fire explosion light lava paint chimes chart; do \
+	@for name in fire explosion light lava fractal paint chimes chart; do \
 		cp dotlottie-script/target/wasm32-unknown-unknown/release/examples/$$name.wasm release/script-examples/; \
 	done
 	$(WASM_CC) --target=wasm32 -O3 -msimd128 -mbulk-memory -nostdlib -Wl,--no-entry -Wl,--strip-all -o release/script-examples/snow.wasm dotlottie-script/c/examples/snow.c

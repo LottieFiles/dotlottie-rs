@@ -7,23 +7,26 @@ use std::{
     ffi::{c_char, c_void, CStr, CString},
     ptr,
     rc::Rc,
-    sync::{Mutex, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
 };
 
 use crate::scene::Refused;
 use crate::script::{
     host::{close, drain, open, tell, Host, NO_STACKS, OUTSIDE},
     link::{
-        stack_overflow, stack_top, Script, Sharing, FLUSH, FUEL, JOB, MAX_LANES, REFUEL,
-        STACK as STACK_POINTER, STACK_PAGES, UPDATE,
+        stack_overflow, stack_top, Script, Sharing, FLUSH, FUEL, INITIALIZE, JOB, MAX_LANES,
+        MESSAGE, REFUEL, ROOM, STACK as STACK_POINTER, STACK_PAGES, START, UPDATE,
     },
-    mailbox, ScriptError,
+    mailbox, ScriptError, MESSAGE_FUEL, START_FUEL,
 };
 
 #[path = "lanes.rs"]
 mod lanes;
+#[path = "crew.rs"]
+pub(crate) mod workers;
 
 use lanes::{Lanes, Round};
+use workers::Answers;
 
 #[allow(
     dead_code,
@@ -137,10 +140,15 @@ unsafe fn exception(instance: ffi::wasm_module_inst_t) -> String {
     said.trim_start_matches("Exception: ").into()
 }
 
+/// Has one thread at a time make an instance.
+fn making() -> MutexGuard<'static, ()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Lane {
     fn new(seed: &Seed, index: u32) -> Result<Self, ScriptError> {
-        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
         let mut lane = Self {
             env: ptr::null_mut(),
             fuel: ptr::null_mut(),
@@ -149,7 +157,7 @@ impl Lane {
             job: ptr::null_mut(),
             stack: ptr::null_mut(),
         };
-        let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let _guard = making();
         // SAFETY: the module and the other instance are alive, and what is found in this
         // one lives as long as it.
         unsafe {
@@ -219,17 +227,191 @@ impl Drop for Lane {
     }
 }
 
+/// A module, for as long as any instance of it is there.
+struct Compiled {
+    module: ffi::wasm_module_t,
+    /// The engine changes the module it is given, and keeps pointers into it.
+    _linked: Vec<u8>,
+}
+
+// SAFETY: it is changed only as it is made and as it goes. One thread at a time makes
+// instances of it.
+unsafe impl Send for Compiled {}
+// SAFETY: as above.
+unsafe impl Sync for Compiled {}
+
+impl Compiled {
+    fn new(mut linked: Vec<u8>) -> Result<Self, ScriptError> {
+        let (code, len) = (linked.as_mut_ptr(), linked.len() as u32);
+        // SAFETY: the bytes live as long as the module.
+        let module = made(|why, room| unsafe { ffi::wasm_runtime_load(code, len, why, room) })?;
+
+        Ok(Self {
+            module,
+            _linked: linked,
+        })
+    }
+}
+
+impl Drop for Compiled {
+    fn drop(&mut self) {
+        // SAFETY: what has an instance of it has this, and lets go of that first.
+        unsafe { ffi::wasm_runtime_unload(self.module) };
+    }
+}
+
+/// What the workers of a script are made of.
+#[derive(Clone)]
+pub(crate) struct Program(Arc<Compiled>);
+
+/// What the instance of a worker has besides.
+struct Apart {
+    answers: Arc<Answers>,
+    refused: Cell<Option<Refused>>,
+}
+
+/// An instance that is a worker. What is null was not made yet.
+pub(crate) struct WorkerVm {
+    /// In a box, as the engine names it.
+    apart: Box<Apart>,
+    env: ffi::wasm_exec_env_t,
+    fuel: *const i32,
+    instance: ffi::wasm_module_inst_t,
+    _program: Program,
+}
+
+// SAFETY: one thread at a time uses it, and what it has is its own or the engine's.
+unsafe impl Send for WorkerVm {}
+
+impl WorkerVm {
+    /// Makes one, and runs what the script's language does as it starts.
+    fn new(program: &Program, answers: Arc<Answers>) -> Result<Self, ScriptError> {
+        let mut vm = Self {
+            apart: Box::new(Apart {
+                answers,
+                refused: Cell::new(None),
+            }),
+            env: ptr::null_mut(),
+            fuel: ptr::null(),
+            instance: ptr::null_mut(),
+            _program: program.clone(),
+        };
+        let guard = making();
+        // SAFETY: the module lives as long as this, and what is found in the instance as
+        // long as that.
+        unsafe {
+            let module = program.0.module;
+            vm.instance =
+                made(|why, room| ffi::wasm_runtime_instantiate(module, STACK, 0, why, room))?;
+            vm.env = ffi::wasm_runtime_create_exec_env(vm.instance, STACK);
+            if vm.env.is_null() {
+                return Err(ScriptError::Compile("no memory for its stack".into()));
+            }
+            ffi::wasm_runtime_set_user_data(vm.env, (&raw const *vm.apart).cast_mut().cast());
+            vm.fuel = global(vm.instance, FUEL);
+        }
+        drop(guard);
+        if vm.fuel.is_null() {
+            return Err(ScriptError::MissingExport(FUEL));
+        }
+        for name in [START, INITIALIZE] {
+            if find(vm.instance, name).is_some() {
+                vm.run(name, [], START_FUEL)?;
+            }
+        }
+
+        Ok(vm)
+    }
+
+    /// Has it answer a message.
+    fn message(&mut self, message: &[u8]) -> Result<(), ScriptError> {
+        let len = message.len() as u32;
+        let at = self.run(ROOM, [0, 0, 1, len], MESSAGE_FUEL)?;
+        // SAFETY: the instance does not run.
+        unsafe { memory(self.instance) }
+            .and_then(|memory| memory.get_mut(mailbox::SIZE as usize..))
+            .and_then(|own| own.get_mut(at as usize..)?.get_mut(..message.len()))
+            .ok_or(ScriptError::Refused(OUTSIDE))?
+            .copy_from_slice(message);
+
+        self.run(MESSAGE, [at, len], MESSAGE_FUEL).map(drop)
+    }
+
+    /// Runs what is exported as `name`, with at most `fuel`. Answers what it did, or what it
+    /// was passed first.
+    fn run<const N: usize>(
+        &mut self,
+        name: &'static str,
+        mut args: [u32; N],
+        fuel: i32,
+    ) -> Result<u32, ScriptError> {
+        let refuel = find(self.instance, REFUEL).ok_or(ScriptError::MissingExport(REFUEL))?;
+        let function = find(self.instance, name).ok_or(ScriptError::MissingExport(name))?;
+        // SAFETY: the functions are of this instance. The engine checks how many arguments
+        // they take, and puts an answer where the first is.
+        let ran = unsafe {
+            let call = |function, args: &mut [u32]| {
+                ffi::wasm_runtime_call_wasm(
+                    self.env,
+                    function,
+                    args.len() as u32,
+                    args.as_mut_ptr(),
+                )
+            };
+            call(refuel, &mut [fuel as u32]) && call(function, &mut args)
+        };
+        if let Some(why) = self.apart.refused.take() {
+            return Err(ScriptError::Refused(why));
+        }
+        if !ran {
+            // SAFETY: the instance is alive, and so is the counter in it.
+            let (why, left) = unsafe { (exception(self.instance), *self.fuel) };
+            return Err(if left < 0 {
+                ScriptError::OutOfFuel
+            } else {
+                ScriptError::Trap(format!("in a worker, {why}"))
+            });
+        }
+        // SAFETY: the instance does not run.
+        let memory = unsafe { memory(self.instance) }.ok_or(ScriptError::Refused(OUTSIDE))?;
+        workers::is_apart(memory).map_err(ScriptError::Refused)?;
+
+        Ok(args.first().copied().unwrap_or_default())
+    }
+}
+
+impl Drop for WorkerVm {
+    fn drop(&mut self) {
+        // SAFETY: each is this one's own, and nothing uses it after.
+        unsafe {
+            if !self.env.is_null() {
+                ffi::wasm_runtime_destroy_exec_env(self.env);
+            }
+            if !self.instance.is_null() {
+                ffi::wasm_runtime_deinstantiate(self.instance);
+            }
+        }
+    }
+}
+
+/// The function an instance exports as `name`.
+fn find(instance: ffi::wasm_module_inst_t, name: &str) -> Option<ffi::wasm_function_inst_t> {
+    let name = CString::new(name).ok()?;
+    // SAFETY: the instance is alive.
+    let found = unsafe { ffi::wasm_runtime_lookup_function(instance, name.as_ptr()) };
+
+    (!found.is_null()).then_some(found)
+}
+
 /// What is null was not made yet.
 pub(crate) struct Vm {
     env: ffi::wasm_exec_env_t,
     fuel: *const i32,
     instance: ffi::wasm_module_inst_t,
-    module: ffi::wasm_module_t,
     refuel: ffi::wasm_function_inst_t,
     shared: Rc<Shared>,
     update: ffi::wasm_function_inst_t,
-    /// The engine changes the module it is given, and keeps pointers into it.
-    _linked: Vec<u8>,
+    _compiled: Arc<Compiled>,
 }
 
 /// Starts the engine, once for the process. It is never stopped.
@@ -278,6 +460,18 @@ unsafe extern "C" fn flush(env: ffi::wasm_exec_env_t) -> i32 {
     let instance = ffi::wasm_runtime_get_module_inst(env);
     let shared = ffi::wasm_runtime_get_custom_data(instance).cast::<Shared>();
     if shared.is_null() {
+        // SAFETY: `WorkerVm::new` put it there, and has it for as long as this can run.
+        if let Some(apart) = ffi::wasm_runtime_get_user_data(env)
+            .cast::<Apart>()
+            .as_ref()
+        {
+            let heard = memory(instance).ok_or(OUTSIDE);
+            if let Err(why) = heard.and_then(|memory| apart.answers.hear(memory)) {
+                apart.refused.set(Some(why));
+                ffi::wasm_runtime_set_exception(instance, c"refused".as_ptr());
+            }
+            return 0;
+        }
         let why = c"a job called the player";
         ffi::wasm_runtime_set_exception(instance, why.as_ptr());
         return 0;
@@ -357,14 +551,16 @@ impl Vm {
         if !start() {
             return Err(ScriptError::Compile("the engine did not start".into()));
         }
-        let mut linked = script.code.clone();
-        let (code, len) = (linked.as_mut_ptr(), linked.len() as u32);
+        let compiled = Arc::new(Compiled::new(script.code.clone())?);
+        let mut host = host;
+        if script.has_workers {
+            host.workers.have(Program(Arc::clone(&compiled)));
+        }
         // What it has by the time something fails is freed as it is dropped.
         let mut vm = Self {
             env: ptr::null_mut(),
             fuel: ptr::null(),
             instance: ptr::null_mut(),
-            module: ptr::null_mut(),
             refuel: ptr::null_mut(),
             shared: Rc::new(Shared {
                 host: RefCell::new(host),
@@ -374,14 +570,14 @@ impl Vm {
                 stopped: Cell::new(None),
             }),
             update: ptr::null_mut(),
-            _linked: linked,
+            _compiled: compiled,
         };
-        // SAFETY: the bytes live as long as the module, that as long as the
-        // instance, and that as long as what is found in it.
+        let module = vm._compiled.module;
+        // SAFETY: the module lives as long as the instance, and that as long as what is
+        // found in it.
         unsafe {
-            vm.module = made(|why, room| ffi::wasm_runtime_load(code, len, why, room))?;
             vm.instance =
-                made(|why, room| ffi::wasm_runtime_instantiate(vm.module, STACK, 0, why, room))?;
+                made(|why, room| ffi::wasm_runtime_instantiate(module, STACK, 0, why, room))?;
             let shared = Rc::as_ptr(&vm.shared).cast_mut().cast();
             ffi::wasm_runtime_set_custom_data(vm.instance, shared);
             vm.env = ffi::wasm_runtime_create_exec_env(vm.instance, STACK);
@@ -397,24 +593,16 @@ impl Vm {
             vm.shared.fuel.set(fuel);
             if script.jobs.is_some() {
                 let seed = Seed {
-                    module: vm.module,
+                    module,
                     main: vm.instance,
                 };
                 *vm.shared.lanes.borrow_mut() = Some(Lanes::new(seed)?);
             }
         }
-        vm.refuel = vm.find(REFUEL).ok_or(ScriptError::MissingExport(REFUEL))?;
-        vm.update = vm.find(UPDATE).ok_or(ScriptError::MissingExport(UPDATE))?;
+        vm.refuel = find(vm.instance, REFUEL).ok_or(ScriptError::MissingExport(REFUEL))?;
+        vm.update = find(vm.instance, UPDATE).ok_or(ScriptError::MissingExport(UPDATE))?;
 
         Ok(vm)
-    }
-
-    fn find(&self, name: &str) -> Option<ffi::wasm_function_inst_t> {
-        let name = CString::new(name).ok()?;
-        // SAFETY: the instance is alive.
-        let found = unsafe { ffi::wasm_runtime_lookup_function(self.instance, name.as_ptr()) };
-
-        (!found.is_null()).then_some(found)
     }
 
     /// Calls what answers nothing. Whether it ran to its end.
@@ -462,7 +650,7 @@ impl Vm {
     /// Runs what is exported as `name`, if anything is, with at most `fuel`,
     /// and does what it asked for.
     pub(crate) fn run(&mut self, name: &str, args: &[f32], fuel: i32) -> Result<(), ScriptError> {
-        let Some(function) = self.find(name) else {
+        let Some(function) = find(self.instance, name) else {
             return Ok(());
         };
         let ran = self.call(self.refuel, [fuel as u32])
@@ -515,9 +703,6 @@ impl Drop for Vm {
             }
             if !self.instance.is_null() {
                 ffi::wasm_runtime_deinstantiate(self.instance);
-            }
-            if !self.module.is_null() {
-                ffi::wasm_runtime_unload(self.module);
             }
         }
     }

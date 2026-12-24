@@ -590,7 +590,7 @@ fn a_frame_costs_what_it_did() {
 fn jobs_cost_no_allocation_and_draw_the_same() {
     let wasm = guest::effect("lava");
     let drawn = [1, 2, 8].map(|lanes| {
-        dotlottie_rs::script_bench::set_lanes(lanes);
+        dotlottie_rs::set_script_threads(lanes);
         let mut player = player();
         player.load_script_data(&wasm, 200.0, 200.0).unwrap();
         for _ in 0..30 {

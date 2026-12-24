@@ -44,7 +44,9 @@ mod engine;
 
 #[cfg(all(script_wamr, feature = "script-bench"))]
 pub(crate) use engine::counts;
-pub(crate) use engine::{sharing, Vm, CHECKS_ACCESS};
+#[cfg(all(target_arch = "wasm32", feature = "wasm-bindgen-api"))]
+pub(crate) use engine::set_threads_url;
+pub(crate) use engine::{sharing, workers, Program, Vm, CHECKS_ACCESS};
 
 /// How many threads run jobs at most, with the one that asks.
 #[cfg_attr(script_jsc, allow(dead_code))]

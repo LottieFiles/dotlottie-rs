@@ -40,6 +40,10 @@ pub(crate) const JOB: &str = "dotlottie:job";
 pub(crate) const STACK: &str = "dotlottie:stack";
 /// Puts the script's data in the memory, once for all instances that have it.
 pub(crate) const PLACE: &str = "dotlottie:place";
+/// Of a script that has workers. What takes a message there.
+pub(crate) const MESSAGE: &str = "dotlottie:message";
+/// Its `cabi_realloc`, for the host to make room for the message.
+pub(crate) const ROOM: &str = "dotlottie:room";
 /// Where the memory is imported from, if it is.
 #[cfg_attr(script_wamr, allow(dead_code))]
 pub(crate) const MEMORY: (&str, &str) = ("dotlottie", "memory");
@@ -89,6 +93,8 @@ pub(crate) struct Script {
     pub(crate) has_device: bool,
     /// Whether it has anything to do with its inputs.
     pub(crate) has_inputs: bool,
+    /// Whether it has workers.
+    pub(crate) has_workers: bool,
 }
 
 /// The nth of the globals a job is given as they were.
@@ -287,6 +293,7 @@ struct Module {
     /// How many numbers each function of its own takes.
     params: Vec<u32>,
     has_jobs: bool,
+    has_workers: bool,
     /// Its stack pointer, if it has jobs and one.
     stack: Option<u32>,
     /// Its `cabi_realloc`, which makes room for what it is given.
@@ -524,7 +531,7 @@ impl Body<'_> {
         match function.how {
             How::Same => return,
             How::Root => return self.constant(ROOT),
-            How::Ask | How::Copy => self.pay(ASK_CHARGE),
+            How::Ask | How::Copy | How::Take => self.pay(ASK_CHARGE),
             How::Peek => self.pay(PEEK_CHARGE),
             How::Tape | How::New | How::Get | How::Changed | How::Set => {}
         }
@@ -596,6 +603,7 @@ impl Body<'_> {
                 self.access(op::I32_LOAD, 2, mailbox::TABLE + 4);
             }
             How::Copy => self.copy_input(flush, index, &args, end),
+            How::Take => self.take_message(flush, index, &args, end),
             _ if function.params.iter().any(|param| param.flat().len() == 2) => {
                 self.call_with_lists(flush, index, &args, end);
             }
@@ -630,7 +638,24 @@ impl Body<'_> {
         }
         self.input_at(args[0].1);
         self.access(op::I32_LOAD, 2, mailbox::TABLE);
-        self.op(op::LOCAL_TEE, count);
+        self.op(op::LOCAL_SET, count);
+        self.make_room(at, count, shift);
+
+        self.ask_with(flush, index, [args[0].1, at, count, args[1].1], end);
+        self.emit(&[op::DROP]);
+        self.passed(end, 2, [at, count, to]);
+        for (offset, local) in [(0, at), (4, count)] {
+            self.op(op::LOCAL_GET, to);
+            self.op(op::LOCAL_GET, local);
+            self.check_access(mailbox::SIZE + offset, 4, Some(I32));
+            self.access(op::I32_STORE, 2, mailbox::SIZE + offset);
+        }
+    }
+
+    /// Has the script make room for `count` numbers of `1 << shift` bytes each, which it pays
+    /// for, and puts where that is in the local `at`.
+    fn make_room(&mut self, at: u32, count: u32, shift: u32) {
+        self.op(op::LOCAL_GET, count);
         self.constant(shift);
         self.emit(&[op::I32_SHL]);
         self.constant(BYTES_PAID.ilog2());
@@ -648,24 +673,75 @@ impl Body<'_> {
             None => self.emit(&[op::UNREACHABLE]),
         }
         self.op(op::LOCAL_SET, at);
+    }
 
-        let passed = [args[0].1, at, count, args[1].1].map(|arg| (op::I32_STORE, arg));
+    /// Has the host do a call at once that is passed these locals, and leaves its answer on
+    /// the stack. The call is at `end` of the tape then.
+    fn ask_with(&mut self, flush: u32, index: usize, passed: [u32; 4], end: u32) {
+        let passed = passed.map(|arg| (op::I32_STORE, arg));
         let len = 4 * (1 + passed.len() as u32);
         self.record(flush, index as u32 | FAR, &passed, Len::Is(len), end);
         self.op(op::CALL, flush);
-        self.emit(&[op::DROP]);
-        // See `record` for why they are read from there.
-        for (nth, local) in (2..).zip([at, count, to]) {
+    }
+
+    /// Puts what a call was passed in locals, from its `first` number on: see
+    /// [`Self::record`] for why it is read from the tape.
+    fn passed<const N: usize>(&mut self, end: u32, first: u32, locals: [u32; N]) {
+        for (nth, local) in (first..).zip(locals) {
             self.op(op::LOCAL_GET, end);
             self.access(op::I32_LOAD, 2, mailbox::TAPE + 4 * nth);
             self.op(op::LOCAL_SET, local);
         }
-        for (offset, local) in [(0, at), (4, count)] {
+    }
+
+    /// Asks how long what a worker answered is, if it did, and then does as
+    /// [`Self::copy_input`]. If no worker did, the host is not asked.
+    ///
+    /// `args` are the worker and where the script wants it.
+    fn take_message(&mut self, flush: u32, index: usize, args: &[(u8, u32)], end: u32) {
+        let after = args.len() as u32 + 2;
+        let [at, count, worker, to] = [0, 1, 2, 3].map(|nth| self.local(I32, after + nth));
+        for (own, (_, arg)) in [worker, to].into_iter().zip(args) {
+            self.op(op::LOCAL_GET, *arg);
+            self.op(op::LOCAL_SET, own);
+        }
+        if self.module.has_jobs {
+            self.refuse_in_jobs();
+        }
+        // None, until there is one.
+        self.op(op::LOCAL_GET, to);
+        self.constant(0);
+        self.check_access(mailbox::SIZE, 12, Some(I32));
+        self.access(op::I32_STORE, 2, mailbox::SIZE);
+        self.constant(0);
+        self.access(op::I32_LOAD, 2, mailbox::ANSWERED);
+        self.emit(&[op::IF, NO_RESULT]);
+        // Nowhere to put it: that asks how long it is, and is answered one more.
+        self.constant(u32::MAX);
+        self.op(op::LOCAL_SET, at);
+        self.ask_with(flush, index, [worker, at, at, to], end);
+        self.op(op::LOCAL_SET, count);
+        self.passed(end, 1, [worker]);
+        self.passed(end, 4, [to]);
+        self.op(op::LOCAL_GET, count);
+        self.emit(&[op::IF, NO_RESULT]);
+        self.op(op::LOCAL_GET, count);
+        self.constant(1);
+        self.emit(&[op::I32_SUB]);
+        self.op(op::LOCAL_SET, count);
+        self.make_room(at, count, 0);
+        self.ask_with(flush, index, [worker, at, count, to], end);
+        self.emit(&[op::DROP]);
+        self.passed(end, 2, [at, count, to]);
+        self.constant(1);
+        self.op(op::LOCAL_SET, worker);
+        for (offset, local) in [(0, worker), (4, at), (8, count)] {
             self.op(op::LOCAL_GET, to);
             self.op(op::LOCAL_GET, local);
             self.check_access(mailbox::SIZE + offset, 4, Some(I32));
             self.access(op::I32_STORE, 2, mailbox::SIZE + offset);
         }
+        self.emit(&[op::END, op::END]);
     }
 
     /// Copies what the script was told of the device to where it wants that, which is the
@@ -1572,7 +1648,7 @@ fn exports(
     body.u32()?;
     let mut exported = Vec::new();
     let (mut initialize, mut init, mut update) = (None, None, None);
-    let mut job = None;
+    let (mut job, mut message) = (None, None);
     while !body.0.is_empty() {
         let name = body.name()?;
         let kind = body.byte()?;
@@ -1584,6 +1660,7 @@ fn exports(
             (check::FUNC, Some(Hook::Init)) => init = Some(index),
             (check::FUNC, Some(Hook::Update)) => update = Some(index),
             (check::FUNC, Some(Hook::Job)) => job = Some(index),
+            (check::FUNC, Some(Hook::Message)) => message = Some(index),
             _ if [FUEL, REFUEL, START, INITIALIZE, INIT, UPDATE].contains(&name) => {
                 return refused("an export named as the player's");
             }
@@ -1619,6 +1696,11 @@ fn exports(
     .into_iter()
     .filter_map(|(name, kind, index)| Some((name.to_owned(), kind, index?)));
     exported.extend(added);
+    if module.has_workers {
+        let message = message.ok_or(ScriptError::MissingExport("inbox.message"))?;
+        exported.push((MESSAGE.to_owned(), check::FUNC, message));
+        exported.extend((module.realloc).map(|room| (ROOM.to_owned(), check::FUNC, room)));
+    }
     if module.has_jobs {
         let job = job.ok_or(ScriptError::MissingExport("work.job"))?;
         let stacked = module.stack.map(|_| functions + 3);
@@ -1719,11 +1801,10 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
     let has_inputs = imports
         .iter()
         .any(|&index| FUNCTIONS[index].interface == "inputs");
+    let has_workers = imports.contains(&(contract::Call::WorkerNew as usize));
     let mut realloc = None;
-    if imports
-        .iter()
-        .any(|&index| FUNCTIONS[index].how == How::Copy)
-    {
+    let is_given = |&index: &usize| matches!(FUNCTIONS[index].how, How::Copy | How::Take);
+    if has_workers || imports.iter().any(is_given) {
         let mut exported = body(section::EXPORT);
         for _ in 0..exported.u32()? {
             let (name, kind) = (exported.name()?, exported.byte()?);
@@ -1760,6 +1841,7 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
         stack,
         globals: body(section::GLOBAL).u32()?,
         has_jobs,
+        has_workers,
         imports,
         most: (MAX_GROWTH * wasm.len() + (1 << 16)).min(4 * MAX_MODULE),
         params,
@@ -1913,5 +1995,6 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
         jobs,
         has_device,
         has_inputs,
+        has_workers,
     })
 }

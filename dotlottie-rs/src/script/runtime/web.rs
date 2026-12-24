@@ -7,17 +7,18 @@
 use std::{
     cell::{Cell, RefCell},
     ptr,
+    sync::{Mutex, PoisonError},
 };
 
 use js_sys::{
-    Error, Function, Object, Reflect, Uint32Array, Uint8Array,
+    Array, Error, Function, Object, Reflect, Uint32Array, Uint8Array,
     WebAssembly::{self, Global, Instance, Module},
 };
 use wasm_bindgen::prelude::*;
 
 use crate::scene::Refused;
 use crate::script::{
-    host::{Answer, Host, Memory, OUTSIDE},
+    host::{Answer, Host, Memory, Taken, OUTSIDE},
     link::{Script, Sharing, FLUSH, FUEL, MEMORY, PLACE, REFUEL},
     mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE, TAPE_END, TAPE_LEN},
     ScriptError,
@@ -26,7 +27,11 @@ use crate::script::{
 #[path = "web_lanes.rs"]
 mod lanes;
 
+#[path = "web_crew.rs"]
+pub(crate) mod workers;
+
 use lanes::Lanes;
+pub(crate) use workers::Program;
 
 pub(crate) fn sharing() -> Sharing {
     Sharing::Imported {
@@ -50,6 +55,79 @@ extern "C" {
 
     #[wasm_bindgen(method, catch, js_name = "dotlottie:update")]
     fn update(this: &Exports, delta: f32, fuel: i32) -> Result<(), JsValue>;
+}
+
+#[wasm_bindgen]
+extern "C" {
+    /// A worker of the browser, for jobs or for workers of scripts.
+    #[wasm_bindgen(js_name = "Worker")]
+    type Thread;
+    #[wasm_bindgen(constructor, js_class = "Worker", catch)]
+    fn new(url: &str) -> Result<Thread, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = "postMessage")]
+    fn post(this: &Thread, message: &JsValue) -> Result<(), JsValue>;
+    #[wasm_bindgen(method, catch, js_name = "postMessage")]
+    fn post_with(this: &Thread, message: &JsValue, given: &Array) -> Result<(), JsValue>;
+    #[wasm_bindgen(method, setter)]
+    fn set_onmessage(this: &Thread, heard: Option<&Function>);
+    #[wasm_bindgen(method, setter)]
+    fn set_onerror(this: &Thread, failed: Option<&Function>);
+    #[wasm_bindgen(method)]
+    fn terminate(this: &Thread);
+
+    type Blob;
+    #[wasm_bindgen(constructor, catch)]
+    fn new(parts: &Array) -> Result<Blob, JsValue>;
+    #[wasm_bindgen(js_namespace = URL, js_name = "createObjectURL", catch)]
+    fn url_of(blob: &Blob) -> Result<String, JsValue>;
+}
+
+/// The text of a [`Thread`]. It is a part of the player, so what there is to say of it is in
+/// `web_lanes.rs` and `web_crew.rs`.
+const THREAD: &str = include_str!("threads.js");
+
+/// Has a thread end once it has read all it was sent before. Firefox 155 crashes, with the
+/// page, when one from a `blob:` is ended by `terminate` before it has read its first message.
+fn close(thread: &Thread) {
+    // If it cannot be told, it ends with the page.
+    let _ = object(&[("isOver", &true.into())]).and_then(|over| thread.post(&over));
+}
+
+fn object(of: &[(&str, &JsValue)]) -> Result<JsValue, JsValue> {
+    let object = Object::new();
+    for (name, value) in of {
+        Reflect::set(&object, &(*name).into(), value)?;
+    }
+
+    Ok(object.into())
+}
+
+/// Where threads are loaded from, once that was asked or set.
+static URL: Mutex<Option<String>> = Mutex::new(None);
+
+/// Has threads loaded from an address of the app's, that has what `threads.js` has. A page
+/// may forbid any that the player makes itself.
+pub(crate) fn set_threads_url(url: &str) {
+    *URL.lock().unwrap_or_else(PoisonError::into_inner) = Some(url.into());
+}
+
+/// One address for as long as the page is there.
+fn threads_url() -> Result<String, JsValue> {
+    let mut url = URL.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(url) = &*url {
+        return Ok(url.clone());
+    }
+    let made = url_of(&Blob::new(&Array::of1(&THREAD.into()))?)?;
+
+    Ok(url.insert(made).clone())
+}
+
+fn cores() -> u32 {
+    let get = |of: &JsValue, name: &str| Reflect::get(of, &name.into()).unwrap_or_default();
+    let navigator = get(&js_sys::global(), "navigator");
+    let cores = get(&navigator, "hardwareConcurrency").as_f64();
+
+    cores.map_or(1, |cores| cores as u32)
 }
 
 /// A script's memory, and views of it.
@@ -82,6 +160,17 @@ impl Bytes {
         if is_new {
             *self = Self::new(self.memory.clone(), self.shared.is_some());
         }
+    }
+
+    /// What is `len` bytes at `at`, by the addresses the script knows.
+    fn range(&self, at: u32, len: u32) -> Result<Uint8Array, Refused> {
+        let at = at.checked_add(mailbox::SIZE).ok_or(OUTSIDE)?;
+        let end = at.checked_add(len).ok_or(OUTSIDE)?;
+        if end > self.all.length() {
+            return Err(OUTSIDE);
+        }
+
+        Ok(self.all.subarray(at, end))
     }
 
     /// Empties the tape into `tape`, and answers what was on it.
@@ -171,12 +260,17 @@ impl Shared {
         };
         if let Some(copy) = &answer.copy {
             let bytes = self.host.copied(copy)?;
-            let at = copy.at.checked_add(mailbox::SIZE).ok_or(OUTSIDE)?;
-            let end = at.checked_add(bytes.len() as u32).ok_or(OUTSIDE)?;
-            if end > self.bytes.all.length() {
+            self.bytes
+                .range(copy.at, bytes.len() as u32)?
+                .copy_from(bytes);
+        }
+        if let Some(Taken { worker, len, at }) = answer.message {
+            let message = self.host.workers.take(worker)?;
+            let message = Uint8Array::new(&message);
+            if message.length() != len {
                 return Err(OUTSIDE);
             }
-            self.bytes.all.subarray(at, end).copy_from(bytes);
+            self.bytes.range(at, len)?.set(&message, 0);
         }
         if let Some(words) = answer.words {
             for (at, number) in (ANSWER / 4..).zip(words) {
@@ -338,6 +432,10 @@ impl Vm {
     pub(crate) fn new(linked: &Script, host: Host) -> Result<Self, ScriptError> {
         let code = Uint8Array::from(&linked.code[..]);
         let module = Module::new(&code).map_err(uncompiled)?;
+        let mut host = host;
+        if linked.has_workers {
+            host.workers.have(Program::new(&module, linked));
+        }
         let player = wasm_bindgen::exports().unchecked_into();
         let flush: Function = export(&player, "dotlottie_script_flush")?;
         let [functions, imports] = [Object::new(), Object::new()];

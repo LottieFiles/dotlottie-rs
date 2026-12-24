@@ -347,6 +347,33 @@ interface work {
   job: func(index: u32);
 }
 
+// Work that takes longer than a frame. A worker is a copy of the script that has a memory of
+// its own, and is on a thread of its own as far as there are any. What is sent to it and
+// back is copied, so it works on any web page.
+interface workers {
+  // Up to 16 of a script. It stays, with all it has in its memory, until it is dropped.
+  resource worker {
+    // It has what the script had before `init`, which is not called there.
+    constructor();
+    // Has `inbox.message` called there, after those sent before. A message may have 16 MiB,
+    // and up to 1,024 of up to 64 MiB may wait.
+    post: func(message: list<u8>);
+    // The next of what it answered. That is there from the start of the frame after, and
+    // which that is differs from one device to another.
+    poll: func() -> option<list<u8>>;
+  }
+
+  // Only in a worker: answers the script that made it, once for a message, or more often,
+  // or not at all. Nothing else of the player's does anything there: what reads finds
+  // nothing, and the rest stops the script. So does a worker that fails. One message may
+  // take about 2^31 instructions.
+  answer: func(message: list<u8>);
+}
+
+interface inbox {
+  message: func(message: list<u8>);
+}
+
 world script {
   import types; import scene; import paint; import shape;
   import text; import picture; import animation; import effects;
@@ -359,4 +386,16 @@ world script-with-jobs {
   include script;
   import jobs;
   export work;
+}
+
+// One that has workers.
+world script-with-workers {
+  include script;
+  import workers;
+  export inbox;
+}
+
+world script-with-jobs-and-workers {
+  include script-with-jobs;
+  include script-with-workers;
 }

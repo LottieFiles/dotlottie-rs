@@ -19,9 +19,13 @@ extern "C" {
 /* And what `dl_jobs_run` has called: `DL_JOB void job(uint32_t index)`. */
 #define DL_JOB __attribute__((export_name("dotlottie:script/work@0.1.0#job")))
 
-/* Room for what `dl_inputs_text` and `dl_inputs_numbers` give, which need it: once, outside
- * of all functions, `DL_ROOM(4096)`. Each of the two writes over what the last gave. The
- * script is stopped if one is longer than that. */
+/* What a worker does with a message: `DL_MESSAGE void message(const uint8_t *at, uint32_t len)`.
+ * It needs `DL_ROOM` too. */
+#define DL_MESSAGE __attribute__((export_name("dotlottie:script/inbox@0.1.0#message")))
+
+/* Room for what `dl_inputs_text`, `dl_inputs_numbers` and `dl_worker_poll` give, and for the
+ * messages of a worker, which need it: once, outside of all functions, `DL_ROOM(4096)`. Each
+ * writes over what the last gave. The script is stopped if one is longer than that. */
 #define DL_ROOM(bytes)                                                           \
   __attribute__((export_name("cabi_realloc"))) void *dl_room(                    \
       void *old, uint32_t old_len, uint32_t align, uint32_t len) {               \
@@ -239,6 +243,22 @@ DL_IMPORT("animation", "is-complete") bool dl_animation_is_complete(dl_node n);
 // malloc that knows nothing of threads. It has 64 KiB of stack: one that needs more stops
 // the script.
 DL_IMPORT("jobs", "run") void dl_jobs_run(uint32_t count);
+
+/* workers: copies of the script that have memories of their own, for what takes longer than
+ * a frame */
+typedef uint32_t dl_worker;
+typedef struct { bool is_some; const uint8_t *at; uint32_t len; } dl_answer;
+// Up to 16. Its variables are there until it is dropped, and are not the script's.
+DL_IMPORT("workers", "[constructor]worker") dl_worker dl_worker_new(void);
+// Has DL_MESSAGE called there with a copy of it, after those sent before.
+DL_IMPORT("workers", "[method]worker.post")
+void dl_worker_post(dl_worker w, const void *message, uint32_t len);
+// The next of what it answered. That is there from the start of a later frame on.
+DL_IMPORT("workers", "[method]worker.poll") void dl_worker_poll(dl_worker w, dl_answer *answer);
+DL_IMPORT("workers", "[resource-drop]worker") void dl_worker_drop(dl_worker w);
+// Only in a worker, which may call nothing else of these: answers its script, as often as it
+// likes.
+DL_IMPORT("workers", "answer") void dl_worker_answer(const void *message, uint32_t len);
 
 DL_IMPORT("effects", "clear") void dl_effects_clear(dl_node n);
 DL_IMPORT("effects", "blur") void dl_effects_blur(dl_node n, float sigma);

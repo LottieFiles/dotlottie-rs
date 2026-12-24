@@ -1,9 +1,10 @@
-//! Work on every core.
+//! Work on every core, within a frame: [`run`]. What takes longer than one is for a
+//! [`Worker`](crate::Worker).
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicPtr, Ordering};
 
-use crate::raw::dotlottie::script::jobs;
+use crate::raw::dotlottie::script::jobs as raw;
 
 /// How many parts the items are split in: enough for a core that is done early to find
 /// more, and for a slow one to hold the others back only for a little.
@@ -30,7 +31,7 @@ impl<T> Items<T> {
 }
 
 /// Does `each` with every item, on as many cores as the player has, and goes on once all
-/// are done: `parallel(&mut self.dots, |nth, dot| ...)`.
+/// are done: `jobs::run(&mut self.dots, |nth, dot| ...)`.
 ///
 /// `each` may read anything and write its own item. It may not allocate, nor call the
 /// player: that stops the script. Gather what the items came to, and draw it after.
@@ -40,7 +41,7 @@ impl<T> Items<T> {
 ///
 /// It is worth it from about a quarter of a millisecond of work on. To split a grid, make
 /// each of its rows an item. Where there is one core to have, all is done on that.
-pub fn parallel<T: Send>(items: &mut [T], each: impl Fn(usize, &mut T) + Sync) {
+pub fn run<T: Send>(items: &mut [T], each: impl Fn(usize, &mut T) + Sync) {
     let len = items.len();
     let parts = len.min(PARTS);
     let items = Items(items.as_mut_ptr());
@@ -54,7 +55,7 @@ pub fn parallel<T: Send>(items: &mut [T], each: impl Fn(usize, &mut T) + Sync) {
     };
     let task = Task(&part);
     TASK.store((&raw const task).cast_mut().cast(), Ordering::Relaxed);
-    jobs::run(parts as u32);
+    raw::run(parts as u32);
     // Every job is done, so `task` outlived them.
     TASK.store(std::ptr::null_mut(), Ordering::Relaxed);
 }
@@ -62,7 +63,7 @@ pub fn parallel<T: Send>(items: &mut [T], each: impl Fn(usize, &mut T) + Sync) {
 /// What the player calls for each part.
 #[doc(hidden)]
 pub fn job(index: u32) {
-    // SAFETY: `parallel` set it, and waits for this with the task.
+    // SAFETY: `run` set it, and waits for this with the task.
     if let Some(Task(part)) = unsafe { TASK.load(Ordering::Relaxed).as_ref() } {
         part(index as usize);
     }

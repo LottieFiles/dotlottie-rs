@@ -27,6 +27,10 @@ name = "lava"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "fractal"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "paint"
 crate-type = ["cdylib"]
 

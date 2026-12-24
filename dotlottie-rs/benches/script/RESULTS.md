@@ -387,7 +387,7 @@ are those of `rive/make.py`. Medians, in microseconds.
 ## Jobs
 
 A script can split work into jobs, which run on every core over its own memory (`jobs.run`,
-`parallel` in Rust). The times are of the same maths on dots that move, 4 steps each, all
+`jobs::run` in Rust). The times are of the same maths on dots that move, 4 steps each, all
 of it in 32 jobs: microseconds a frame, one after another and on 8 threads, back to back.
 
 | Dots    | wasmtime        | WAMR                    | Chromium    | Firefox     | WebKit      |
@@ -515,6 +515,31 @@ Interpreted: both by a patched WAMR, two to four runs.
   do not get it. It may matter on iOS, where a script may be run by a thread of high priority.
 - What the player answers a script is two numbers in registers again. As a larger value it
   made `rect` 5% slower for every script.
+
+## Workers
+
+A worker is a copy of the script with a memory of its own, for what takes longer than a
+frame. `fractal` computes a 512 x 512 picture of the Mandelbrot set with six. How long the
+player's thread is at a frame of it, in milliseconds, middle and 95th percentile, 4 seconds
+each:
+
+| Page                                    | Chromium 153 | Firefox 155 | WebKit 26.6 |
+| --------------------------------------- | ------------ | ----------- | ----------- |
+| Any                                     | 2.8, 3.1     | 3, 7        | 3, 3        |
+| Cross-origin isolated                   | 2.8, 3.2     | 3.1, 7.4    | 2.7, 3.0    |
+| One that allows no workers (by its CSP) | 62, 139      | 68, 145     | 61, 133     |
+
+- `lava` beside it, whose jobs then share the cores with those workers, on an isolated page:
+  the 95th percentile of its frames goes from 4.3 to 5.2 ms in Chromium and from 3.0 to 7.4 in
+  Firefox. WebKit's was 9.2 alone and 2.3 beside it, so there it says nothing.
+- A page that has jobs and workers may have 7 threads for each. Workers have no lower priority:
+  a browser has none to give, and natively it was not tried.
+- Where a page allows no workers, one message of each worker is done as a frame starts. It is
+  there so that a script still works, not to be fast.
+- They made the web build 29 KB larger, of 1.6 MB before it is compressed.
+- Firefox 155 crashes, with the whole tab, when a worker from a `blob:` is ended by `terminate`
+  before it has read its first message. Ten lines of plain JavaScript do it. So the player tells
+  such a one to end itself. The threads of jobs, too, were ended that way until then.
 
 ## Input
 

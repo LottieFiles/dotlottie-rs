@@ -122,7 +122,7 @@ fn set(keys: &Cell<Keys>, code: u32, is_in: bool) {
     keys.set(all);
 }
 
-/// In cells, so that asking writes nothing: the threads of [`crate::parallel`] may all ask
+/// In cells, so that asking writes nothing: the threads of [`crate::jobs`] may all ask
 /// at once, and have the same memory.
 struct Held {
     down: Cell<Keys>,

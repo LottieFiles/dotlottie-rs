@@ -1825,6 +1825,24 @@ impl Default for DotLottiePlayerWasm {
 
 // ─── Free functions ──────────────────────────────────────────────────────────
 
+/// Has the scripts of all players of this thread run their jobs on at most `count` threads,
+/// with this one, and their workers on one less, but at least on one. Unless this is called
+/// it is as many as there are cores, up to 8.
+#[cfg(feature = "script")]
+#[wasm_bindgen]
+pub fn set_script_threads(count: u32) {
+    crate::set_script_threads(count);
+}
+
+/// Has the threads of scripts loaded from there: a copy of `threads.js` of this version. Else
+/// the player makes them of a `blob:`, which a page's `worker-src` may forbid. Those that it
+/// has are not started anew.
+#[cfg(feature = "script")]
+#[wasm_bindgen]
+pub fn set_script_threads_url(url: &str) {
+    crate::script::set_threads_url(url);
+}
+
 /// Register a font globally (static, not tied to a player instance).
 #[wasm_bindgen]
 #[cfg(feature = "tvg")]

@@ -144,7 +144,7 @@ for everyone: what is seen can go by it.
 ### Work on every core
 
 ```rust
-parallel(&mut self.dots, |nth, dot| dot.step(nth, delta));
+jobs::run(&mut self.dots, |nth, dot| dot.step(nth, delta));
 ```
 
 does the closure with every item, on all the cores the player may use, and goes on once all
@@ -156,6 +156,55 @@ The closure has 64 KiB of stack, whatever the script has. One that needs more st
 script, on any core: keep large buffers in the script and not on the stack. The result is
 the same on any number of cores, one included, which is what there is on a web page that is
 not cross-origin isolated.
+
+### Work that takes longer than a frame
+
+Jobs are done when `jobs::run` returns, so the frame waits for them. What takes longer is for
+a worker, which has a state of its own and answers in a later frame:
+
+```rust
+#[derive(Default)]
+struct Finder { map: Vec<u8> }
+
+message! { struct FindPath { from: (u32, u32), to: (u32, u32) } }
+
+impl Work for Finder {
+    type Message = FindPath;
+    type Answer = Vec<(u32, u32)>;
+
+    fn message(&mut self, message: FindPath) -> Self::Answer { /* ... */ }
+}
+
+// In `init`:
+self.finder = Worker::<Finder>::new();
+// In `update`:
+self.finder.post(&FindPath { from, to });
+// And in that of a later frame:
+if let Some(path) = self.finder.poll() {
+    self.path = path;
+}
+```
+
+A message is any of numbers, texts, `Vec`, `Option`, arrays, tuples, and structs of them made
+with `message!`. It is copied, both ways. A worker does one message after the other and
+answers in that order; for more at once make more of them, up to 16.
+[`fractal`](rust/examples/fractal.rs) has six that each compute a part of a picture.
+
+A worker is a copy of the script that shares no memory with it: a `static` that the script
+set is as it was at the start there. It cannot draw, nor read the inputs, nor have jobs or
+workers: one that tries, panics or does not come to an end stops the script. The threads that
+workers run on are shared by all scripts of the app, so there can be more workers than those.
+
+Unlike jobs, they run beside the script on any web page. Where a page's rules (its
+`Content-Security-Policy`) allow no workers they still answer, but take their time from the
+frames.
+
+|                      | `jobs`                         | `Worker`                       |
+| -------------------- | ------------------------------ | ------------------------------ |
+| Done                 | When `jobs::run` returns       | In a later frame               |
+| What it works on     | The script's own memory        | Messages, and its own state    |
+| On the web, needs    | A cross-origin isolated page   | Nothing                        |
+| Good for             | Particles, pixels, physics     | Finding paths, making levels   |
 
 ## In C
 
@@ -172,6 +221,10 @@ is read writes over the last.
 
 Jobs are `DL_JOB` and `dl_jobs_run`. If a script brings a `malloc`, a job may not call it:
 one that knows nothing of threads gives two jobs the same memory, and nothing says so.
+
+Workers are `DL_MESSAGE`, `dl_worker_new`, `dl_worker_post`, `dl_worker_poll` and
+`dl_worker_answer`. A script with workers has to have a `DL_ROOM` that is as large as its
+largest message.
 
 A player finds the stack pointer of a script that has jobs by how `clang` and `rustc` use
 it. If it says that it cannot, as it may of another compiler, add

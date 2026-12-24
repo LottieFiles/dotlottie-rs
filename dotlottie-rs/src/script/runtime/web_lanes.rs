@@ -1,5 +1,5 @@
 //! What runs a script's jobs in a browser: workers over the script's memory, as in
-//! `lane.js`, where a page may share memory, and the thread that asked. That may be a
+//! `threads.js`, where a page may share memory, and the thread that asked. That may be a
 //! page's, which may not sleep: it takes jobs as the workers do, so it never waits for one
 //! that has not started, and where there are none it does them all.
 //!
@@ -9,17 +9,17 @@
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
-    sync::{atomic::Ordering, OnceLock},
+    sync::atomic::Ordering,
 };
 
 use js_sys::{
-    Array, Atomics, BigInt64Array, Float64Array, Function, Int32Array, Object, Reflect,
-    SharedArrayBuffer, Uint8Array,
+    Atomics, BigInt64Array, Float64Array, Function, Int32Array, Object, Reflect, SharedArrayBuffer,
+    Uint8Array,
     WebAssembly::{Global, Instance, Memory, Module},
 };
 use wasm_bindgen::prelude::*;
 
-use super::{export, said, uncompiled};
+use super::{close, cores, export, object, said, threads_url, uncompiled, Thread};
 use crate::scene::Refused;
 use crate::script::{
     host::NO_STACKS,
@@ -34,39 +34,23 @@ use crate::script::{
 
 #[wasm_bindgen]
 extern "C" {
-    type Worker;
-    #[wasm_bindgen(constructor, catch)]
-    fn new(url: &str) -> Result<Worker, JsValue>;
-    #[wasm_bindgen(method, catch, js_name = "postMessage")]
-    fn post(this: &Worker, message: &JsValue) -> Result<(), JsValue>;
-    #[wasm_bindgen(method)]
-    fn terminate(this: &Worker);
-
-    type Blob;
-    #[wasm_bindgen(constructor, catch)]
-    fn new(parts: &Array) -> Result<Blob, JsValue>;
-    #[wasm_bindgen(js_namespace = URL, js_name = "createObjectURL", catch)]
-    fn url_of(blob: &Blob) -> Result<String, JsValue>;
-
     /// A memory that may refuse to grow.
     type Growing;
     #[wasm_bindgen(method, catch)]
     fn grow(this: &Growing, pages: u32) -> Result<u32, JsValue>;
 }
 
-/// The text of a worker: it has an instance of its own of each script's module, over the
-/// one memory of the script. What it does is in `lanes.rs`, for native. It is a part of
-/// the player, so what there is to say of it is here.
-///
-/// It waits by the ticket, asleep, and hears of no message meanwhile. So one to all of
-/// them is counted, and those that have not read as many go and do.
-///
-/// Between rounds it looks for the next for 20 microseconds, by the clock, and then
-/// sleeps. One look takes WebKit a fifth of one, and workers that look are in the way of
-/// those that still have a job.
-const LANE: &str = include_str!("lane.js");
+// The worker is in `threads.js`. It has an instance of its own of each script's module, over
+// the one memory of the script, and does what is in `lanes.rs`, for native.
+//
+// It waits by the ticket, asleep, and hears of no message meanwhile. So one to all of them is
+// counted, and those that have not read as many go and do.
+//
+// Between rounds it looks for the next for 20 microseconds, by the clock, and then sleeps.
+// One look takes WebKit a fifth of one, and workers that look are in the way of those that
+// still have a job.
 
-// Where what the threads share has each number. `lane.js` has the same.
+// Where what the threads share has each number. `threads.js` has the same.
 /// The round, and below that how many of its jobs are not started: in one number, so that
 /// a job is only ever taken from the round that is on.
 const TICKET: u32 = 0;
@@ -98,34 +82,13 @@ pub(super) fn can_share() -> bool {
         && is("Worker").is_function()
 }
 
-/// Where a worker is loaded from: one address for as long as the page is there.
-fn lane_url() -> Result<&'static str, JsValue> {
-    static URL: OnceLock<String> = OnceLock::new();
-
-    if let Some(url) = URL.get() {
-        return Ok(url);
-    }
-    let url = url_of(&Blob::new(&Array::of1(&LANE.into()))?)?;
-
-    Ok(URL.get_or_init(|| url))
-}
-
-fn message(of: &[(&str, &JsValue)]) -> Result<JsValue, JsValue> {
-    let message = Object::new();
-    for (name, value) in of {
-        Reflect::set(&message, &(*name).into(), value)?;
-    }
-
-    Ok(message.into())
-}
-
 /// The workers, for as long as a script has it.
 struct Pool {
     control: SharedArrayBuffer,
     ints: Int32Array,
     round: Cell<i32>,
     scripts: Cell<u32>,
-    workers: Vec<Worker>,
+    workers: Vec<Thread>,
 }
 
 impl Pool {
@@ -154,14 +117,10 @@ impl Pool {
             scripts: Cell::new(0),
             workers: Vec::new(),
         };
-        let get = |of: &JsValue, name: &str| Reflect::get(of, &name.into()).unwrap_or_default();
-        let navigator = get(&js_sys::global(), "navigator");
-        let cores = get(&navigator, "hardwareConcurrency").as_f64();
-        let cores = cores.map_or(1, |cores| cores as u32);
-        for index in 1..cores.min(THREADS.load(Ordering::Relaxed)).min(MAX_LANES) {
+        for index in 1..cores().min(THREADS.load(Ordering::Relaxed)).min(MAX_LANES) {
             let start = || {
-                let worker = Worker::new(lane_url()?)?;
-                worker.post(&message(&[
+                let worker = Thread::new(&threads_url()?)?;
+                worker.post(&object(&[
                     ("control", pool.control.as_ref()),
                     ("index", &index.into()),
                 ])?)?;
@@ -185,6 +144,12 @@ impl Pool {
         for worker in &self.workers {
             worker.post(message)?;
         }
+
+        self.wake()
+    }
+
+    /// Has the workers read the message that each was sent.
+    fn wake(&self) -> Result<(), JsValue> {
         Atomics::add(&self.ints, MAIL, 1)?;
 
         // One that saw no message sleeps only while the ticket is what it was.
@@ -205,8 +170,10 @@ impl Pool {
 impl Drop for Pool {
     fn drop(&mut self) {
         for worker in &self.workers {
-            worker.terminate();
+            close(worker);
         }
+        // None is at a job, so each does so now.
+        let _ = self.wake();
     }
 }
 
@@ -222,7 +189,7 @@ struct Shared {
 impl Drop for Shared {
     fn drop(&mut self) {
         // They are to let go of its memory. If not, they do so when they end.
-        let _ = message(&[("script", &self.script.into())]).and_then(|gone| self.pool.post(&gone));
+        let _ = object(&[("script", &self.script.into())]).and_then(|gone| self.pool.post(&gone));
     }
 }
 
@@ -270,7 +237,7 @@ impl Lanes {
             let pool = Pool::get();
             pool.scripts.set(pool.scripts.get().wrapping_add(1));
             let script = pool.scripts.get();
-            pool.post(&message(&[
+            pool.post(&object(&[
                 ("script", &script.into()),
                 ("module", module.as_ref()),
                 ("memory", memory.as_ref()),

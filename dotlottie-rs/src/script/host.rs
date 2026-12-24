@@ -5,6 +5,7 @@ use super::inputs::{InputValue, Inputs, Kind as Of};
 #[cfg(not(target_arch = "wasm32"))]
 use super::mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE_END, TAPE_LEN};
 use super::mailbox::{MAX_ANSWER, MAX_IDS};
+use super::workers::Workers;
 use crate::scene::{finite, Along, Effect, Kind, Refused, Scene, TOO_MANY};
 use crate::sound::Sounds;
 
@@ -34,6 +35,17 @@ pub(crate) struct Answer {
     pub(crate) jobs: u32,
     /// The input that the script made room for, and where.
     pub(crate) copy: Option<Copied>,
+    /// The same of what a worker answered.
+    pub(crate) message: Option<Taken>,
+}
+
+/// What a worker answered, on its way to a script's memory.
+#[derive(Clone, Copy)]
+pub(crate) struct Taken {
+    pub(crate) worker: u32,
+    pub(crate) len: u32,
+    /// By the addresses the script knows.
+    pub(crate) at: u32,
 }
 
 /// A text or a list on its way to a script's memory.
@@ -58,6 +70,7 @@ pub(crate) struct Host {
     pub(crate) sounds: Sounds,
     /// The script's, while it runs.
     pub(crate) inputs: Option<Box<Inputs>>,
+    pub(crate) workers: Workers,
     /// The ids in the mailbox, in its order, and after how many of them are
     /// left: the tape says which were taken.
     ids: Vec<u32>,
@@ -143,6 +156,7 @@ impl Host {
             scene,
             sounds,
             inputs: None,
+            workers: Workers::default(),
             ids: Vec::new(),
             scratch: Default::default(),
             #[cfg(feature = "script-bench")]
@@ -555,6 +569,23 @@ impl Host {
                     // It plays on.
                     self.scene.take_back(id, Kind::Playback)?;
                 }
+                Call::WorkerNew => {
+                    let [id] = take(&mut tape)?;
+                    self.given(id)?;
+                    let worker = self.workers.start()?;
+                    self.scene.lend(id, Kind::Worker, worker)?;
+                }
+                Call::WorkerPost => {
+                    let [id, len] = take(&mut tape)?;
+                    let message = take_bytes(&mut tape, len)?;
+                    let worker = self.scene.lent(id, Kind::Worker)?;
+                    self.workers.post(worker, message)?;
+                }
+                Call::WorkerDrop => {
+                    let [id] = take(&mut tape)?;
+                    let worker = self.scene.take_back(id, Kind::Worker)?;
+                    self.workers.stop(worker);
+                }
                 Call::NodeId
                 | Call::Root
                 | Call::NodeBounds
@@ -582,7 +613,9 @@ impl Host {
                 | Call::SoundLoad
                 | Call::SoundFromSamples
                 | Call::SoundSeconds
-                | Call::PlaybackPosition => return Err("a call that is not for the tape"),
+                | Call::PlaybackPosition
+                | Call::WorkerPoll
+                | Call::WorkersAnswer => return Err("a call that is not for the tape"),
             }
         }
 
@@ -717,6 +750,22 @@ impl Host {
                 let is_some = position.is_some().into();
                 answer.words = Some([is_some, position.unwrap_or_default().to_bits(), 0, 0, 0]);
             }
+            Call::WorkerPost => {
+                let message = memory.read(b, c, first).ok_or(OUTSIDE)?;
+                let worker = self.scene.lent(a, Kind::Worker)?;
+                self.workers.post(worker, message)?;
+            }
+            Call::WorkerPoll => {
+                let worker = self.scene.lent(a, Kind::Worker)?;
+                if b == u32::MAX {
+                    let len = self.workers.next_len(worker)?;
+                    answer.number = len.map_or(0, |len| len + 1);
+                } else {
+                    let (at, len) = (b, c);
+                    answer.message = Some(Taken { worker, len, at });
+                }
+            }
+            Call::WorkersAnswer => return Err("an answer, and is no worker"),
             Call::AnimationFrame => answer.number = self.scene.frame(a)?.to_bits(),
             Call::AnimationIsComplete => answer.number = self.scene.is_complete(a)?.into(),
             _ => return Err("a call that is for the tape"),
@@ -847,6 +896,14 @@ pub(crate) fn drain(host: &mut Host, memory: &mut [u8]) -> Result<Drained, Refus
             .and_then(|own| own.get_mut(..bytes.len()))
             .ok_or(OUTSIDE)?
             .copy_from_slice(bytes);
+    }
+    if let Some(Taken { worker, len, at }) = answer.message {
+        let message = host.workers.take(worker)?;
+        own.get_mut(at as usize..)
+            .and_then(|own| own.get_mut(..len as usize))
+            .filter(|room| room.len() == message.len())
+            .ok_or(OUTSIDE)?
+            .copy_from_slice(&message);
     }
     if let Some(words) = answer.words {
         let slots = ids[ANSWER as usize..].as_chunks_mut::<4>().0.iter_mut();

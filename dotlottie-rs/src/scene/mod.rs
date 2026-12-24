@@ -90,6 +90,7 @@ pub(crate) enum Kind {
     /// Nor are these, which are not the scene's: see [`Scene::lend`].
     Sound,
     Playback,
+    Worker,
 }
 
 impl Kind {
@@ -557,7 +558,12 @@ impl Scene {
     /// Ends what a node had for its kind. Its paint is gone by now.
     fn end_row(&mut self, kind: Kind) {
         match kind {
-            Kind::Group | Kind::Shape | Kind::Gradient(_) | Kind::Sound | Kind::Playback => {}
+            Kind::Group
+            | Kind::Shape
+            | Kind::Gradient(_)
+            | Kind::Sound
+            | Kind::Playback
+            | Kind::Worker => {}
             Kind::Filtered(index) => self.effects.end(index),
             Kind::Text(index) => {
                 self.texts[index] = Text::START;

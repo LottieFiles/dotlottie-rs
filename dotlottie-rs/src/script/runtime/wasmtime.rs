@@ -1,6 +1,8 @@
 //! A linked script on wasmtime, which compiles it to the machine's own code as
 //! it is loaded.
 
+use std::sync::Arc;
+
 use wasmtime::{
     AsContextMut, Caller, Config, Engine, Error, Extern, Func, Global, Instance, Memory,
     MemoryType, Module, SharedMemory, Store, TypedFunc, Val,
@@ -10,16 +12,19 @@ use crate::scene::Refused;
 use crate::script::{
     host::{close, drain, open, tell, Host, NO_STACKS, OUTSIDE},
     link::{
-        kept, stack_overflow, stack_top, Script, Sharing, FUEL, JOB, MAX_LANES, PLACE, REFUEL,
-        STACK, STACK_PAGES, UPDATE,
+        kept, stack_overflow, stack_top, Script, Sharing, FUEL, INITIALIZE, JOB, MAX_LANES,
+        MESSAGE, PLACE, REFUEL, ROOM, STACK, STACK_PAGES, START, UPDATE,
     },
-    mailbox, ScriptError,
+    mailbox, ScriptError, MESSAGE_FUEL, START_FUEL,
 };
 
 #[path = "lanes.rs"]
 mod lanes;
+#[path = "crew.rs"]
+pub(crate) mod workers;
 
 use lanes::{Lanes, Round};
+use workers::Answers;
 
 /// Whether the linker is to check that each access is in the memory: the engine
 /// does.
@@ -146,6 +151,141 @@ impl Lane {
     }
 }
 
+/// A compiled module, for the workers of its script.
+#[derive(Clone)]
+pub(crate) struct Program {
+    engine: Engine,
+    module: Module,
+    /// Of what memory its instances are, if that is not their own.
+    shared: Option<[u32; 2]>,
+}
+
+/// What the instance of a worker has besides.
+struct Apart {
+    answers: Arc<Answers>,
+    memory: Option<Bytes>,
+    refused: Option<Refused>,
+}
+
+/// An instance that is a worker.
+pub(crate) struct WorkerVm {
+    fuel: Global,
+    message: TypedFunc<(i32, i32), ()>,
+    refuel: TypedFunc<i32, ()>,
+    room: TypedFunc<(i32, i32, i32, i32), i32>,
+    store: Store<Apart>,
+}
+
+/// Has `with` do something with all of an instance's memory.
+fn with_memory<R>(
+    mut store: impl AsContextMut<Data = Apart>,
+    with: impl FnOnce(&Apart, &mut [u8]) -> Result<R, Refused>,
+) -> Result<R, Refused> {
+    let mut context = store.as_context_mut();
+    let memory = context.data_mut().memory.take();
+    let mut memory = memory.ok_or(OUTSIDE)?;
+    let done = match &mut memory {
+        Bytes::Own(memory) => {
+            let (bytes, apart) = memory.data_and_store_mut(&mut context);
+            with(apart, bytes)
+        }
+        // SAFETY: it is of this instance alone, and none of its code runs.
+        Bytes::Shared(memory) => with(context.data(), unsafe { all(memory) }),
+    };
+    context.data_mut().memory = Some(memory);
+
+    done
+}
+
+impl WorkerVm {
+    /// Makes one, and runs what the script's language does as it starts.
+    fn new(program: &Program, answers: Arc<Answers>) -> Result<Self, ScriptError> {
+        let Program { engine, module, .. } = program;
+        let apart = Apart {
+            answers,
+            memory: None,
+            refused: None,
+        };
+        let mut store = Store::new(engine, apart);
+        let shared = program.shared.map(|[least, most]| {
+            SharedMemory::new(engine, MemoryType::shared(least, most)).map_err(uncompiled)
+        });
+        let shared = shared.transpose()?;
+        let answer = Func::wrap(&mut store, |mut caller: Caller<'_, Apart>| {
+            let heard = with_memory(&mut caller, |apart, memory| apart.answers.hear(memory));
+            heard.map(|()| 0_i32).map_err(|why| {
+                caller.data_mut().refused = Some(why);
+                Error::msg(why)
+            })
+        });
+        let imports: Vec<Extern> = (module.imports())
+            .map(|import| match (&shared, import.ty().func()) {
+                (Some(memory), None) => memory.clone().into(),
+                _ => answer.into(),
+            })
+            .collect();
+        let instance = Instance::new(&mut store, module, &imports).map_err(uncompiled)?;
+        let own = instance.get_memory(&mut store, "memory").map(Bytes::Own);
+        let is_shared = shared.is_some();
+        store.data_mut().memory = shared.map(Bytes::Shared).or(own);
+        let fuel = instance.get_global(&mut store, FUEL);
+        let mut vm = Self {
+            fuel: fuel.ok_or(ScriptError::MissingExport(FUEL))?,
+            message: (instance.get_typed_func(&mut store, MESSAGE)).map_err(uncompiled)?,
+            refuel: (instance.get_typed_func(&mut store, REFUEL)).map_err(uncompiled)?,
+            room: (instance.get_typed_func(&mut store, ROOM)).map_err(uncompiled)?,
+            store,
+        };
+        for name in [is_shared.then_some(PLACE), Some(START), Some(INITIALIZE)] {
+            let function = name.and_then(|name| instance.get_func(&mut vm.store, name));
+            if let Some(function) = function {
+                vm.run(START_FUEL, |store| function.call(store, &[], &mut []))?;
+            }
+        }
+
+        Ok(vm)
+    }
+
+    /// Has it answer a message.
+    fn message(&mut self, message: &[u8]) -> Result<(), ScriptError> {
+        let len = message.len() as i32;
+        let (room, take) = (self.room.clone(), self.message.clone());
+        let at = self.run(MESSAGE_FUEL, |store| room.call(store, (0, 0, 1, len)))?;
+        let put = with_memory(&mut self.store, |_, memory| {
+            let own = memory.get_mut(mailbox::SIZE as usize..).ok_or(OUTSIDE)?;
+            let room = own.get_mut(at as u32 as usize..);
+            room.and_then(|room| room.get_mut(..message.len()))
+                .ok_or(OUTSIDE)?
+                .copy_from_slice(message);
+            Ok(())
+        });
+        put.map_err(ScriptError::Refused)?;
+
+        self.run(MESSAGE_FUEL, |store| take.call(store, (at, len)))
+    }
+
+    /// Runs some of it, with at most `fuel`.
+    fn run<R>(
+        &mut self,
+        fuel: i32,
+        run: impl FnOnce(&mut Store<Apart>) -> Result<R, Error>,
+    ) -> Result<R, ScriptError> {
+        let ran = self.refuel.call(&mut self.store, fuel);
+        let ran = ran.and_then(|()| run(&mut self.store));
+        if let Some(why) = self.store.data_mut().refused.take() {
+            return Err(ScriptError::Refused(why));
+        }
+        let answer = ran.map_err(|error| match self.fuel.get(&mut self.store) {
+            Val::I32(..0) => ScriptError::OutOfFuel,
+            _ => ScriptError::Trap(format!("in a worker, {:#}", error.root_cause())),
+        })?;
+        with_memory(&mut self.store, |_, memory| workers::is_apart(memory))
+            .map_err(ScriptError::Refused)?;
+
+        Ok(answer)
+    }
+}
+
 pub(crate) struct Vm {
     fuel: Global,
     instance: Instance,
@@ -250,6 +390,14 @@ impl Vm {
             .shared_memory(has_jobs);
         let engine = Engine::new(&config).map_err(uncompiled)?;
         let module = Module::new(&engine, &linked.code).map_err(uncompiled)?;
+        let mut host = host;
+        if linked.has_workers {
+            host.workers.have(Program {
+                engine: engine.clone(),
+                module: module.clone(),
+                shared: linked.jobs,
+            });
+        }
         let data = Data {
             host,
             memory: None,

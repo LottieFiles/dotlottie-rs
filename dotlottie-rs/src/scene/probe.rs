@@ -499,9 +499,12 @@ impl Scene {
             Kind::Text(index) => return self.text_extent(index),
             Kind::Picture(index) => return Ok(self.pictures[index].extent()),
             Kind::Animation(index) => return Ok(self.sprites[index].extent()),
-            Kind::Group | Kind::Filtered(_) | Kind::Gradient(_) | Kind::Sound | Kind::Playback => {
-                return Ok(NOWHERE)
-            }
+            Kind::Group
+            | Kind::Filtered(_)
+            | Kind::Gradient(_)
+            | Kind::Sound
+            | Kind::Playback
+            | Kind::Worker => return Ok(NOWHERE),
         }
         if self.nodes[slot].flags & BOXED == 0 {
             // What a path is in, is kept beside its node: most are found not to be

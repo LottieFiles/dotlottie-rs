@@ -427,8 +427,10 @@ fn every_function() -> (String, Vec<(&'static Function, Vec<&'static str>)>) {
         (function, types)
     });
     let functions = functions.collect();
-    // It asks for jobs, so it has to have one, and for texts, so it has to make room.
+    // It asks for jobs, so it has to have one, for workers, so it has to take messages, and
+    // for texts, so it has to make room.
     imports += r#"(func (export "dotlottie:script/work@0.1.0#job") (param i32))
+        (func (export "dotlottie:script/inbox@0.1.0#message") (param i32 i32))
         (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32) (i32.const 0))"#;
 
     (imports, functions)
@@ -458,6 +460,8 @@ fn the_engine_runs_a_call_as_one() {
         match function.how {
             How::Tape | How::Set if types.len() > function.params.len() => with_lists += 1,
             How::Tape | How::Set | How::New | How::Ask | How::Copy => calls += 1,
+            // It asks twice.
+            How::Take => calls += 2,
             How::Peek | How::Get | How::Changed | How::Root | How::Same => {}
         }
     }
@@ -465,10 +469,10 @@ fn the_engine_runs_a_call_as_one() {
     let _player = player();
     super::runtime::counts::merged();
     // Its calls make no sense, so it is only loaded. The counter is taken from
-    // as each function of its own starts, which are the two hooks, the job and
-    // `cabi_realloc`, and in each loop.
+    // as each function of its own starts, which are the two hooks, the job, what
+    // takes a message and `cabi_realloc`, and in each loop.
     Script::load(&wasm, [1.0, 1.0], Assets::default()).unwrap();
-    let burns = 4 + functions.len() as u32;
+    let burns = 5 + functions.len() as u32;
     assert_eq!(super::runtime::counts::merged(), [burns, calls, with_lists]);
 }
 
@@ -635,7 +639,7 @@ fn the_contract_is_the_wit() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/wit");
     let (package, _) = resolve.push_dir(path).unwrap();
     let world = resolve
-        .select_world(&[package], Some("script-with-jobs"))
+        .select_world(&[package], Some("script-with-jobs-and-workers"))
         .unwrap();
     let num = |ty: &WasmType| match ty {
         WasmType::I32 | WasmType::Pointer | WasmType::Length => Num::I32,

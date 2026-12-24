@@ -27,6 +27,7 @@ impl Scene {
             Some(node) if node.id == id && node.kind == kind => Ok(node.color),
             _ => Err(match kind {
                 Kind::Sound => "a sound that is no more",
+                Kind::Worker => "a worker that was dropped",
                 _ => "a playback that was dropped",
             }),
         }

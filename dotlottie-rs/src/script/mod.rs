@@ -27,6 +27,9 @@ mod mailbox;
 mod runtime;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod worker_tests;
+mod workers;
 
 use crate::assets::Assets;
 use crate::scene::Scene;
@@ -44,6 +47,21 @@ use runtime::Vm;
 const START_FUEL: i32 = 1 << 30;
 /// And in a frame, which is some 40 ms where it is compiled.
 const FRAME_FUEL: i32 = 1 << 27;
+
+/// And in a worker, for a message: as many as can be counted.
+#[cfg_attr(script_jsc, allow(dead_code))]
+const MESSAGE_FUEL: i32 = i32::MAX;
+
+/// Has the scripts of all players run their jobs on at most `count` threads, with the one that
+/// a player is on, and their workers on one less, but at least on one. There are never more
+/// than 8 of each, nor than there are cores, which is how many there are unless this is
+/// called.
+pub fn set_script_threads(count: u32) {
+    runtime::THREADS.store(count.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "wasm-bindgen-api"))]
+pub(crate) use runtime::set_threads_url;
 
 /// Why a script was not loaded, or was stopped.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -83,6 +101,7 @@ pub(crate) struct Script {
     inputs: Option<Box<Inputs>>,
     /// Whether it has anything to do with them.
     has_inputs: bool,
+    has_workers: bool,
     size: [f32; 2],
     /// How its scene was last fitted to the canvas.
     fitted: [f32; 9],
@@ -119,6 +138,7 @@ impl Script {
             device: linked.has_device.then(Device::new),
             inputs: Some(inputs),
             has_inputs: linked.has_inputs,
+            has_workers: linked.has_workers,
             size,
             fitted: [0.0; 9],
         };
@@ -208,6 +228,10 @@ impl Script {
                 host.sounds.go_on(delta);
             }
         });
+        if self.has_workers {
+            let answered = self.vm.host(|host| host.workers.collect())?;
+            self.vm.tell(mailbox::ANSWERED, &[answered])?;
+        }
         self.run(|vm| vm.update(delta, FRAME_FUEL))?;
 
         self.flush()

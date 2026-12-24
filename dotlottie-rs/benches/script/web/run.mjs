@@ -63,6 +63,9 @@ const files = {
   "/scalar.wasm": await guest("scalar", ""),
   "/simd.wasm": await guest("simd", "-Ctarget-feature=+simd128"),
   "/deep.wasm": await guest("scalar", "", "examples/deep", ["--example", "deep"]),
+  "/crew.wasm": await guest("scalar", "", "examples/crew", ["--example", "crew"]),
+  "/fractal.wasm": await readFile(join(examples, "fractal.wasm")),
+  "/threads.js": await readFile(join(crate, "src/script/runtime/threads.js")),
 };
 for (const name of effects) files[`/${name}.wasm`] = await readFile(join(examples, `${name}.wasm`));
 const types = { js: "text/javascript", wasm: "application/wasm", json: "application/json" };
@@ -82,6 +85,9 @@ const servers = [
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-embedder-policy": "require-corp",
   }),
+  // And two that say what may be a worker: only what is of their own address, or nothing.
+  await serve({ "content-security-policy": "worker-src 'self'" }),
+  await serve({ "content-security-policy": "worker-src 'none'" }),
 ];
 
 const source = await readFile(join(here, "../guest.rs"), "utf8");
@@ -169,6 +175,12 @@ for (const name of browsers) {
     if (!(await isolated.evaluate(() => crossOriginIsolated))) failed.push("a page shares memory");
     const shared = await isolated.evaluate((how) => run(how), how);
     failed.push(...shared.failed.map((what) => `with shared memory, ${what}`));
+    for (const [server, hasThreads, url] of [[2, false], [2, true, "/threads.js"], [3, false]]) {
+      const page = await open(servers[server]);
+      const failures = await page.evaluate(([hasThreads, url]) => crew(hasThreads, url), [hasThreads, url]);
+      failed.push(...failures.map((what) => `with rules ${server - 1}, ${what}`));
+      await page.close();
+    }
     if (new Set([jobs, inWorker.jobs, shared.jobs]).size > 1) failed.push("threads draw the same");
     Object.assign(results, shared.results);
     console.log(`${name} ${browser.version()}: ${failed.length ? "FAILED" : "ok"}`);

@@ -354,6 +354,30 @@ pub unsafe extern "C" fn dotlottie_load_script(
     }
 }
 
+/// Have the scripts of all players run their jobs on at most `count` threads, with the one that
+/// a player is on, and their workers on one less, but at least on one. Unless this is called it
+/// is as many as there are cores, up to 8.
+///
+/// # Returns
+/// - `DotLottieResult::Success` on success
+/// - `DotLottieResult::InvalidParameter` if `count` is 0
+/// - `DotLottieResult::FeatureNotEnabled` if built without the `script` feature
+#[no_mangle]
+pub extern "C" fn dotlottie_set_script_threads(count: u32) -> DotLottieResult {
+    if count == 0 {
+        return DotLottieResult::InvalidParameter;
+    }
+    #[cfg(not(feature = "script"))]
+    {
+        DotLottieResult::FeatureNotEnabled
+    }
+    #[cfg(feature = "script")]
+    {
+        crate::set_script_threads(count);
+        DotLottieResult::Success
+    }
+}
+
 /// Set whether a .lottie that is loaded from now on starts the script that its manifest
 /// says starts with it. It does unless told not to. `dotlottie_load_script` and
 /// `dotlottie_load_script_data` start one either way.

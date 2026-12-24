@@ -13,6 +13,8 @@ pub(crate) const IDS_LEN: u32 = 4;
 /// many `u32`.
 pub(crate) const ANSWER: u32 = 8;
 pub(crate) const MAX_ANSWER: usize = 5;
+/// Whether any worker had answered as the frame started: one `u32`.
+pub(crate) const ANSWERED: u32 = 28;
 /// What the script is told of the device: how many events there are, one `u32`, and from
 /// [`EVENTS`] on, the events.
 pub(crate) const DEVICE: u32 = 32;

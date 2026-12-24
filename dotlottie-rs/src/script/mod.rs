@@ -25,6 +25,8 @@ mod kind_tests;
 mod link;
 mod mailbox;
 mod runtime;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod slot_tests;
 mod system;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod system_tests;

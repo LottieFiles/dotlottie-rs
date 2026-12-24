@@ -51,6 +51,13 @@ typedef uint32_t dl_playback;
 typedef struct { float width, height; } dl_size;
 typedef struct { bool is_some; float x, y, width, height; } dl_maybe_rect;
 typedef struct { bool is_some; float frames, seconds, width, height; } dl_maybe_info;
+typedef struct { bool is_some; float begin, end; } dl_maybe_frames;
+/* Which slot of an animation it is, the same for each node that shows that. */
+typedef uint32_t dl_slot;
+typedef struct { bool is_some; dl_slot slot; } dl_maybe_slot;
+typedef enum {
+  DL_SLOT_COLOR, DL_SLOT_TEXT, DL_SLOT_IMAGE, DL_SLOT_NUMBER, DL_SLOT_POINT
+} dl_slot_kind;
 
 typedef struct { bool is_some; dl_sound sound; } dl_maybe_sound;
 typedef struct { bool is_some; float seconds; } dl_maybe_seconds;
@@ -241,6 +248,20 @@ DL_IMPORT("animation", "set-speed") void dl_animation_set_speed(dl_node n, float
 DL_IMPORT("animation", "set-looping") void dl_animation_set_looping(dl_node n, bool looping);
 DL_IMPORT("animation", "set-segment") void dl_animation_set_segment(dl_node n, float begin, float end);
 DL_IMPORT("animation", "is-complete") bool dl_animation_is_complete(dl_node n);
+DL_IMPORT("animation", "marker")
+void dl_animation_marker(dl_node n, const char *name, uint32_t len, dl_maybe_frames *to);
+
+/* slots, of what an animation node shows */
+DL_IMPORT("slots", "find")
+void dl_slots_find(dl_node n, const char *id, uint32_t len, dl_slot_kind kind, dl_maybe_slot *to);
+DL_IMPORT("slots", "set-color") void dl_slots_set_color(dl_node n, dl_slot slot, dl_rgba value);
+DL_IMPORT("slots", "set-text")
+void dl_slots_set_text(dl_node n, dl_slot slot, const char *text, uint32_t len);
+DL_IMPORT("slots", "set-image")
+bool dl_slots_set_image(dl_node n, dl_slot slot, const char *asset, uint32_t len);
+DL_IMPORT("slots", "set-number") void dl_slots_set_number(dl_node n, dl_slot slot, float value);
+DL_IMPORT("slots", "set-point") void dl_slots_set_point(dl_node n, dl_slot slot, float x, float y);
+DL_IMPORT("slots", "reset") void dl_slots_reset(dl_node n, dl_slot slot);
 
 /* effects, of groups */
 // Has DL_JOB called with each number below `count`, on any thread, and goes on once all

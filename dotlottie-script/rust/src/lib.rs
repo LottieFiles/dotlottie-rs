@@ -76,15 +76,16 @@ pub mod raw {
     });
 }
 
-use raw::dotlottie::script::{animation, effects, picture, scene, shape, text};
+use raw::dotlottie::script::{animation, effects, picture, scene, shape, slots, text};
 
-pub use animation::Info;
+pub use animation::{Frames, Info};
 pub use picture::Filter;
 pub use raw::dotlottie::script::paint::{Gradient, Spread};
 pub use raw::dotlottie::script::system::{log, now, seed, Time};
 pub use raw::dotlottie::script::types::{Affine, Point, Rect, Rgba, Size};
 pub use scene::{Blend, Kind, Mask};
 pub use shape::{Cap, FillRule, Join};
+pub use slots::{Kind as SlotKind, SlotId};
 pub use text::{LineMetrics, Wrap};
 
 impl Point {
@@ -616,5 +617,44 @@ impl Animation {
 
     pub fn is_complete(&self) -> bool {
         animation::is_complete(&self.0.raw)
+    }
+
+    pub fn marker(&self, name: &str) -> Option<Frames> {
+        animation::marker(&self.0.raw, name)
+    }
+
+    /// What the designer left open under that id, if it is of that kind.
+    pub fn slot(&self, id: &str, kind: SlotKind) -> Option<SlotId> {
+        slots::find(&self.0.raw, id, kind)
+    }
+
+    pub fn set_slot_color(&self, slot: SlotId, color: Rgba) -> &Self {
+        slots::set_color(&self.0.raw, slot, color);
+        self
+    }
+
+    pub fn set_slot_text(&self, slot: SlotId, text: &str) -> &Self {
+        slots::set_text(&self.0.raw, slot, text);
+        self
+    }
+
+    /// Whether there is such an image.
+    pub fn set_slot_image(&self, slot: SlotId, asset: &str) -> bool {
+        slots::set_image(&self.0.raw, slot, asset)
+    }
+
+    pub fn set_slot_number(&self, slot: SlotId, number: f32) -> &Self {
+        slots::set_number(&self.0.raw, slot, number);
+        self
+    }
+
+    pub fn set_slot_point(&self, slot: SlotId, x: f32, y: f32) -> &Self {
+        slots::set_point(&self.0.raw, slot, Point { x, y });
+        self
+    }
+
+    pub fn reset_slot(&self, slot: SlotId) -> &Self {
+        slots::reset(&self.0.raw, slot);
+        self
     }
 }

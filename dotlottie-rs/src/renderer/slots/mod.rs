@@ -25,7 +25,8 @@ use gradient::{gradient_slot_from_json, write_gradient_slot};
 use image::{image_slot_from_json, write_image_slot};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use text::{text_slot_from_json, write_text_slot};
+pub(crate) use text::text_slot_from_json;
+use text::write_text_slot;
 
 /// Bezier value can be either a single number or a vector for multi-dimensional properties
 #[derive(Debug, Clone)]

@@ -9,6 +9,7 @@ use std::ptr;
 
 use super::picture::is_size;
 use super::probe::{Extent, NOWHERE};
+use super::slots::{name_of, Filled, Open};
 use super::{done, finite, tvg};
 use super::{Kind, Refused, Scene, HIDDEN, NONE};
 use crate::renderer::AssetHook;
@@ -25,11 +26,13 @@ const TOO_MANY_SPRITES: Refused = "more animations than a script may have";
 pub(super) struct Lottie {
     id: Box<str>,
     /// Empty if there is none.
-    data: Vec<u8>,
+    pub(super) data: Vec<u8>,
+    /// What it has open, if that was asked for.
+    pub(super) open: Option<Open>,
 }
 
 /// The animation of a node.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Sprite {
     /// Null for none.
     animation: tvg::Tvg_Animation,
@@ -37,7 +40,9 @@ pub(super) struct Sprite {
     pub(super) paint: tvg::Tvg_Paint,
     slot: u32,
     /// Which of [`Scene::lotties`].
-    lottie: u16,
+    pub(super) lottie: u16,
+    /// What the script filled of its slots.
+    pub(super) filled: Option<Box<Filled>>,
     is_playing: bool,
     is_looping: bool,
     is_complete: bool,
@@ -68,6 +73,7 @@ impl Sprite {
             paint: ptr::null_mut(),
             slot,
             lottie: 0,
+            filled: None,
             is_playing: false,
             is_looping: false,
             is_complete: false,
@@ -83,6 +89,11 @@ impl Sprite {
                 size: [0.0; 2],
             },
         }
+    }
+
+    /// Whether it shows none.
+    pub(super) fn is_empty(&self) -> bool {
+        self.animation.is_null()
     }
 
     pub(super) fn extent(&self) -> Extent {
@@ -130,7 +141,7 @@ impl Sprite {
 }
 
 impl Scene {
-    fn sprite(&mut self, id: u32) -> Result<&mut Sprite, Refused> {
+    pub(super) fn sprite(&mut self, id: u32) -> Result<&mut Sprite, Refused> {
         let slot = self.slot(id)?;
         match self.nodes[slot].kind {
             Kind::Animation(index) => Ok(&mut self.sprites[index]),
@@ -162,6 +173,7 @@ impl Scene {
         self.lotties.push(Lottie {
             id: id.into(),
             data: self.assets.animation(id).unwrap_or_default(),
+            open: None,
         });
 
         Ok((self.lotties.len() - 1) as u16)
@@ -175,7 +187,10 @@ impl Scene {
             return Ok(None);
         }
         if self.hook.is_none() {
-            self.hook = self.assets.clone().resolver().map(AssetHook::new);
+            let resolver = self.assets.clone().resolver();
+            self.hook = resolver.map(|mut resolver| {
+                AssetHook::new(Box::new(move |asked: &str| resolver(name_of(asked))))
+            });
         }
         // SAFETY: it takes nothing.
         let animation = unsafe { tvg::tvg_animation_new() };
@@ -219,8 +234,7 @@ impl Scene {
             return Ok(None);
         };
         let sprite = self.sprite(id)?;
-        let mut before = *sprite;
-        *sprite = Sprite {
+        let sprite_of = Sprite {
             animation,
             // SAFETY: it was just made.
             paint: unsafe { tvg::tvg_animation_get_picture(animation) },
@@ -228,11 +242,12 @@ impl Scene {
             rate: info.frames / info.seconds,
             end: info.frames,
             info,
-            is_looping: before.is_looping,
-            speed: before.speed,
-            ..Sprite::new(before.slot)
+            is_looping: sprite.is_looping,
+            speed: sprite.speed,
+            ..Sprite::new(sprite.slot)
         };
-        let paint = sprite.paint;
+        let paint = sprite_of.paint;
+        let mut before = std::mem::replace(sprite, sprite_of);
         // SAFETY: the one before is in the scene, and the other is in none. Once taken
         // out, the one before is not used again.
         unsafe {
@@ -320,11 +335,13 @@ impl Scene {
         }
     }
 
-    /// Tells ThorVG which frame each sprite is at. Those not to be seen are left, as
-    /// each takes as long as to make all that is in it.
+    /// Tells ThorVG which frame each sprite is at, and what its slots are filled with. Those
+    /// not to be seen are left, as each takes as long as to make all that is in it.
     pub(super) fn set_frames(&mut self) {
         for sprite in self.sprites.iter_mut() {
-            if sprite.frame == sprite.shown || sprite.animation.is_null() {
+            let filled = sprite.filled.as_deref_mut();
+            let stale = filled.filter(|filled| filled.is_stale);
+            if sprite.animation.is_null() || sprite.frame == sprite.shown && stale.is_none() {
                 continue;
             }
             let slot = sprite.slot as usize;
@@ -332,26 +349,34 @@ impl Scene {
                 continue;
             }
             sprite.shown = sprite.frame;
-            // SAFETY: it is alive. ThorVG refuses a frame that is hardly another, and it
-            // draws no other for it.
-            unsafe { tvg::tvg_animation_set_frame(sprite.animation, sprite.frame) };
+            // SAFETY: it is alive, and the slots are of it. ThorVG refuses a frame that is
+            // hardly another, and it draws no other for it.
+            unsafe {
+                if let Some(filled) = stale {
+                    filled.flush(sprite.animation);
+                }
+                tvg::tvg_animation_set_frame(sprite.animation, sprite.frame);
+            }
             self.is_changed = true;
         }
     }
 
     /// The animation of a copy: read again, as each has what it is at in itself.
     pub(super) fn copy_sprite(&mut self, slot: usize, index: u16) -> Result<u16, Refused> {
-        let from = self.sprites[index];
+        let from = &self.sprites[index];
+        let (lottie, is_empty) = (from.lottie, from.is_empty());
+        let filled = from.filled.as_ref().map(|filled| Box::new(filled.anew()));
         let sprite = Sprite {
             animation: ptr::null_mut(),
             paint: ptr::null_mut(),
             slot: slot as u32,
             shown: 0.0,
-            ..from
+            filled,
+            ..from.clone()
         };
         let copy = self.sprites.put(sprite, TOO_MANY_SPRITES)?;
-        if !from.animation.is_null() {
-            let (animation, _) = self.read(from.lottie)?.ok_or(NOT_READ)?;
+        if !is_empty {
+            let (animation, _) = self.read(lottie)?.ok_or(NOT_READ)?;
             // SAFETY: it was just made, and its picture is in no scene.
             unsafe {
                 let paint = tvg::tvg_animation_get_picture(animation);

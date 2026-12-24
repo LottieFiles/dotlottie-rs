@@ -282,6 +282,12 @@ on ThorVG, with neither.
   pixels was always drawn in under 60 ms. Keeping places in bounds in `utilExport`
   of ThorVG cured it, tried on a copy.
 - Thousands of shapes that are each as large as is let take as long as they take.
+- Some slots of an animation are not found, as ThorVG ends the process when they are filled, or
+  does nothing: see its own bugs. They are those of a mask, of an effect, of a dash, of a
+  place that is one number for each side, of a turn in 3D, of a zigzag (but for its size), of
+  how a text follows a path, of what the letters of a text turn about, and of a text that names
+  no font. Nor is one whose id is at things of two kinds. Gradients and paths could be filled,
+  and the contract has no way to.
 - WAMR refuses a function with more than some 32,000 locals, more than 4,096
   values on the stack, and some code after an `unreachable` that is valid but that
   no compiler was seen to write.
@@ -338,6 +344,15 @@ pixels of one, which was not measured here since.
   as far away as a script may put one. Nothing here prevents it. A box is 100,000 wide
   at most, so a script can reach it with a font below some 2: of 12,000 random texts
   with fonts from 2 to 200 all ended.
+- **Filling some slots is a crash.** `registerSlot` keeps the object that a property is of, and
+  gets none for the two sides of a split place, the turns in 3D, the opacity and the growth of a
+  mask, dashes, and where a text starts on a path. `LottieSlot::apply` then writes through a
+  null. For the points and the radius of a zigzag it is `LottieParser::parse`, which has no way
+  to read what they are, and takes the null for a property. To see it: give one of them a `sid`
+  and call `set_scalar_slot` with that. Scripts do not find such slots, but **nothing keeps an
+  app from filling them**.
+- **A text that names no font is a crash** where the player has an asset resolver:
+  `updateURLFont` takes the length of a null. It is as it is drawn, with no slot and no script.
 - **A rectangle that masks counts as its four corners**, to whole pixels: its own stroke
   and clip are not looked at.
 - **Very sharp ends of thick curves have holes, and a nearly flat ellipse a spike** at
@@ -760,6 +775,25 @@ Microseconds a frame, with what the app does before it and hears after it:
 - Nothing is allocated in a frame, neither for what the app sets and hears nor for the lists of
   the charts, once each has been as long.
 - Texts and lists come to 16 MiB at most, and one that gets shorter lets go of the memory.
+
+## Slots
+
+Microseconds a frame, at 512 x 512 on the CPU, for the slots that an app sets on the player, as
+those tell ThorVG the same. Each is the median. The balls are `bouncy_ball.json` so many times
+in one animation, each with a slot of its own.
+
+| Animation         | Another frame | One color, the same frame | Another frame and one color | And 10 colors | And 50 |
+| ----------------- | ------------- | ------------------------- | --------------------------- | ------------- | ------ |
+| `test.json`       | 51.8          | 57.5                      | 62.1                        |               |        |
+| One ball          | 32.3          | 35.7                      | 38.9                        |               |        |
+| 50, of 171 KB     | 604           | 924                       | 965                         | 964           | 972    |
+| 300, of 1,032 KB  | 3,530         | 5,799                     | 6,024                       | 5,995         | 5,968  |
+
+- ThorVG makes all of an animation anew for a slot, so what it takes is by how large the
+  animation is, and not by how many slots are filled. So the player tells it of them once a
+  frame, before the frame itself, however often a script set any.
+- A slot that is set to what it is, and a node that is not to be seen, take nothing.
+- It keeps an image for each slot that has one, and reads it each time that is filled.
 
 ## Sound
 

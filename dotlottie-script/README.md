@@ -88,6 +88,27 @@ from where it was: `readonly` inputs are the script's to set, but for that.
 [`chart`](rust/examples/chart.rs) has inputs of most kinds. A job (`jobs::run`) can read those
 that are no text or list, and set none.
 
+### What a designer left open
+
+An animation that a script shows can have slots: a name on a card, the color of a team, a
+picture, how full a bar is. Its designer gives each an id, and the script fills it:
+
+```rust
+let card = Animation::new();
+card.load("card");
+let name = card.slot("name", SlotKind::Text).unwrap();
+let photo = card.slot("photo", SlotKind::Image).unwrap();
+
+card.set_slot_text(name, "Ada");
+card.set_slot_image(photo, "ada.png");
+```
+
+A text keeps its font, size and color, and an image the size of the one that was there. In C it
+is `dl_slots_find`, `dl_slots_set_text` and so on.
+
+The moments that the designer named are there too: `card.marker("walk")` has the frames to give
+to `set_segment`.
+
 ### Pointer and keys
 
 There are two ways to them, and a script may use both. What is so right now, asked for once a
@@ -409,6 +430,8 @@ scroll by what is done on the canvas.
   and one on the web. `measure` and `line-count` lay the text out, which takes three more.
 - Reading an input costs what reading a variable does, but for a text or a list. A chart of
   10,000 points is one input that is a list, and not 10,000 numbers.
+- Filling the slots of an animation takes up to twice as long as showing another of its frames,
+  whether that is one slot or fifty. To set one to what it is costs next to nothing.
 - Make nodes in `init` and hide those that are not needed, rather than make and drop them
   each frame.
 - Work of a quarter of a millisecond or more is faster on every core (`jobs::run`;

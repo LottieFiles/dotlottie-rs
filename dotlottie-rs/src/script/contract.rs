@@ -304,6 +304,18 @@ contract! {
     "text" {
         TextMetrics Ask "metrics"(I32, ToThree);
     }
+    "animation" {
+        AnimationMarker Ask "marker"(I32, Bytes, ToThree);
+    }
+    "slots" {
+        SlotsFind Ask "find"(I32, Bytes, I32, ToTwo);
+        SlotsSetColor Tape "set-color"(I32, I32, I32);
+        SlotsSetText Tape "set-text"(I32, I32, Bytes);
+        SlotsSetImage Ask "set-image"(I32, I32, Bytes) -> I32;
+        SlotsSetNumber Tape "set-number"(I32, I32, F32);
+        SlotsSetPoint Tape "set-point"(I32, I32, F32, F32);
+        SlotsReset Tape "reset"(I32, I32);
+    }
 }
 
 /// The function a module imports as `name` of `module`, whichever version of

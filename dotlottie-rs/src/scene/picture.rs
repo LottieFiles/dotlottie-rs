@@ -228,6 +228,18 @@ impl Scene {
         Ok(self.files.len() - 1)
     }
 
+    /// What it takes to read an image once more, as steps, if there is one of that name.
+    pub(super) fn image_work(&mut self, name: &str) -> Result<Option<usize>, Refused> {
+        let index = self.file(name)?;
+        let File {
+            paint,
+            size: [w, h],
+            ..
+        } = self.files[index];
+
+        Ok((!paint.is_null()).then(|| PIXEL_WORK.saturating_mul((w * h) as usize)))
+    }
+
     /// Has a picture be that of a file. If there is none it stays as it is, and the
     /// answer is so.
     pub(crate) fn load_picture(&mut self, id: u32, name: &[u8]) -> Result<bool, Refused> {

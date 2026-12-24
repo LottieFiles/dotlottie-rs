@@ -376,6 +376,51 @@ interface animation {
   /// Whether it played to its end, and was not played or set to a frame since. One that
   /// loops is never complete.
   is-complete: func(n: borrow<node>) -> bool;
+
+  record frames { begin: f32, end: f32 }
+  /// The frames of a marker that the designer named, for `set-segment` or `set-frame`. Both are
+  /// the same if it marks one moment. None if the animation has no marker of that name.
+  marker: func(n: borrow<node>, name: string) -> option<frames>;
+}
+
+/// What the designer of an animation left open to change, by the id of its slot: a color, a
+/// text, an image, a number or a point. This is how data gets into an animation.
+///
+/// What is set is for this node only, and is seen from this frame on. A copy of the node has it
+/// too, and loading an animation starts without any.
+///
+/// Changing slots has the player make the animation of the node anew, which takes up to twice as
+/// long as it does to show another frame of it. That is the same for one slot as for all of them.
+/// To set a slot to what it is costs next to nothing.
+interface slots {
+  use types.{rgba, point};
+  use scene.{node};
+
+  enum kind { color, text, image, number, point }
+
+  /// A slot that `find` gave. It is the same for all nodes that show the same animation. With a
+  /// node that shows another one it stops the script.
+  type slot-id = u32;
+  /// None if the animation has no such slot, or it is of another kind. Gradients and paths can
+  /// be slots too, but not be changed here.
+  find: func(n: borrow<node>, id: string, kind: kind) -> option<slot-id>;
+
+  /// The alpha is ignored. How opaque something is, is a number.
+  set-color: func(n: borrow<node>, slot: slot-id, value: rgba);
+  /// Changes only what the text says: it keeps its font, size, color and place. Up to 65,536
+  /// bytes.
+  set-text: func(n: borrow<node>, slot: slot-id, value: string);
+  /// Shows an image by its name, as `picture.load` does, stretched to the size of the one it
+  /// replaces. If there is none the slot stays as it was, and the answer is false.
+  set-image: func(n: borrow<node>, slot: slot-id, asset: string) -> bool;
+  /// In the units that animations have, which are not those of nodes: an angle is in degrees,
+  /// and how opaque something is, is from 0 to 100.
+  set-number: func(n: borrow<node>, slot: slot-id, value: f32);
+  /// The same: a scale of 100 is the size as it is. A place or a size is in the units of the
+  /// animation.
+  set-point: func(n: borrow<node>, slot: slot-id, value: point);
+  /// Has the slot as the designer made it.
+  reset: func(n: borrow<node>, slot: slot-id);
 }
 
 /// What a script cannot find out by itself, as there is no WASI.
@@ -671,6 +716,7 @@ world script {
   import text;
   import picture;
   import animation;
+  import slots;
   import effects;
   import device;
   import inputs;

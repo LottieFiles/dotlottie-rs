@@ -22,6 +22,8 @@ const LOTTIE: &[u8] = include_bytes!("../../assets/animations/lottie/walk.json")
 
 /// What there is for a script to load, in these tests.
 pub(super) fn asset(name: &str) -> Option<Vec<u8>> {
+    // What an animation has in it is asked for as if it was a file next to that.
+    let name = name.trim_start_matches(['.', '/']);
     let bytes = match name {
         "red.png" => PNG,
         "squares" => SQUARES,
@@ -30,7 +32,7 @@ pub(super) fn asset(name: &str) -> Option<Vec<u8>> {
         "empty" => b"",
         "broken" => b"\x89PNG and no more",
         "words" => b"neither of the two",
-        _ => return None,
+        _ => return super::slot_tests::asset(name),
     };
     Some(bytes.to_vec())
 }
@@ -1210,11 +1212,12 @@ fn what_is_long_is_drawn_too() {
 #[test]
 fn every_function_of_another_kind_is_called() {
     for function in FUNCTIONS {
-        if ["effects", "text", "picture", "animation"].contains(&function.interface) {
+        if ["effects", "text", "picture", "animation", "slots"].contains(&function.interface) {
             let call = format!("{} ", name_of(function));
             let import = format!("{}@0.1.0\" \"{}\"", function.interface, function.name);
-            let tests = include_str!("kind_tests.rs");
-            assert!(tests.contains(&call) || tests.contains(&import), "{call}");
+            let tests = [include_str!("kind_tests.rs"), include_str!("slot_tests.rs")];
+            let is_called = |test: &&str| test.contains(&call) || test.contains(&import);
+            assert!(tests.iter().any(is_called), "{call}");
         }
     }
 }

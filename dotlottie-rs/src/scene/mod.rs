@@ -17,6 +17,7 @@ mod picture;
 mod probe;
 mod rows;
 mod shape;
+mod slots;
 mod sprite;
 mod text;
 

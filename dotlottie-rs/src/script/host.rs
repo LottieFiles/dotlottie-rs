@@ -528,6 +528,29 @@ impl Host {
                     let [id, ends @ ..] = take::<3>(&mut tape)?;
                     self.scene.set_segment(id, ends.map(f32::from_bits))?;
                 }
+                Call::SlotsSetColor => {
+                    let [id, slot, color] = take(&mut tape)?;
+                    self.scene.set_slot_color(id, slot, color)?;
+                }
+                Call::SlotsSetText => {
+                    let [id, slot, len] = take(&mut tape)?;
+                    let text = take_bytes(&mut tape, len)?;
+                    self.scene.set_slot_text(id, slot, text)?;
+                }
+                Call::SlotsSetNumber => {
+                    let [id, slot, number] = take(&mut tape)?;
+                    let number = f32::from_bits(number);
+                    self.scene.set_slot_number(id, slot, number)?;
+                }
+                Call::SlotsSetPoint => {
+                    let [id, slot, to @ ..] = take::<4>(&mut tape)?;
+                    self.scene
+                        .set_slot_point(id, slot, to.map(f32::from_bits))?;
+                }
+                Call::SlotsReset => {
+                    let [id, slot] = take(&mut tape)?;
+                    self.scene.reset_slot(id, slot)?;
+                }
                 Call::SoundPlay => {
                     let [sound, delay, id] = take(&mut tape)?;
                     self.given(id)?;
@@ -629,7 +652,10 @@ impl Host {
                 | Call::SystemLog
                 | Call::SystemNow
                 | Call::SystemSeed
-                | Call::TextMetrics => return Err("a call that is not for the tape"),
+                | Call::TextMetrics
+                | Call::AnimationMarker
+                | Call::SlotsFind
+                | Call::SlotsSetImage => return Err("a call that is not for the tape"),
             }
         }
 
@@ -717,6 +743,25 @@ impl Host {
                 let [frames, seconds] = [info.frames, info.seconds].map(f32::to_bits);
                 let [w, h] = info.size.map(f32::to_bits);
                 answer.words = Some([is_some, frames, seconds, w, h]);
+            }
+            Call::AnimationMarker => {
+                let name = memory.read(b, named(c)?, first).ok_or(OUTSIDE)?;
+                let ends = self.scene.marker(a, name)?;
+                let [begin, end] = ends.unwrap_or_default().map(f32::to_bits);
+                answer.words = Some([ends.is_some().into(), begin, end, 0, 0]);
+            }
+            Call::SlotsFind => {
+                let id = memory.read(b, named(c)?, first).ok_or(OUTSIDE)?;
+                let slot = self.scene.find_slot(a, id, d)?;
+                answer.words = Some([slot.is_some().into(), slot.unwrap_or_default(), 0, 0, 0]);
+            }
+            Call::SlotsSetText => {
+                let text = memory.read(c, d, first).ok_or(OUTSIDE)?;
+                self.scene.set_slot_text(a, b, text)?;
+            }
+            Call::SlotsSetImage => {
+                let name = memory.read(c, named(d)?, first).ok_or(OUTSIDE)?;
+                answer.number = self.scene.set_slot_image(a, b, name)?.into();
             }
             Call::InputsFind => {
                 let id = memory.read(a, named(b)?, first).ok_or(OUTSIDE)?;

@@ -6,7 +6,7 @@
 
 use std::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
 
-use dotlottie_script::Path;
+use dotlottie_script::{Affine, Path, Shape};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct V3 {
@@ -153,6 +153,9 @@ pub struct Camera {
     right: V3,
     up: V3,
     fwd: V3,
+    /// Whether it is outside of the arena, looking in through what is not drawn then: the walls
+    /// and stands that have their backs to it. Of those that face it none hides another.
+    pub is_outside: bool,
     /// How far the view reaches left, right, down and up, for each unit away.
     reach: [f32; 4],
 }
@@ -168,6 +171,7 @@ impl Camera {
             right: V3::ZERO,
             up: V3::ZERO,
             fwd: V3::ZERO,
+            is_outside: false,
             reach: [1.0; 4],
         };
         camera.aim();
@@ -252,6 +256,51 @@ impl Camera {
         (0..5).all(|side| self.inside(middle, side) > -2.0 * radius)
     }
 
+    /// Where the flat disc is drawn that has `u` and `v` from its middle to its edge.
+    ///
+    /// A circle in perspective is an ellipse, and this is that very one, however near it is.
+    /// Only a gradient in it is a little off, as the middle of the ellipse is not where the
+    /// middle of the circle is seen.
+    pub fn disc(&self, middle: V3, u: V3, v: V3) -> Disc {
+        let turned = |way: V3| v3(way.dot(self.right), way.dot(self.up), way.dot(self.fwd));
+        let (middle, u, v) = (self.see(middle), turned(u), turned(v));
+        // The same circle from where only the first of the two leads away from here.
+        let away = u.z.hypot(v.z);
+        if middle.z + away < NEAR {
+            return Disc::Gone;
+        }
+        if middle.z - away < NEAR {
+            return Disc::Near;
+        }
+        let (u, v) = if away > 1e-6 {
+            let (cos, sin) = (u.z / away, v.z / away);
+            (u * cos + v * sin, v * cos - u * sin)
+        } else {
+            (u, v)
+        };
+        let slant = away / middle.z;
+        let left = 1.0 - slant * slant;
+        let by = 1.0 / (middle.z * left);
+        let p = (u - middle * slant) * by;
+        let q = v * (by * left.sqrt());
+        let at = (middle - u * slant) * by;
+
+        let (wide, high) = (p.x.hypot(q.x), p.y.hypot(q.y));
+        let [left, right, down, up] = self.reach;
+        if at.x + wide < -left || at.x - wide > right || at.y + high < -down || at.y - high > up {
+            return Disc::Gone;
+        }
+        let f = self.focal;
+        Disc::Whole(Affine {
+            a: p.x * f,
+            b: -p.y * f,
+            c: q.x * f,
+            d: -q.y * f,
+            tx: self.center.0 + at.x * f,
+            ty: self.center.1 - at.y * f,
+        })
+    }
+
     /// Adds a strip that need not be flat: `points` run along one of its
     /// edges and back along the other. Cut by the near side of the view, a
     /// strip that bends would be closed across the gap wrongly, so there it
@@ -260,7 +309,7 @@ impl Camera {
         let near = points
             .iter()
             .any(|&point| (point - self.pos).dot(self.fwd) < NEAR);
-        if !near {
+        if !near && !self.is_outside {
             self.polygon(points, clip, path);
             return;
         }
@@ -272,8 +321,18 @@ impl Camera {
                 points[count - 2 - index],
                 points[count - 1 - index],
             ];
-            self.polygon(&piece, clip, path);
+            if !self.is_outside || self.faces(&piece) {
+                self.polygon(&piece, clip, path);
+            }
         }
+    }
+
+    /// Whether the side of it is seen that it has to the inside of the arena, for what goes
+    /// round it: along its low edge the way the outline does, and back along its high edge.
+    pub fn faces(&self, quad: &[V3; 4]) -> bool {
+        let out = (quad[1] - quad[0]).cross(quad[3] - quad[0]);
+
+        out.dot(self.pos - quad[0]) < 0.0
     }
 
     /// Adds the outline of a flat polygon to `path`, cut to the view.
@@ -364,4 +423,96 @@ impl Camera {
 pub struct Clip {
     a: Vec<Seen>,
     b: Vec<Seen>,
+}
+
+/// How a flat disc is seen.
+#[derive(Clone, Copy, Debug)]
+pub enum Disc {
+    /// Not in the view.
+    Gone,
+    /// Some of it is so near that it may be behind.
+    Near,
+    /// What takes the circle of radius 1 to it.
+    Whole(Affine),
+}
+
+/// Adds what the matrix makes of the circle of radius 1, either way round.
+fn oval(path: &mut Path, m: &Affine, back: bool) {
+    // What makes a curve of a quarter of a circle.
+    const HANDLE: f32 = 0.552_284_8;
+
+    let s = if back { -1.0 } else { 1.0 };
+    let at = |x: f32, y: f32| {
+        let y = y * s;
+        (m.a * x + m.c * y + m.tx, m.b * x + m.d * y + m.ty)
+    };
+    let (x, y) = at(1.0, 0.0);
+    path.move_to(x, y);
+    for (cos, sin) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+        let (x1, y1) = at(cos - sin * HANDLE, sin + cos * HANDLE);
+        let (x2, y2) = at(-sin + cos * HANDLE, cos + sin * HANDLE);
+        let (x, y) = at(-sin, cos);
+        path.cubic_to(x1, y1, x2, y2, x, y);
+    }
+    path.close();
+}
+
+/// What puts what is in the arena on the stage, one shape after the other.
+#[derive(Default)]
+pub struct Pen {
+    clip: Clip,
+    pub path: Path,
+}
+
+impl Pen {
+    /// Adds the outline of what is flat.
+    pub fn add(&mut self, camera: &Camera, points: &[V3]) {
+        camera.polygon(points, &mut self.clip, &mut self.path);
+    }
+
+    /// Adds a strip that may bend.
+    pub fn ribbon(&mut self, camera: &Camera, points: &[V3]) {
+        camera.ribbon(points, &mut self.clip, &mut self.path);
+    }
+
+    /// Adds a disc that lies flat.
+    pub fn disc(&mut self, camera: &Camera, middle: V3, radius: f32) {
+        match camera.disc(middle, v3(radius, 0.0, 0.0), v3(0.0, radius, 0.0)) {
+            Disc::Gone => {}
+            Disc::Near => self.add(camera, &round(middle, radius)),
+            Disc::Whole(matrix) => oval(&mut self.path, &matrix, false),
+        }
+    }
+
+    /// Adds what is between two circles that lie flat.
+    pub fn ring(&mut self, camera: &Camera, middle: V3, inner: f32, outer: f32) {
+        let of = |radius: f32| camera.disc(middle, v3(radius, 0.0, 0.0), v3(0.0, radius, 0.0));
+        match (of(outer), of(inner)) {
+            (Disc::Gone, _) => {}
+            (Disc::Whole(outer), Disc::Whole(inner)) => {
+                oval(&mut self.path, &outer, false);
+                // The other way round, which leaves it open.
+                oval(&mut self.path, &inner, true);
+            }
+            (Disc::Whole(outer), _) => oval(&mut self.path, &outer, false),
+            (Disc::Near, _) => {
+                let (outer, inner) = (round(middle, outer), round(middle, inner));
+                for nth in 0..outer.len() {
+                    let next = (nth + 1) % outer.len();
+                    self.add(camera, &[outer[nth], outer[next], inner[next], inner[nth]]);
+                }
+            }
+        }
+    }
+
+    /// Has the shape be all that was added since the last.
+    pub fn give_to(&mut self, shape: &Shape) {
+        self.path.give_to(shape);
+        self.path.clear();
+    }
+}
+
+/// Points around a circle that lies flat, for what is too near to be an ellipse.
+fn round(middle: V3, radius: f32) -> [V3; 40] {
+    std::array::from_fn(|nth| middle + heading(nth as f32 / 40.0 * std::f32::consts::TAU) * radius)
 }

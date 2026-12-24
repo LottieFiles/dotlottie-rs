@@ -13,7 +13,7 @@ use super::{
     parts::center,
     sfx::{Audio, Cue},
     v3::{approach, heading, turn_to, v3, V3},
-    world::{confine, Controls, Event, Feat, World, BALL_R, HALF_LEN, HALF_WID},
+    world::{Controls, Event, Feat, World, BALL_R, HALF_LEN, HALF_WID},
 };
 
 /// The world moves in steps of this many seconds, whatever the frame rate.
@@ -680,9 +680,9 @@ impl Match {
                     };
                     let rate = if self.ball_cam { 7.0 } else { 4.5 };
                     self.cam_yaw += turn_to(self.cam_yaw, want) * (1.0 - (-rate * dt).exp());
-                    let mut from = car.pos - heading(self.cam_yaw) * 330.0
+                    // This may be behind a wall, which is not drawn then.
+                    let from = car.pos - heading(self.cam_yaw) * 330.0
                         + v3(0.0, 0.0, 150.0 + car.pos.z * 0.45);
-                    confine(&mut from, 26.0, false);
                     let pitch = if self.ball_cam {
                         0.2 - ((ball.z - 60.0) / (far + 320.0)).clamp(-0.1, 0.55) * 0.8
                     } else {

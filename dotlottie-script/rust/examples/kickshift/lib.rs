@@ -9,6 +9,7 @@
 //! of the .lottie, which is in `lottie/`. The sounds are made by a worker (`sfx`).
 
 mod ai;
+mod bowl;
 mod data;
 mod draw;
 mod hud;

@@ -1,36 +1,27 @@
-//! Draws the arena in perspective.
+//! Draws a match in perspective.
 //!
 //! The scene graph is flat: shapes, in the order they were added. So the
-//! picture is built back to front in layers that never need sorting among
-//! themselves (sky, stands, floor, markings, shadows, walls), and then the
-//! few things that do move through one another (cars, ball, goals, sparks)
-//! are put in order by how far they are, each one a node of its own.
-//!
-//! Seen from inside, the walls of a round-cornered box never cover each
-//! other, which is why they can be drawn in any order, and why all the
-//! faces lit alike can share one shape.
+//! picture is built back to front. The arena is in layers that never need
+//! sorting among themselves (`bowl`), and the few things that do move through
+//! one another (cars, ball, goals, sparks) are put in order by how far they
+//! are, each one a node of its own.
 
 use std::f32::consts::{PI, TAU};
 
 use dotlottie_script::*;
 
 use super::{
+    bowl::{is_outside, Bowl, LIGHT},
     data::Arena,
     models::{Role, Tint, MODELS},
     parts::{center, faded, filled, hex, lit, polygon, put, words, Art, WHITE},
-    v3::{heading, v3, Camera, Clip, Seen, NEAR, V3},
+    v3::{heading, v3, Camera, Pen, Seen, NEAR, V3},
     world::{
-        half_width_at, Pad, World, BALL_R, CAR_HALF_LEN, CAR_HALF_WID, CORNER, GOAL_DEPTH,
-        GOAL_HALF, GOAL_HEIGHT, HALF_LEN, HALF_WID, WALL_HEIGHT,
+        Pad, World, BALL_R, CAR_HALF_LEN, CAR_HALF_WID, GOAL_DEPTH, GOAL_HALF, GOAL_HEIGHT,
+        HALF_LEN,
     },
 };
 
-/// Where the light comes from.
-const LIGHT: V3 = v3(-0.36, -0.46, 0.81);
-
-/// The skyline is drawn this wide for a full turn, with the horizon this far down it.
-const SKY_WIDTH: f32 = 3600.0;
-const SKY_HORIZON: f32 = 500.0;
 /// The ball is drawn this wide, and its pattern comes round after this much rolling.
 const BALL_ART: f32 = 128.0;
 const BALL_ART_R: f32 = 60.0;
@@ -218,35 +209,11 @@ impl Pool {
     }
 }
 
-/// What puts what is in the arena on the stage, one shape after the other.
-#[derive(Default)]
-struct Pen {
-    clip: Clip,
-    path: Path,
-}
-
-impl Pen {
-    /// Adds the outline of what is flat.
-    fn add(&mut self, camera: &Camera, points: &[V3]) {
-        camera.polygon(points, &mut self.clip, &mut self.path);
-    }
-
-    /// Adds a strip that may bend.
-    fn ribbon(&mut self, camera: &Camera, points: &[V3]) {
-        camera.ribbon(points, &mut self.clip, &mut self.path);
-    }
-
-    /// Has the shape be all that was added since the last.
-    fn give_to(&mut self, shape: &Shape) {
-        self.path.give_to(shape);
-        self.path.clear();
-    }
-}
-
 /// What moves through the others, and so has to be put in order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Thing {
     Goal(usize),
+    Net(usize),
     Car(usize),
     Flame(usize),
     Ball,
@@ -260,14 +227,36 @@ struct CarNode {
     look: CarLook,
     flame: Option<Art>,
     marker: Shape,
-    tag: Text,
+    tag: Tag,
+    /// Whether it is in a goal, which is seen only through its mouth.
+    is_inside: bool,
     world: Vec<V3>,
     seen: Vec<Seen>,
     batch: Path,
 }
 
-struct GoalNode {
+/// The name of who drives, on a plate so that it can be read over anything.
+struct Tag {
     group: Group,
+    width: f32,
+}
+
+impl Tag {
+    fn new(on: &Group, name: &str, color: u32) -> Self {
+        let group = put(on, Group::new());
+        let plate = filled(&group, faded(0x0B1220, 0.72));
+        let edge = filled(&group, hex(color));
+        let text = words(&group, name, 15.0, WHITE);
+        let width = text.measure().width + 22.0;
+        plate.rect(-width / 2.0, -23.0, width, 22.0, 6.0);
+        edge.rect(-width / 2.0 + 5.0, -18.0, 3.0, 12.0, 1.5);
+        text.set_position(3.0, -12.0);
+
+        Self { group, width }
+    }
+}
+
+struct GoalNode {
     net: Shape,
     frame: Shape,
     net_lines: Vec<(V3, V3)>,
@@ -276,383 +265,12 @@ struct GoalNode {
     color: Rgba,
 }
 
-type Quad = [V3; 4];
-
-/// Twelve points round a circle, as cosines and sines.
-const ROUND: [(f32, f32); 12] = [
-    (1.0, 0.0),
-    (0.866, 0.5),
-    (0.5, 0.866),
-    (0.0, 1.0),
-    (-0.5, 0.866),
-    (-0.866, 0.5),
-    (-1.0, 0.0),
-    (-0.866, -0.5),
-    (-0.5, -0.866),
-    (0.0, -1.0),
-    (0.5, -0.866),
-    (0.866, -0.5),
-];
-
-/// The parts of the arena that never move, as points in it.
-///
-/// Filling costs by the length of the outlines, far more than by the area
-/// inside them, so what lies edge to edge is joined into one outline: a row
-/// of the stands is a few long strips, not a face for each stretch of wall.
-struct Fixed {
-    turf: Vec<V3>,
-    stripes: Vec<Vec<V3>>,
-    pads: Vec<Vec<V3>>,
-    lines: Vec<Vec<V3>>,
-    tints: [Vec<Vec<V3>>; 2],
-    walls: [Vec<Vec<V3>>; 4],
-    boards: [Vec<Quad>; 3],
-    rails: Vec<Vec<V3>>,
-    goal_backs: Vec<Quad>,
-    stands: [Vec<Vec<V3>>; 4],
-    crowd: [Vec<(Quad, f32)>; 3],
-}
-
-/// The outline of the pitch without its goals, clockwise on the map from
-/// the far left corner: each point, the way out of the arena there, and
-/// whether a goal mouth starts at it.
-fn outline() -> Vec<(V3, V3, bool)> {
-    type Ring = Vec<(V3, V3, bool)>;
-    let (cx, cy) = (HALF_LEN - CORNER, HALF_WID - CORNER);
-    fn corner(points: &mut Ring, center: (f32, f32), from: f32) {
-        for step in 0..6 {
-            let angle = from + step as f32 / 6.0 * (PI / 2.0);
-            let out = v3(angle.cos(), angle.sin(), 0.0);
-            points.push((
-                v3(center.0 + out.x * CORNER, center.1 + out.y * CORNER, 0.0),
-                out,
-                false,
-            ));
-        }
-    }
-    // An end wall, with the goal mouth in two pieces in its middle.
-    fn end(points: &mut Ring, x: f32, way: f32, cy: f32) {
-        let out = v3(x.signum(), 0.0, 0.0);
-        for (index, y) in [-cy, -GOAL_HALF, 0.0, GOAL_HALF].iter().enumerate() {
-            points.push((v3(x, y * way, 0.0), out, index == 1 || index == 2));
-        }
-    }
-    let mut points = Ring::new();
-    for step in 0..8 {
-        let t = step as f32 / 8.0;
-        points.push((
-            v3(-cx + 2.0 * cx * t, -HALF_WID, 0.0),
-            v3(0.0, -1.0, 0.0),
-            false,
-        ));
-    }
-    corner(&mut points, (cx, -cy), -PI / 2.0);
-    end(&mut points, HALF_LEN, 1.0, cy);
-    corner(&mut points, (cx, cy), 0.0);
-    for step in 0..8 {
-        let t = step as f32 / 8.0;
-        points.push((
-            v3(cx - 2.0 * cx * t, HALF_WID, 0.0),
-            v3(0.0, 1.0, 0.0),
-            false,
-        ));
-    }
-    corner(&mut points, (-cx, cy), PI / 2.0);
-    end(&mut points, -HALF_LEN, -1.0, cy);
-    corner(&mut points, (-cx, -cy), PI);
-    points
-}
-
-fn thick(a: V3, b: V3, width: f32) -> Quad {
-    let along = (b - a).norm();
-    let across = v3(-along.y, along.x, 0.0) * (width * 0.5);
-    [a - across, b - across, b + across, a + across]
-}
-
-fn disc(center: V3, radius: f32, sides: usize) -> Vec<V3> {
-    (0..sides)
-        .map(|step| {
-            let angle = step as f32 / sides as f32 * TAU;
-            center + v3(angle.cos() * radius, angle.sin() * radius, 0.0)
-        })
-        .collect()
-}
-
-impl Fixed {
-    fn new() -> Self {
-        let ring = outline();
-        let count = ring.len();
-        let at = |index: usize, out: f32, z: f32| {
-            let (base, normal, _) = ring[index % count];
-            base + normal * out + v3(0.0, 0.0, z)
-        };
-
-        // The floor, goals and all, with the lighter mown bands laid on it.
-        let mut turf = Vec::new();
-        for &(base, _, mouth) in &ring {
-            turf.push(base);
-            if mouth && base.y.abs() > 1.0 && base.y.signum() == -base.x.signum() {
-                // The first post going round: step into the goal and out.
-                let (x, y) = (base.x, base.y);
-                let back = x + x.signum() * GOAL_DEPTH;
-                turf.extend([v3(back, y, 0.0), v3(back, -y, 0.0), v3(x, -y, 0.0)]);
-            }
-        }
-        let mut stripes = Vec::new();
-        for index in (0..16).step_by(2) {
-            let x0 = -HALF_LEN + index as f32 * 125.0;
-            let mut xs = Vec::new();
-            let mut x = x0;
-            while x < x0 + 124.5 {
-                xs.push(x);
-                x += 25.0;
-            }
-            xs.push(x0 + 125.0);
-            let mut band: Vec<V3> = xs.iter().map(|&x| v3(x, -half_width_at(x), 0.0)).collect();
-            band.extend(xs.iter().rev().map(|&x| v3(x, half_width_at(x), 0.0)));
-            stripes.push(band);
-        }
-
-        let mut lines: Vec<Vec<V3>> = Vec::new();
-        let width = 8.0;
-        lines.push(thick(v3(0.0, -HALF_WID, 0.0), v3(0.0, -196.0, 0.0), width).to_vec());
-        lines.push(thick(v3(0.0, -204.0, 0.0), v3(0.0, 204.0, 0.0), width).to_vec());
-        lines.push(thick(v3(0.0, 196.0, 0.0), v3(0.0, HALF_WID, 0.0), width).to_vec());
-        // A stretch of a circle, as one outline: out along the outside and
-        // back along the inside.
-        let mut arc = |center: V3, radius: f32, from: f32, to: f32, steps: usize| {
-            let at = |step: usize, r: f32| {
-                let a = from + (to - from) * step as f32 / steps as f32;
-                center + v3(a.cos() * r, a.sin() * r, 0.0)
-            };
-            let mut outline: Vec<V3> = (0..=steps)
-                .map(|step| at(step, radius + width * 0.5))
-                .collect();
-            outline.extend((0..=steps).rev().map(|step| at(step, radius - width * 0.5)));
-            lines.push(outline);
-        };
-        arc(V3::ZERO, 200.0, 0.0, PI, 18);
-        arc(V3::ZERO, 200.0, PI, TAU, 18);
-        let reach = (150.0f32 / 190.0).asin();
-        let inset = (190.0f32 * 190.0 - 150.0 * 150.0).sqrt();
-        arc(v3(-700.0 - inset, 0.0, 0.0), 190.0, -reach, reach, 8);
-        arc(
-            v3(700.0 + inset, 0.0, 0.0),
-            190.0,
-            PI - reach,
-            PI + reach,
-            8,
-        );
-        for s in [-1.0f32, 1.0] {
-            arc(
-                v3(s * 760.0, -260.0, 0.0),
-                60.0,
-                -PI / 2.0,
-                -PI / 2.0 - s * PI / 2.0,
-                4,
-            );
-            arc(
-                v3(s * 760.0, 260.0, 0.0),
-                60.0,
-                PI / 2.0,
-                PI / 2.0 + s * PI / 2.0,
-                4,
-            );
-        }
-        let mut tints: [Vec<Vec<V3>>; 2] = [Vec::new(), Vec::new()];
-        for (team, s) in [(0usize, -1.0f32), (1, 1.0)] {
-            lines.push(
-                thick(
-                    v3(s * 1000.0, -320.0, 0.0),
-                    v3(s * 760.0, -320.0, 0.0),
-                    width,
-                )
-                .to_vec(),
-            );
-            lines
-                .push(thick(v3(s * 700.0, -260.0, 0.0), v3(s * 700.0, 260.0, 0.0), width).to_vec());
-            lines
-                .push(thick(v3(s * 760.0, 320.0, 0.0), v3(s * 1000.0, 320.0, 0.0), width).to_vec());
-            lines.push(
-                thick(
-                    v3(s * 1000.0, -GOAL_HALF, 0.0),
-                    v3(s * 1000.0, GOAL_HALF, 0.0),
-                    width,
-                )
-                .to_vec(),
-            );
-            let back = s * (HALF_LEN + GOAL_DEPTH);
-            tints[team].push(vec![
-                v3(s * 718.0, -302.0, 0.0),
-                v3(s * 700.0, -260.0, 0.0),
-                v3(s * 700.0, 260.0, 0.0),
-                v3(s * 718.0, 302.0, 0.0),
-                v3(s * 760.0, 320.0, 0.0),
-                v3(s * 1000.0, 320.0, 0.0),
-                v3(s * 1000.0, GOAL_HALF, 0.0),
-                v3(back, GOAL_HALF, 0.0),
-                v3(back, -GOAL_HALF, 0.0),
-                v3(s * 1000.0, -GOAL_HALF, 0.0),
-                v3(s * 1000.0, -320.0, 0.0),
-                v3(s * 760.0, -320.0, 0.0),
-            ]);
-        }
-        lines.push(disc(V3::ZERO, 16.0, 10));
-        for (x, y) in [(500.0, 0.0), (500.0, 400.0), (500.0, -400.0)] {
-            lines.push(disc(v3(x, y, 0.0), 9.0, 6));
-            lines.push(disc(v3(-x, y, 0.0), 9.0, 6));
-        }
-
-        // A strip of wall or stand: along the low edge of stretches `from`
-        // to `to`, and back along the high edge.
-        let strip = |from: usize, to: usize, low: (f32, f32), high: (f32, f32)| -> Vec<V3> {
-            let mut outline: Vec<V3> = (from..=to).map(|index| at(index, low.0, low.1)).collect();
-            outline.extend((from..=to).rev().map(|index| at(index, high.0, high.1)));
-            outline
-        };
-
-        let mut walls: [Vec<Vec<V3>>; 4] = Default::default();
-        let mut boards: [Vec<Quad>; 3] = Default::default();
-        let mut rails = Vec::new();
-        let flat_light = LIGHT.flat().norm();
-        let look = |index: usize| -> (usize, bool) {
-            let (_, normal, mouth) = ring[index % count];
-            let (_, next_normal, _) = ring[(index + 1) % count];
-            let facing = -((normal + next_normal).norm()).dot(flat_light);
-            ((((facing + 1.0) * 0.5 * 3.99) as usize).min(3), mouth)
-        };
-        let mut from = 0;
-        while from < count {
-            let (level, mouth) = look(from);
-            let mut to = from + 1;
-            while to < count && look(to) == (level, mouth) {
-                to += 1;
-            }
-            let foot = if mouth { GOAL_HEIGHT } else { 0.0 };
-            walls[level].push(strip(from, to, (0.0, foot), (0.0, WALL_HEIGHT)));
-            from = to;
-        }
-        for chunk in 0..4 {
-            let (from, to) = (chunk * count / 4, (chunk + 1) * count / 4);
-            rails.push(strip(
-                from,
-                to,
-                (-1.5, WALL_HEIGHT - 13.0),
-                (-1.5, WALL_HEIGHT),
-            ));
-        }
-        let mut board = 0;
-        for index in 0..count {
-            let (a, normal, mouth) = ring[index];
-            let (b, next_normal, _) = ring[(index + 1) % count];
-            let up = |p: V3, z: f32| v3(p.x, p.y, z);
-            let inward = -normal * 1.5;
-            if (normal - next_normal).len() < 1e-3 && !mouth {
-                let (p, q) = (a.lerp(b, 0.08) + inward, a.lerp(b, 0.92) + inward);
-                boards[board % 3].push([up(p, 30.0), up(q, 30.0), up(q, 112.0), up(p, 112.0)]);
-                board += 1;
-            }
-        }
-
-        let mut goal_backs = Vec::new();
-        for s in [-1.0f32, 1.0] {
-            let (front, back) = (s * HALF_LEN, s * (HALF_LEN + GOAL_DEPTH));
-            goal_backs.push([
-                v3(back, -GOAL_HALF, 0.0),
-                v3(back, GOAL_HALF, 0.0),
-                v3(back, GOAL_HALF, GOAL_HEIGHT),
-                v3(back, -GOAL_HALF, GOAL_HEIGHT),
-            ]);
-            for y in [-GOAL_HALF, GOAL_HALF] {
-                goal_backs.push([
-                    v3(front, y, 0.0),
-                    v3(back, y, 0.0),
-                    v3(back, y, GOAL_HEIGHT),
-                    v3(front, y, GOAL_HEIGHT),
-                ]);
-            }
-        }
-
-        // The stands climb away from the top of the wall in four rows.
-        const ROWS: [(f32, f32); 5] = [
-            (0.0, WALL_HEIGHT),
-            (110.0, 232.0),
-            (220.0, 318.0),
-            (315.0, 416.0),
-            (410.0, 520.0),
-        ];
-        let mut stands: [Vec<Vec<V3>>; 4] = Default::default();
-        let mut crowd: [Vec<(Quad, f32)>; 3] = Default::default();
-        let mut random = Random::new(0x51AD);
-        for row in 0..4 {
-            let (low, high) = (ROWS[row], ROWS[row + 1]);
-            for chunk in 0..6 {
-                let (from, to) = (chunk * count / 6, (chunk + 1) * count / 6);
-                stands[row].push(strip(from, to, low, high));
-            }
-            for index in 0..count {
-                let quad = [
-                    at(index, low.0, low.1),
-                    at(index + 1, low.0, low.1),
-                    at(index + 1, high.0, high.1),
-                    at(index, high.0, high.1),
-                ];
-                let across = quad[1] - quad[0];
-                let people = ((across.len() / 95.0) as usize).clamp(1, 3);
-                for _ in 0..people {
-                    let (u, v) = (random.between(0.08, 0.92), random.between(0.1, 0.75));
-                    let low = quad[0].lerp(quad[1], u);
-                    let high = quad[3].lerp(quad[2], u);
-                    let foot = low.lerp(high, v);
-                    let side = across.norm() * 8.0;
-                    let rise = (high - low).norm() * 22.0;
-                    let person = [
-                        foot - side,
-                        foot + side,
-                        foot + side + rise,
-                        foot - side + rise,
-                    ];
-                    crowd[(random.unit() * 3.0) as usize].push((person, random.between(0.0, TAU)));
-                }
-            }
-        }
-
-        Self {
-            turf,
-            stripes,
-            pads: Vec::new(),
-            lines,
-            tints,
-            walls,
-            boards,
-            rails,
-            goal_backs,
-            stands,
-            crowd,
-        }
-    }
-}
-
 pub struct Scene {
     pub camera: Camera,
     root: Group,
-    sky: Shape,
-    skyline: Vec<Art>,
-    ground: Shape,
-    stands: Vec<Shape>,
-    crowd: Vec<Shape>,
-    turf: Shape,
-    stripes: Shape,
-    tints: [Shape; 2],
-    lines: Shape,
-    pads_off: Shape,
-    pads_on: Shape,
+    bowl: Bowl,
     shadows: Shape,
     marks: Shape,
-    goal_backs: Shape,
-    walls: Vec<Shape>,
-    boards: Vec<Shape>,
-    rails: Shape,
     objects: Group,
     overlay: Group,
     goals: Vec<GoalNode>,
@@ -661,9 +279,9 @@ pub struct Scene {
     ball_gloss: Option<Art>,
     orbs: Vec<Option<Art>>,
     fx: Vec<Fx>,
-    order: Vec<Thing>,
+    /// What is drawn, far to near, and whether it is in a goal.
+    order: Vec<(Thing, bool)>,
     sorting: Vec<(f32, Thing)>,
-    fixed: Fixed,
     pen: Pen,
     port: Rect,
     /// From 0 to 1: how hard the crowd is jumping.
@@ -674,36 +292,17 @@ pub struct Scene {
 impl Scene {
     pub fn new(arena: &Arena, below: &Group) -> Self {
         let root = put(below, Group::new());
-        let fill = |color: Rgba| filled(&root, color);
-        let each = |colors: &[u32]| Vec::from_iter(colors.iter().map(|&color| fill(hex(color))));
-        let sky = fill(hex(arena.sky_top));
-        let skyline = Vec::from_iter((0..2).filter_map(|_| Art::load(&root, arena.sky)));
-        for strip in &skyline {
-            strip.run();
-        }
-        let ground = fill(hex(arena.ground));
-        let stands = each(&arena.stands);
-        let crowd = each(&arena.crowd);
-        let turf = fill(hex(arena.turf));
-        let stripes = fill(hex(arena.stripe));
-        let tints = [(); 2].map(|()| fill(WHITE));
-        let lines = fill(faded(arena.line, arena.line_alpha));
-        let pads_off = fill(faded(0x000000, 0.22));
-        let pads_on = fill(hex(arena.pad));
-        let shadows = fill(faded(0x000000, 0.3));
-        let marks = fill(faded(0xFFFFFF, 0.3));
-        let goal_backs = fill(faded(arena.goal_back, 0.92));
-        let walls = [0.62, 0.75, 0.88, 1.01].map(|light| lit(arena.wall, light));
-        let walls = each(&walls);
-        let boards = each(&arena.boards);
-        let rails = fill(hex(arena.rail));
+        let bowl = Bowl::new(arena, &root);
+        bowl.run();
+        let [shadows, marks] =
+            [faded(0x000000, 0.3), faded(0xFFFFFF, 0.3)].map(|color| filled(&bowl.floor, color));
         let objects = put(&root, Group::new());
         let overlay = put(&root, Group::new());
 
         let mut goals = Vec::new();
         for s in [-1.0f32, 1.0] {
-            let group = put(&objects, Group::new());
-            let [net, frame] = [(); 2].map(|()| put(&group, Shape::new()));
+            let net = put(&bowl.inside, Shape::new());
+            let frame = put(&objects, Shape::new());
             net.stroke(1.6, faded(0xFFFFFF, 0.42));
             frame.set_stroke_style(Cap::Round, Join::Round, 4.0);
             let (front, back) = (s * HALF_LEN, s * (HALF_LEN + GOAL_DEPTH));
@@ -743,7 +342,6 @@ impl Scene {
                 ),
             ];
             goals.push(GoalNode {
-                group,
                 net,
                 frame,
                 net_lines,
@@ -783,23 +381,9 @@ impl Scene {
         Self {
             camera: Camera::new(),
             root,
-            sky,
-            skyline,
-            ground,
-            stands,
-            crowd,
-            turf,
-            stripes,
-            tints,
-            lines,
-            pads_off,
-            pads_on,
+            bowl,
             shadows,
             marks,
-            goal_backs,
-            walls,
-            boards,
-            rails,
             objects,
             overlay,
             goals,
@@ -810,7 +394,6 @@ impl Scene {
             fx,
             order: Vec::new(),
             sorting: Vec::new(),
-            fixed: Fixed::new(),
             pen: Pen::default(),
             port: viewport(),
             cheer: 0.0,
@@ -832,8 +415,7 @@ impl Scene {
     }
 
     pub fn set_colors(&mut self, home: u32, away: u32) {
-        self.tints[0].fill(faded(home, 0.42));
-        self.tints[1].fill(faded(away, 0.42));
+        self.bowl.set_colors([home, away]);
         self.goals[0].color = hex(lit(home, 1.25));
         self.goals[1].color = hex(lit(away, 1.25));
     }
@@ -845,7 +427,7 @@ impl Scene {
                 flame.detach();
             }
             car.marker.detach();
-            car.tag.detach();
+            car.tag.group.detach();
         }
         for look in looks {
             let group = put(&self.objects, Group::new());
@@ -864,8 +446,7 @@ impl Scene {
             let mut arrow = Path::new();
             polygon(&mut arrow, &[(-9.0, -13.0), (9.0, -13.0), (0.0, 0.0)]);
             arrow.give_to(&marker);
-            let tag = words(&self.overlay, &look.name, 17.0, WHITE);
-            tag.set_align(0.5, 1.0);
+            let tag = Tag::new(&self.overlay, &look.name, lit(look.paint, 1.15));
             let points = MODELS[look.model].points.len();
             self.cars.push(CarNode {
                 pool: Pool::new(group),
@@ -873,6 +454,7 @@ impl Scene {
                 flame,
                 marker,
                 tag,
+                is_inside: false,
                 world: vec![V3::ZERO; points],
                 seen: vec![V3::ZERO; points],
                 batch: Path::new(),
@@ -886,16 +468,6 @@ impl Scene {
         for orb in self.orbs.drain(..).flatten() {
             orb.detach();
         }
-        self.fixed.pads = pads
-            .iter()
-            .map(|pad| {
-                if pad.big {
-                    disc(pad.pos, 44.0, 12)
-                } else {
-                    disc(pad.pos, 19.0, 8)
-                }
-            })
-            .collect();
         for pad in pads {
             let orb = pad.big.then(|| Art::load(&self.objects, "orb")).flatten();
             if let Some(orb) = &orb {
@@ -930,111 +502,13 @@ impl Scene {
         fx.art.set_frame(0.0).play().set_visible(true);
     }
 
-    fn draw_fixed(&mut self, pads: &[Pad]) {
-        let port = self.port;
-        let horizon = self.camera.horizon();
-        // Sky down to the horizon, and a band of ground under it for what
-        // little shows past the walls.
-        let sky = (horizon + 2.0 - port.y).clamp(0.0, port.height);
-        self.sky.clear().rect(port.x, port.y, port.width, sky, 0.0);
-        let below = (horizon - 1.0).clamp(port.y, port.y + port.height);
-        let band = (port.y + port.height - below).min(port.height * 0.3);
-        self.ground
-            .clear()
-            .rect(port.x, below, port.width, band, 0.0);
-        // The skyline turns with the camera, twice over to close the circle.
-        let scale = TAU * self.camera.focal / SKY_WIDTH;
-        let turn = self.camera.yaw.rem_euclid(TAU) / TAU * SKY_WIDTH * scale;
-        let wide = SKY_WIDTH * scale;
-        let mut left = self.camera.center.0 - turn;
-        if left + wide < port.x + port.width {
-            left += wide;
-        }
-        for (index, strip) in self.skyline.iter().enumerate() {
-            let (x, y) = (left - index as f32 * wide, horizon - SKY_HORIZON * scale);
-            strip.set_scale(scale, scale).set_position(x, y);
-        }
-
-        let (camera, fixed, pen) = (&self.camera, &self.fixed, &mut self.pen);
-        for (row, strips) in fixed.stands.iter().enumerate() {
-            for strip in strips.iter() {
-                pen.ribbon(camera, strip);
-            }
-            pen.give_to(&self.stands[row]);
-        }
-        let hop = self.cheer * 16.0;
-        for (colour, people) in fixed.crowd.iter().enumerate() {
-            for (quad, phase) in people {
-                if camera.behind(quad[0], 60.0) {
-                    continue;
-                }
-                if hop > 0.1 {
-                    let lift = (self.clock * 11.0 + phase).sin().max(0.0) * hop;
-                    let up = v3(0.0, 0.0, lift);
-                    pen.add(
-                        camera,
-                        &[quad[0] + up, quad[1] + up, quad[2] + up, quad[3] + up],
-                    );
-                } else {
-                    pen.add(camera, quad);
-                }
-            }
-            pen.give_to(&self.crowd[colour]);
-        }
-        pen.add(camera, &fixed.turf);
-        pen.give_to(&self.turf);
-        for stripe in fixed.stripes.iter() {
-            pen.add(camera, stripe);
-        }
-        pen.give_to(&self.stripes);
-        for team in 0..2 {
-            for area in &fixed.tints[team] {
-                pen.add(camera, area);
-            }
-            pen.give_to(&self.tints[team]);
-        }
-        for line in fixed.lines.iter() {
-            pen.add(camera, line);
-        }
-        pen.give_to(&self.lines);
-
-        for full in [false, true] {
-            for (pad, outline) in pads.iter().zip(&fixed.pads) {
-                if (pad.empty <= 0.0) == full && !camera.behind(pad.pos, 60.0) {
-                    pen.add(camera, outline);
-                }
-            }
-            pen.give_to(if full { &self.pads_on } else { &self.pads_off });
-        }
-
-        for quad in &fixed.goal_backs {
-            pen.add(camera, quad);
-        }
-        pen.give_to(&self.goal_backs);
-        for (level, strips) in fixed.walls.iter().enumerate() {
-            for strip in strips.iter() {
-                pen.ribbon(camera, strip);
-            }
-            pen.give_to(&self.walls[level]);
-        }
-        for (colour, quads) in fixed.boards.iter().enumerate() {
-            for quad in quads {
-                pen.add(camera, quad);
-            }
-            pen.give_to(&self.boards[colour]);
-        }
-        for strip in &fixed.rails {
-            pen.ribbon(camera, strip);
-        }
-        pen.give_to(&self.rails);
-    }
-
     fn draw_goals(&mut self) {
         let (camera, pen) = (&self.camera, &mut self.pen);
         for (index, goal) in self.goals.iter().enumerate() {
             let depth = camera.see(goal.center).z;
             let is_seen = depth > NEAR;
-            goal.group.set_visible(is_seen);
+            goal.net.set_visible(is_seen);
+            goal.frame.set_visible(is_seen);
             if !is_seen {
                 continue;
             }
@@ -1050,12 +524,15 @@ impl Scene {
             let width = (11.0 * camera.scale_at(depth)).clamp(2.0, 30.0);
             goal.frame.stroke(width, goal.color);
             self.sorting.push((depth + 40.0, Thing::Goal(index)));
+            self.sorting.push((depth, Thing::Net(index)));
         }
     }
 
-    fn draw_car(&mut self, index: usize, pose: &CarPose) {
+    fn draw_car(&mut self, index: usize, pose: &CarPose, ball: Option<(f32, f32, f32)>) {
         let camera = self.camera;
         let car = &mut self.cars[index];
+        // The camera may be in the goal as well, and then nothing is in the way.
+        car.is_inside = pose.pos.x.abs() > HALF_LEN && camera.pos.x.abs() < HALF_LEN;
         car.pool.begin();
         let model = &MODELS[car.look.model];
         let seen_at = camera.see(pose.pos + v3(0.0, 0.0, 20.0));
@@ -1065,7 +542,7 @@ impl Scene {
             car.pool.end();
             car.pool.group.set_visible(false);
             car.marker.set_visible(false);
-            car.tag.set_visible(false);
+            car.tag.group.set_visible(false);
             if let Some(flame) = &car.flame {
                 flame.set_visible(false);
             }
@@ -1265,12 +742,28 @@ impl Scene {
                     .set_visible(true)
                     .set_position(x, y)
                     .set_scale(scale, scale);
-                let near = depth < 1500.0 && !car.look.is_player;
-                car.tag.set_visible(near).set_position(x, y - 15.0 * scale);
+                let y = y - 15.0 * scale;
+                // Not under the board with the score, nor over a ball that is nearer.
+                let port = self.port;
+                let (middle, _) = center(&port);
+                let half = car.tag.width / 2.0;
+                let is_under = y < port.y + 92.0 && (x - middle).abs() < 205.0 + half;
+                let is_behind = ball.is_some_and(|(bx, by, far)| {
+                    let reach = BALL_R * camera.scale_at(far) + 6.0;
+
+                    far < depth && (bx - x).abs() < reach + half && (by - y + 12.0).abs() < reach
+                });
+                let is_told = !car.look.is_player && !is_under && !is_behind;
+                let fade = ((1700.0 - depth) / 300.0).clamp(0.0, 1.0);
+                car.tag
+                    .group
+                    .set_visible(is_told && fade > 0.0)
+                    .set_opacity(fade)
+                    .set_position(x, y);
             }
             _ => {
                 car.marker.set_visible(false);
-                car.tag.set_visible(false);
+                car.tag.group.set_visible(false);
             }
         }
     }
@@ -1325,27 +818,27 @@ impl Scene {
         let high = ball.z - BALL_R;
         let radius = BALL_R * (1.0 - (high / 900.0).min(0.45));
         let under = v3(ball.x + high * 0.2, ball.y + high * 0.25, 0.0);
-        let mut outline = [V3::ZERO; 12];
-        for (corner, &(cos, sin)) in outline.iter_mut().zip(&ROUND) {
-            *corner = under + v3(cos * radius, sin * radius, 0.0);
-        }
-        pen.add(camera, &outline);
+        pen.disc(camera, under, radius);
         pen.give_to(&self.shadows);
         // A ring right under a ball in the air, to judge where it comes down.
         if high > 60.0 {
             let floor = v3(ball.x, ball.y, 0.0);
             let (inner, outer) = (BALL_R * 0.92, BALL_R * 1.18);
-            for step in (0..12).step_by(2) {
-                let ((ac, a_s), (bc, bs)) = (ROUND[step], ROUND[step + 1]);
-                pen.add(
-                    camera,
-                    &[
-                        floor + v3(ac * inner, a_s * inner, 0.0),
-                        floor + v3(bc * inner, bs * inner, 0.0),
-                        floor + v3(bc * outer, bs * outer, 0.0),
-                        floor + v3(ac * outer, a_s * outer, 0.0),
-                    ],
-                );
+            for dash in 0..6 {
+                let at = |step: usize, reach: f32| {
+                    let turn = (dash as f32 + step as f32 / 8.0) / 6.0 * TAU;
+
+                    floor + heading(turn) * reach
+                };
+                // Four stretches out of each eight.
+                let points: [V3; 10] = std::array::from_fn(|nth| {
+                    if nth < 5 {
+                        at(nth, outer)
+                    } else {
+                        at(9 - nth, inner)
+                    }
+                });
+                pen.add(camera, &points);
             }
         }
         pen.give_to(&self.marks);
@@ -1383,6 +876,8 @@ impl Scene {
                 .filter(|_| pad.empty <= 0.0);
             orb.set_visible(seen.is_some());
             if let Some((x, y, depth)) = seen {
+                // One right before the camera would hide the match.
+                orb.set_opacity(((depth - 130.0) / 220.0).clamp(0.0, 1.0));
                 let scale = camera.scale_at(depth) * 84.0 / 120.0;
                 pin(orb, [x, y], 0.0, [scale; 2], [60.0; 2]);
                 self.sorting.push((depth, Thing::Orb(index)));
@@ -1392,7 +887,8 @@ impl Scene {
 
     fn node(&self, thing: Thing) -> Option<&Node> {
         let art = match thing {
-            Thing::Goal(index) => return Some(&self.goals[index].group),
+            Thing::Goal(index) => return Some(&self.goals[index].frame),
+            Thing::Net(index) => return Some(&self.goals[index].net),
             Thing::Car(index) => return Some(&self.cars[index].pool.group),
             Thing::Flame(index) => &self.cars[index].flame,
             Thing::Ball => &self.ball,
@@ -1407,27 +903,52 @@ impl Scene {
     pub fn draw(&mut self, snapshot: &Snapshot, pads: &[Pad], dt: f32) {
         self.clock += dt;
         self.camera.aim();
+        self.camera.is_outside = is_outside(self.camera.pos);
         self.sorting.clear();
-        self.draw_fixed(pads);
+        self.bowl.draw(
+            &self.camera,
+            &mut self.pen,
+            self.port,
+            pads,
+            self.clock,
+            self.cheer,
+        );
         self.draw_shadows(snapshot);
         self.draw_goals();
+        let ball = self.camera.project(snapshot.ball.pos);
         for (index, pose) in snapshot.cars.iter().enumerate().take(self.cars.len()) {
-            self.draw_car(index, pose);
+            self.draw_car(index, pose, ball);
         }
         self.draw_ball(&snapshot.ball);
         self.draw_fx(dt, pads);
 
         // Put what moves in order, far to near, when the order changed.
         self.sorting.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let same = self.sorting.len() == self.order.len()
-            && self.sorting.iter().zip(&self.order).all(|(a, b)| a.1 == *b);
-        if !same {
-            self.order.clear();
-            self.order
-                .extend(self.sorting.iter().map(|&(_, thing)| thing));
-            for node in self.order.iter().filter_map(|&thing| self.node(thing)) {
-                self.objects.add(node);
+        let order = self
+            .sorting
+            .iter()
+            .map(|&(_, thing)| (thing, self.is_inside(thing)));
+        if order.clone().ne(self.order.iter().copied()) {
+            self.order = order.collect();
+            for &(thing, is_inside) in &self.order {
+                let on = if is_inside {
+                    &self.bowl.inside
+                } else {
+                    &self.objects
+                };
+                if let Some(node) = self.node(thing) {
+                    on.add(node);
+                }
             }
+        }
+    }
+
+    /// Whether it is in a goal, and so is drawn before the walls.
+    fn is_inside(&self, thing: Thing) -> bool {
+        match thing {
+            Thing::Net(_) => self.camera.pos.x.abs() < HALF_LEN,
+            Thing::Car(index) | Thing::Flame(index) => self.cars[index].is_inside,
+            _ => false,
         }
     }
 

@@ -787,7 +787,7 @@ mod tests {
         let place = r#""ks":{"p":{"sid":"p","k":[1,2]}}"#;
         let layer = format!(r#"{{@{place},{text},"shapes":[{}]$}}"#, fill("x"));
         for (json, count) in [
-            (layer.replace('@', "").replace('$', ""), 4),
+            (layer.replace(['@', '$'], ""), 4),
             (layer.replace('@', "\"hd\":true,").replace('$', ""), 1),
             (layer.replace('@', "").replace('$', ",\"hd\":true"), 1),
         ] {

@@ -80,7 +80,7 @@ use raw::dotlottie::script::{animation, effects, picture, scene, shape, slots, t
 
 pub use animation::{Frames, Info};
 pub use picture::Filter;
-pub use raw::dotlottie::script::paint::{Gradient, Spread};
+pub use raw::dotlottie::script::paint::{Gradient, GradientStop, Spread};
 pub use raw::dotlottie::script::system::{log, now, seed, Time};
 pub use raw::dotlottie::script::types::{Affine, Point, Rect, Rgba, Size};
 pub use scene::{Blend, Kind, Mask};
@@ -91,6 +91,12 @@ pub use text::{LineMetrics, Wrap};
 impl Point {
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
+    }
+}
+
+impl GradientStop {
+    pub const fn new(offset: f32, color: Rgba) -> Self {
+        Self { offset, color }
     }
 }
 
@@ -275,8 +281,8 @@ pub fn root() -> Group {
     Group(Node::of(scene::root()))
 }
 
-/// The topmost of what is seen there, by its [`Node::id`], or 0.
-pub fn pick(at: Point) -> u32 {
+/// The topmost of what is seen there, by its [`Node::id`].
+pub fn pick(at: Point) -> Option<u32> {
     scene::pick(at)
 }
 

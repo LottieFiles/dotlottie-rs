@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use dotlottie::script::{
     audio::{Playback, Sound},
     device,
-    paint::{Gradient, Spread},
+    paint::{Gradient, GradientStop, Spread},
     scene::{self, Blend, Kind, Mask, Node},
     shape::{self, Cap, FillRule, Join},
     types::{Affine, Point, Rect, Size},
@@ -224,12 +224,22 @@ const EACH: [Each; 24] = [
     Each::Contains,
 ];
 
-const OFFSETS: [f32; 3] = [0.0, 0.5, 1.0];
-const COLORS: [u32; 3] = [0xFF00_00FF, 0x3366_CCFF, 0x0000_FFFF];
+/// From red to blue, with a color between them.
+const fn stops(middle: u32) -> [GradientStop; 3] {
+    const fn stop(offset: f32, color: u32) -> GradientStop {
+        GradientStop { offset, color }
+    }
+
+    [
+        stop(0.0, 0xFF00_00FF),
+        stop(0.5, middle),
+        stop(1.0, 0x0000_FFFF),
+    ]
+}
 
 fn gradient(color: u32) -> Gradient {
     let gradient = Gradient::linear(point(0.0, 0.0), point(6.0, 6.0));
-    gradient.set_stops(&OFFSETS, &[0xFF00_00FF, color, 0x0000_FFFF]);
+    gradient.set_stops(&stops(color));
     gradient
 }
 
@@ -278,7 +288,7 @@ impl Each {
             Self::Trim => shape::set_trim(node, 0.0, w - 6.0, true),
             Self::Stops => {
                 let color = 0x0102_0300 * (time * 100.0) as u32 | 0xFF;
-                gradients[0].set_stops(&OFFSETS, &[0xFF00_00FF, color, 0x0000_FFFF]);
+                gradients[0].set_stops(&stops(color));
                 shape::fill_gradient(node, &gradients[0]);
             }
             Self::FillGradient => shape::fill_gradient(node, &gradients[usize::from(is_odd)]),
@@ -288,12 +298,12 @@ impl Each {
             Self::Gradient => shape::fill_gradient(node, &gradient(0x3366_CCFF)),
             Self::Radial => {
                 let gradient = Gradient::radial(point(3.0, 3.0), w, point(3.0, 3.0), 0.0);
-                gradient.set_stops(&OFFSETS, &COLORS);
+                gradient.set_stops(&stops(0x3366_CCFF));
                 shape::fill_gradient(node, &gradient);
             }
             Self::Conic => {
                 let gradient = Gradient::conic(point(3.0, 3.0), w);
-                gradient.set_stops(&OFFSETS, &COLORS);
+                gradient.set_stops(&stops(0x3366_CCFF));
                 shape::fill_gradient(node, &gradient);
             }
             Self::Rotation => node.set_rotation(w),
@@ -320,7 +330,7 @@ impl Each {
 
 fn pick(nodes: &[Node], frame: u32) {
     let x = (frame % 100) as f32 * 8.0 + 3.0;
-    let found = scene::pick(Point { x, y: 3.0 });
+    let found = scene::pick(Point { x, y: 3.0 }).unwrap_or_default();
     if let Some(last) = nodes.last() {
         last.set_position(point(found as f32, 800.0));
     }

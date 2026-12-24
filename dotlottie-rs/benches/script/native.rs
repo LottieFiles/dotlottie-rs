@@ -78,6 +78,18 @@ impl Point {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct GradientStop {
+    pub offset: f32,
+    pub color: Rgba,
+}
+
+impl GradientStop {
+    pub const fn new(offset: f32, color: Rgba) -> Self {
+        Self { offset, color }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Rect;
 
@@ -761,11 +773,10 @@ impl Gradient {
         Self(gradient)
     }
 
-    pub fn set_stops(&self, offsets: &[f32], colors: &[Rgba]) {
-        let stops: Vec<_> = offsets
+    pub fn set_stops(&self, stops: &[GradientStop]) {
+        let stops: Vec<_> = stops
             .iter()
-            .zip(colors)
-            .map(|(&offset, color)| {
+            .map(|&GradientStop { offset, color }| {
                 let [r, g, b, a] = color.to_be_bytes();
                 Tvg_Color_Stop { offset, r, g, b, a }
             })

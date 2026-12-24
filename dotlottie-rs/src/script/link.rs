@@ -937,7 +937,12 @@ impl Body<'_> {
             rest = more;
             heads.push(own[own.len() - 1]);
             if let [(_, from), (_, len)] = *own {
-                lists.push((from, len, if *param == Param::Words { 2 } else { 0 }));
+                let shift = match param {
+                    Param::Words => 2,
+                    Param::Pairs => 3,
+                    _ => 0,
+                };
+                lists.push((from, len, shift));
             }
         }
 

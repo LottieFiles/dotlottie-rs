@@ -46,8 +46,9 @@ fn function(name: &str) -> (usize, &'static Function) {
 
 /// A script whose frames are `frames`: calls, each on a line, by what the `.wit`
 /// calls them. What it is passed is numbers, lists of them, and names of nodes
-/// and gradients, which a line may give to what it makes. Only `n` is there from
-/// the start, a shape under the root.
+/// and gradients, which a line may give to what it makes. A pair in a list is `1:2`.
+/// `load` is no call, but what is in the memory there, such as an answer. Only `n` is
+/// there from the start, a shape under the root.
 pub(super) fn script(frames: &[&str]) -> Vec<u8> {
     let (mut imports, mut data) = (String::new(), String::new());
     let mut names = BTreeSet::from(["n"]);
@@ -80,6 +81,11 @@ pub(super) fn script(frames: &[&str]) -> Vec<u8> {
             let (gives, line) = line
                 .split_once(" = ")
                 .map_or((None, line), |(name, line)| (Some(name), line));
+            if let (Some(name), Some(at)) = (gives, line.strip_prefix("load ")) {
+                names.insert(name);
+                writeln!(body, "(global.set ${name} (i32.load (i32.const {at})))").unwrap();
+                continue;
+            }
             let mut words = line.split_whitespace();
             let (nth, function) = function(words.next().unwrap());
             let mut args = String::new();
@@ -117,13 +123,14 @@ pub(super) fn script(frames: &[&str]) -> Vec<u8> {
                         write!(args, "(i32.const {at}) (i32.const {})", bytes.len()).unwrap();
                         at += bytes.len().next_multiple_of(4);
                     }
-                    Param::Bytes | Param::Words => {
+                    Param::Bytes | Param::Words | Param::Pairs => {
                         let mut bytes = Vec::new();
                         let count = list(&mut |word| {
                             if *param == Param::Bytes {
                                 bytes.push(word.parse().unwrap());
                             } else {
-                                bytes.extend(bits(word).to_le_bytes());
+                                let numbers = word.split(':').map(bits);
+                                bytes.extend(numbers.flat_map(u32::to_le_bytes));
                             }
                         });
                         let hex: String =
@@ -224,7 +231,7 @@ const ZIGZAG: &str = "move-to n 15 20
     line-to n 80 85
     stroke n 14 0xFF0000FF";
 const SQUARE: &str = "rect n 20 20 60 60 0";
-const RAINBOW: &str = "gradient.set-stops g [0,0.4,1] [0xFF0000FF,0x00FF0080,0x0000FFFF]";
+const RAINBOW: &str = "gradient.set-stops g [0:0xFF0000FF,0.4:0x00FF0080,1:0x0000FFFF]";
 
 unsafe fn red(shape: Tvg_Paint) {
     tvg_shape_set_fill_color(shape, 255, 0, 0, 255);
@@ -612,7 +619,7 @@ fn cases() -> Vec<Case> {
         for before in KINDS {
             // One of the same kind is changed where it is.
             let before =
-                format!("{SQUARE}\n {before}\n gradient.set-stops g [0,1] [0xFFFFFFFF,0x00FFFF40]");
+                format!("{SQUARE}\n {before}\n gradient.set-stops g [0:0xFFFFFFFF,1:0x00FFFF40]");
             cases.push((
                 format!("{before}\n fill-gradient n g"),
                 format!("gradient.drop g\n {made}\n fill-gradient n g"),
@@ -670,10 +677,8 @@ fn cases() -> Vec<Case> {
         ),
         // Offsets out of order, and out of 0 to 1.
         (
-            format!(
-                "{SQUARE}\n {LINE}\n gradient.set-stops g [0] [0xFFFFFFFF]\n fill-gradient n g"
-            ),
-            "gradient.set-stops g [-3,0.4,0.2,9] [0xFF0000FF,0x00FF0080,0x00FF0080,0x0000FFFF]
+            format!("{SQUARE}\n {LINE}\n gradient.set-stops g [0:0xFFFFFFFF]\n fill-gradient n g"),
+            "gradient.set-stops g [-3:0xFF0000FF,0.4:0x00FF0080,0.2:0x00FF0080,9:0x0000FFFF]
             fill-gradient n g"
                 .into(),
             FILLED[0],
@@ -704,9 +709,9 @@ fn a_shape_has_its_own_of_a_gradient() {
     let drawn = scripted(&[&filled]).0;
     for change in [
         "gradient.drop g",
-        "gradient.set-stops g [0] [0xFFFFFFFF]\n gradient.set-spread g 1",
+        "gradient.set-stops g [0:0xFFFFFFFF]\n gradient.set-spread g 1",
         // What takes the place of the one that was dropped is another.
-        "gradient.drop g\n g = gradient.conic 0 0 0\n gradient.set-stops g [0] [0xFFFFFFFF]",
+        "gradient.drop g\n g = gradient.conic 0 0 0\n gradient.set-stops g [0:0xFFFFFFFF]",
     ] {
         assert!(
             scripted(&[&filled, change]) == (drawn.clone(), false),
@@ -773,8 +778,8 @@ fn a_setter_that_changes_nothing_draws_nothing() {
 /// What a script does wrong is told, whatever ThorVG would make of it.
 #[test]
 fn a_wrong_call_to_a_shape_is_refused() {
-    let many: Vec<_> = (0..17).map(|nth| format!("0.{nth:02}")).collect();
-    let many = format!("gradient.set-stops g [{0}] [{0}]", many.join(","));
+    let many: Vec<_> = (0..17).map(|nth| format!("0.{nth:02}:0")).collect();
+    let many = format!("gradient.set-stops g [{}]", many.join(","));
     for (call, why) in [
         ("line-to n 1 1", "start with a move"),
         ("cubic-to n 1 1 1 1 1 1", "start with a move"),
@@ -820,8 +825,7 @@ fn a_wrong_call_to_a_shape_is_refused() {
         ("set-stroke-style n -1 0 4", "a choice"),
         ("set-fill-rule n 2", "a choice"),
         ("gradient.set-spread g 3", "a choice"),
-        ("gradient.set-stops g [0,nan] [0,0]", "not finite"),
-        ("gradient.set-stops g [0,1] [0]", "colours than offsets"),
+        ("gradient.set-stops g [0:0,nan:0]", "not finite"),
         (&*many, "more colours than"),
         ("fill-gradient n g", "without colours"),
         ("stroke-gradient n 1 g", "without colours"),
@@ -1661,10 +1665,14 @@ fn a_script_is_answered() {
         fill m 0x0000FFFF
         in = node.contains n 35 45
         out = node.contains n 35 55
-        top = pick 35 45
-        none = pick 80 80
-        node.set-visible m none
-        node.set-visible n in";
+        pick 35 45 512
+        is-top = load 512
+        top = load 516
+        pick 35 45 520
+        pick 80 80 520
+        is-any = load 520
+        node.set-visible m is-any
+        node.set-visible n is-top";
     // `n` is there, and `m` not.
     let (pixels, _) = scripted(&[first]);
     let expected = direct_scene(|scene| unsafe {

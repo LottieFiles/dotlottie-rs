@@ -2,7 +2,7 @@
 //! of what it was when set, in the gradient of ThorVG's it has already if that
 //! is of the same kind. So one that changes every frame asks for no memory.
 
-use super::{are_within, channels, done, finite, shape::affine, tvg};
+use super::{channels, done, finite, shape::affine, tvg};
 use super::{Kind, Refused, Scene, HELD, NOT_FINITE, NO_NODE, NO_SUCH, SLOT_MASK};
 
 /// The most colours of a gradient: as many as ThorVG has the GPU draw.
@@ -203,29 +203,26 @@ impl Scene {
         Ok(())
     }
 
-    /// Sets the colours. An offset is from 0 to 1, and not less than the one
-    /// before it: one that is, is taken for the nearest that is not.
+    /// Sets the colours, each with its offset. That is from 0 to 1, and not less than the
+    /// one before it: one that is, is taken for the nearest that is not.
     pub(crate) fn set_stops(
         &mut self,
         id: u32,
-        offsets: &[f32],
-        colors: impl ExactSizeIterator<Item = u32>,
+        stops: impl ExactSizeIterator<Item = (f32, u32)> + Clone,
     ) -> Result<(), Refused> {
         let index = self.gradient(id)?;
-        if offsets.len() != colors.len() {
-            return Err("more or fewer colours than offsets");
-        }
-        if offsets.len() > MAX_STOPS {
+        let count = stops.len();
+        if count > MAX_STOPS {
             return Err("more colours than a gradient may have");
         }
-        if !are_within(offsets, f32::MAX) {
+        if !stops.clone().all(|(offset, _)| offset.is_finite()) {
             return Err(NOT_FINITE);
         }
         let stamp = self.stamp();
         let gradient = &mut self.gradients[index];
-        let mut is_same = gradient.count == offsets.len();
+        let mut is_same = gradient.count == count;
         let mut last = 0.0_f32;
-        for ((stop, &offset), color) in gradient.stops.iter_mut().zip(offsets).zip(colors) {
+        for (stop, (offset, color)) in gradient.stops.iter_mut().zip(stops) {
             last = offset.clamp(last, 1.0);
             let [r, g, b, a] = channels(color);
             is_same &= stop.offset == last && [stop.r, stop.g, stop.b, stop.a] == [r, g, b, a];
@@ -237,7 +234,7 @@ impl Scene {
                 a,
             };
         }
-        gradient.count = offsets.len();
+        gradient.count = count;
         if !is_same {
             gradient.stamp = stamp;
         }

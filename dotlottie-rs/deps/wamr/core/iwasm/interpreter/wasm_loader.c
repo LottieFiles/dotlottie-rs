@@ -12067,7 +12067,7 @@ dl_padded(DLCode *c, uint32 *shift)
         dl_byte(c, WASM_OP_I32_AND);
     }
     else {
-        dl_same(c, *shift, 2);
+        c->ok &= *shift == 2 || *shift == 3;
         dl_byte(c, WASM_OP_I32_SHL);
     }
     dl_byte(c, WASM_OP_I32_ADD);

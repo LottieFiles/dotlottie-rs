@@ -410,13 +410,13 @@ fn a_frame_costs_what_it_did() {
         (0, 12, 0),
         (0, 16 + 8, 0),
         (0, 20, 0),
-        (0, 16 + 12 + 12 + 12, 0),
+        (0, 12 + 24 + 12, 0),
         (0, 12, 0),
         (0, 16, 0),
-        (0, 24 + (16 + 12 + 12) + 12 + 8, 0),
+        (0, 24 + (12 + 24) + 12 + 8, 0),
         (0, 32 + 12, 0),
-        (0, 32 + (16 + 12 + 12) + 12 + 8, 0),
-        (0, 20 + (16 + 12 + 12) + 12 + 8, 0),
+        (0, 32 + (12 + 24) + 12 + 8, 0),
+        (0, 20 + (12 + 24) + 12 + 8, 0),
         (0, 12, 0),
         (0, 16, 0),
         (0, 16, 0),
@@ -472,7 +472,7 @@ fn a_frame_costs_what_it_did() {
         .zip(each)
         .map(|(&(name, scene), (asked, bytes, allocations))| {
             // `pick` is asked for all of them, and then one is moved.
-            let bytes = if name == "pick" { 12 + 16 } else { 500 * bytes };
+            let bytes = if name == "pick" { 16 + 16 } else { 500 * bytes };
             (
                 scene,
                 name,

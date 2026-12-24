@@ -452,7 +452,7 @@ fn off(a: &[u32], b: &[u32]) -> u8 {
 /// is as that shape, seen where the text is.
 #[test]
 fn a_gradient_is_where_it_is_said() {
-    let stops = "gradient.set-stops f [0,0.4,1] [0xFF0000FF,0x00FF0080,0x0000FFFF]";
+    let stops = "gradient.set-stops f [0:0xFF0000FF,0.4:0x00FF0080,1:0x0000FFFF]";
     let text = "text.set-font %1 '' 44
         text.set-text %1 'WMW'";
     for along in [
@@ -955,7 +955,7 @@ fn what_is_set_as_it_is_stays() {
         effects.fill g 0xFF\n effects.motion-blur g 3 1
         effects.tint g 0xFF 0xFFFFFFFF 0.5
         effects.tritone g 0xFF 0x808080FF 0xFFFFFFFF 0.5";
-    let filled = format!("{TEXT}\n f = gradient.linear 0 0 9 9\n gradient.set-stops f [0] [0xFF]");
+    let filled = format!("{TEXT}\n f = gradient.linear 0 0 9 9\n gradient.set-stops f [0:0xFF]");
     let loaded = format!("{PICTURE}\n load = picture.load t 'squares'");
     let mut sets = vec![(GROUP.to_owned(), format!("effects.clear g\n {effects}"))];
     for again in [
@@ -1328,8 +1328,8 @@ fn what_is_no_shape_is_found_by_its_box() {
     scene.set_size(picture, [40.0, 20.0]).unwrap();
     scene.set_position(picture, [30.0, 10.0]).unwrap();
     assert_eq!(scene.bounds(picture), Ok(Some([30.0, 10.0, 40.0, 20.0])));
-    assert_eq!(scene.pick([69.0, 29.0]), Ok(picture));
-    assert_eq!(scene.pick([71.0, 29.0]), Ok(0));
+    assert_eq!(scene.pick([69.0, 29.0]), Ok(Some(picture)));
+    assert_eq!(scene.pick([71.0, 29.0]), Ok(None));
     // All of the box, turned about its corner by a quarter.
     scene
         .set_rotation(picture, std::f32::consts::FRAC_PI_2)
@@ -1343,10 +1343,10 @@ fn what_is_no_shape_is_found_by_its_box() {
     // The later one is over the other.
     assert!(scene.load_animation(animation, b"walk").unwrap().is_some());
     assert_eq!(scene.bounds(animation), Ok(Some([0.0, 0.0, 100.0, 50.0])));
-    assert_eq!(scene.pick([15.0, 20.0]), Ok(animation));
-    assert_eq!(scene.pick([15.0, 55.0]), Ok(0));
+    assert_eq!(scene.pick([15.0, 20.0]), Ok(Some(animation)));
+    assert_eq!(scene.pick([15.0, 55.0]), Ok(None));
     scene.set_visible(animation, false).unwrap();
-    assert_eq!(scene.pick([15.0, 20.0]), Ok(picture));
+    assert_eq!(scene.pick([15.0, 20.0]), Ok(Some(picture)));
     // What is in a group is found with the group, and its clip counts.
     let group = made(&mut scene, |scene, id| {
         scene.create(id, crate::scene::Kind::Group)
@@ -1435,8 +1435,8 @@ fn a_text_is_where_it_is_drawn() {
         let is_near = within.iter().zip(drawn).all(|(a, b)| (a - b).abs() <= 1.5);
         assert!(is_near, "{what}: {bounds:?}, drawn {drawn:?}");
         let [middle_x, middle_y] = [x + w / 2.0, y + h / 2.0];
-        assert_eq!(scene.pick([middle_x, middle_y]), Ok(text), "{what}");
-        assert_eq!(scene.pick([x + w + 3.0, middle_y]), Ok(0), "{what}");
+        assert_eq!(scene.pick([middle_x, middle_y]), Ok(Some(text)), "{what}");
+        assert_eq!(scene.pick([x + w + 3.0, middle_y]), Ok(None), "{what}");
         // And so is a copy.
         let copy = scene.reserve().unwrap();
         scene.duplicate(text, copy).unwrap();

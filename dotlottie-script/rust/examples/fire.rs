@@ -75,8 +75,9 @@ struct Fire {
 /// Where a gradient is at each of its colours, evenly.
 fn evenly(gradient: Gradient, colors: &[Rgba]) -> Gradient {
     let last = (colors.len() - 1) as f32;
-    let offsets: Vec<f32> = (0..colors.len()).map(|nth| nth as f32 / last).collect();
-    gradient.set_stops(&offsets, colors);
+    let stops = colors.iter().enumerate();
+    let stops = stops.map(|(nth, &color)| GradientStop::new(nth as f32 / last, color));
+    gradient.set_stops(&stops.collect::<Vec<_>>());
     gradient
 }
 

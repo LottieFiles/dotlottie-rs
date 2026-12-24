@@ -649,6 +649,41 @@ fn a_list_outside_the_memory_stops_the_script() {
         );
         assert!(is_stopped, "{at} {len}: {ran:?}");
     }
+    // As many pairs, of eight bytes each. One more than 2^29 would be a single one, if how
+    // many bytes that is were let wrap.
+    let imports = r#"
+        (import "dotlottie:script/paint@0.1.0" "[static]gradient.conic" (func $new (param f32 f32 f32) (result i32)))
+        (import "dotlottie:script/paint@0.1.0" "[method]gradient.set-stops" (func $stops (param i32 i32 i32)))"#;
+    let run = |at: u32, len: u32| {
+        let _player = player();
+        let (at, len) = (at as i32, len as i32);
+        let body = format!(
+            "(call $stops (call $new (f32.const 0) (f32.const 0) (f32.const 0))
+                (i32.const {at}) (i32.const {len})) (i32.const 0)"
+        );
+        Script::load(&script(imports, "", &body), [1.0, 1.0], Assets::default())?.update(0.0)
+    };
+    assert!(run(65_520, 2).is_ok());
+    for (at, len) in [
+        (65_536, 1),
+        (65_532, 1),
+        (65_528, 2),
+        (0, 17),
+        (0, 0x2000),
+        (0, 0x1fff_ffff),
+        (0, 0x2000_0000),
+        (0, 0x2000_0001),
+        (0, u32::MAX),
+        (0u32.wrapping_sub(mailbox::SIZE), 1),
+        (0u32.wrapping_sub(4), 1),
+    ] {
+        let ran = run(at, len);
+        let is_stopped = matches!(
+            ran,
+            Err(ScriptError::Refused(_) | ScriptError::Trap(_) | ScriptError::OutOfFuel)
+        );
+        assert!(is_stopped, "{at} {len}: {ran:?}");
+    }
 }
 
 /// A list is passed whole, on the tape and past what it holds.

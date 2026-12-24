@@ -180,8 +180,8 @@ interface scene {
   root: func() -> node;
   /// The topmost node that is seen at this point of the stage, by its `id`, found as
   /// `contains` does. If the script has dropped that node, it is the nearest group around it
-  /// that the script still has. 0 if there is none.
-  pick: func(at: point) -> u32;
+  /// that the script still has. None if nothing is seen there.
+  pick: func(at: point) -> option<u32>;
 }
 
 interface paint {
@@ -190,6 +190,9 @@ interface paint {
   /// What is drawn beyond the first and the last stop: their color, the gradient mirrored, or
   /// the gradient repeated.
   enum spread { pad, reflect, repeat }
+
+  /// A color, and where it is: from 0, where the gradient starts, to 1, where it ends.
+  record gradient-stop { offset: f32, color: rgba }
 
   /// A shape or text takes a copy of a gradient as it is when it is given, in units of that
   /// node. After changing a gradient, give it again for that to show. It must have stops by
@@ -200,9 +203,9 @@ interface paint {
     radial: static func(center: point, radius: f32, focal: point, focal-radius: f32) -> gradient;
     /// Around `center`, clockwise from `radians`, of which 0 is to the right.
     conic: static func(center: point, radians: f32) -> gradient;
-    /// Replaces the stops: up to 16, with a color for each offset. Offsets go from 0 to 1,
-    /// none less than the one before. An offset that breaks this is clamped.
-    set-stops: func(offsets: list<f32>, colors: list<rgba>);
+    /// Replaces the stops, up to 16 of them. Offsets go from 0 to 1, none less than the one
+    /// before. An offset that breaks this is clamped.
+    set-stops: func(stops: list<gradient-stop>);
     /// `pad` to start with.
     set-spread: func(spread: spread);
     set-transform: func(matrix: affine);

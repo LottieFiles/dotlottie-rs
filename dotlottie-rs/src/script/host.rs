@@ -125,11 +125,11 @@ fn floats(bytes: &[u8]) -> Result<&[f32], Refused> {
     }
 }
 
-/// The numbers `bytes` are, which are colours.
+/// The stops of a gradient that `bytes` are: where each is, and its colour.
 #[inline(always)]
-fn colors(bytes: &[u8]) -> impl ExactSizeIterator<Item = u32> + '_ {
-    let words = bytes.as_chunks().0.iter();
-    words.map(|word| u32::from_le_bytes(*word))
+fn stops(bytes: &[u8]) -> impl ExactSizeIterator<Item = (f32, u32)> + Clone + '_ {
+    let pairs = bytes.as_chunks().0.as_chunks().0.iter();
+    pairs.map(|[offset, color]| (f32::from_le_bytes(*offset), u32::from_le_bytes(*color)))
 }
 
 /// The length of a name, if a name may be as long.
@@ -348,10 +348,9 @@ impl Host {
                     self.scene.release_gradient(id)?;
                 }
                 Call::GradientSetStops => {
-                    let [id, offsets, ends] = take(&mut tape)?;
-                    let offsets = take_words(&mut tape, offsets)?;
-                    let ends = take_words(&mut tape, ends)?;
-                    self.scene.set_stops(id, floats(offsets)?, colors(ends))?;
+                    let [id, count] = take(&mut tape)?;
+                    let pairs = take_bytes(&mut tape, count.checked_mul(8).ok_or(CUT)?)?;
+                    self.scene.set_stops(id, stops(pairs))?;
                 }
                 Call::GradientSetSpread => {
                     let [id, spread] = take(&mut tape)?;
@@ -696,7 +695,10 @@ impl Host {
                 let at = [b, c].map(f32::from_bits);
                 answer.number = self.scene.contains(a, at)?.into();
             }
-            Call::Pick => answer.number = self.scene.pick([a, b].map(f32::from_bits))?,
+            Call::Pick => {
+                let found = self.scene.pick([a, b].map(f32::from_bits))?;
+                answer.words = Some([found.is_some().into(), found.unwrap_or_default(), 0, 0, 0]);
+            }
             Call::ShapeSetPath => {
                 let verbs = memory.read(b, c, first).ok_or(OUTSIDE)?;
                 let points = memory.read(d, bytes(e)?, second).ok_or(OUTSIDE)?;
@@ -708,9 +710,9 @@ impl Host {
                     .set_dash(a, floats(pattern)?, f32::from_bits(d))?;
             }
             Call::GradientSetStops => {
-                let offsets = memory.read(b, bytes(c)?, first).ok_or(OUTSIDE)?;
-                let ends = memory.read(d, bytes(e)?, second).ok_or(OUTSIDE)?;
-                self.scene.set_stops(a, floats(offsets)?, colors(ends))?;
+                let len = c.checked_mul(8).ok_or(OUTSIDE)?;
+                let pairs = memory.read(b, len, first).ok_or(OUTSIDE)?;
+                self.scene.set_stops(a, stops(pairs))?;
             }
             Call::TextSetText => {
                 let text = memory.read(b, c, first).ok_or(OUTSIDE)?;

@@ -663,8 +663,8 @@ pub(super) mod tests {
         let gradient = scene.reserve().unwrap();
         let line = Along::Line([0.0, 0.0, 50.0, 50.0]);
         scene.create_gradient(gradient, line).unwrap();
-        let colors = [0xFF00_00FF, 0x0000_FFFF].into_iter();
-        scene.set_stops(gradient, &[0.0, 1.0], colors).unwrap();
+        let stops = [(0.0, 0xFF00_00FF), (1.0, 0x0000_FFFF)].into_iter();
+        scene.set_stops(gradient, stops).unwrap();
         if has_gradient {
             scene.fill_gradient(id, gradient).unwrap();
             scene.stroke_gradient(id, 4.0, gradient).unwrap();

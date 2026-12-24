@@ -40,10 +40,9 @@ DL_INIT void init(float width, float height) {
   stage = (dl_size){width, height};
   dl_node root = dl_root();
 
-  const float whole[] = {0.0f, 1.0f};
-  const dl_rgba night[] = {0x0B1030FF, 0x3A4A80FF};
+  const dl_gradient_stop night[] = {{0.0f, 0x0B1030FF}, {1.0f, 0x3A4A80FF}};
   dl_gradient dusk = dl_gradient_linear(0, 0, 0, height);
-  dl_gradient_set_stops(dusk, whole, COUNT(whole), night, COUNT(night));
+  dl_gradient_set_stops(dusk, night, COUNT(night));
   dl_node sky = shape_in(root);
   dl_shape_rect(sky, 0, 0, width, height, 0);
   dl_shape_fill_gradient(sky, dusk);

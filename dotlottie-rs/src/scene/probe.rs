@@ -647,20 +647,20 @@ impl Scene {
     }
 
     /// The node seen at a place on the stage: the last drawn there, or the first
-    /// above it that the script has. 0 for none.
-    pub(crate) fn pick(&mut self, at: Point) -> Result<u32, Refused> {
+    /// above it that the script has.
+    pub(crate) fn pick(&mut self, at: Point) -> Result<Option<u32>, Refused> {
         let spot = Spot {
             at: finite(at)?,
             unit: 1.0,
         };
         let Some(mut slot) = self.find(ROOT as usize, spot, true)? else {
-            return Ok(NONE);
+            return Ok(None);
         };
         while self.nodes[slot].flags & HELD == 0 {
             slot = self.links[slot].parent as usize;
         }
 
-        Ok(self.nodes[slot].id)
+        Ok(Some(self.nodes[slot].id))
     }
 
     /// The last drawn of what is from `top` down and at a place, which is in what `top`
@@ -924,7 +924,7 @@ mod tests {
                 }
                 seen[usize::from(alpha == 255)] += 1;
                 let at = [x, y].map(|at| (at as f32 + 0.5) / ZOOM as f32);
-                let is_found = scene.pick(at).unwrap() != 0;
+                let is_found = scene.pick(at).unwrap().is_some();
                 if is_found != (alpha == 255) {
                     wrong.push((seed, at));
                 }
@@ -1005,23 +1005,23 @@ mod tests {
         let high = square(&mut scene, group);
         let at = [10.0, 10.0];
         // The last drawn, and as the order is another.
-        assert_eq!(scene.pick(at), Ok(high));
+        assert_eq!(scene.pick(at), Ok(Some(high)));
         scene.insert_before(ROOT, group, low).unwrap();
-        assert_eq!(scene.pick(at), Ok(low));
+        assert_eq!(scene.pick(at), Ok(Some(low)));
         // What cannot be seen is there, but is not picked.
         scene.set_opacity(low, 0.0).unwrap();
-        assert_eq!(scene.pick(at), Ok(high));
+        assert_eq!(scene.pick(at), Ok(Some(high)));
         assert_eq!(scene.contains(low, at), Ok(true));
         scene.set_visible(group, false).unwrap();
-        assert_eq!(scene.pick(at), Ok(0));
+        assert_eq!(scene.pick(at), Ok(None));
         assert_eq!(scene.contains(group, at), Ok(true));
         assert_eq!(scene.bounds(group), Ok(Some([0.0, 0.0, 20.0, 20.0])));
         scene.set_visible(group, true).unwrap();
         // One the script let go of is known by what it is in.
         scene.release(high).unwrap();
-        assert_eq!(scene.pick(at), Ok(group));
+        assert_eq!(scene.pick(at), Ok(Some(group)));
         scene.release(group).unwrap();
-        assert_eq!(scene.pick(at), Ok(ROOT));
+        assert_eq!(scene.pick(at), Ok(Some(ROOT)));
         // With no colour it is not there, and with a gradient it is.
         let last = square(&mut scene, ROOT);
         scene.fill(last, 0xFFFF_FF00).unwrap();
@@ -1030,8 +1030,8 @@ mod tests {
         scene
             .create_gradient(gradient, Along::Line([0.0, 0.0, 9.0, 9.0]))
             .unwrap();
-        let colors = [0xFF, 0xFF].into_iter();
-        scene.set_stops(gradient, &[0.0, 1.0], colors).unwrap();
+        let stops = [(0.0, 0xFF), (1.0, 0xFF)].into_iter();
+        scene.set_stops(gradient, stops).unwrap();
         scene.fill_gradient(last, gradient).unwrap();
         assert_eq!(scene.contains(last, at), Ok(true));
         // A mask leaves it, and a clip does not.

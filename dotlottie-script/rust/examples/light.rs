@@ -99,16 +99,13 @@ impl Script for Light {
         }
         let pool = Shape::new();
         let shine = Gradient::radial(Point::new(0.0, 0.0), REACH, Point::new(0.0, 0.0), 0.0);
-        shine.set_stops(
-            &[0.0, 0.2, 0.5, 0.8, 1.0],
-            &[
-                0xFFFF_FFFF,
-                0xFFFF_FFD0,
-                0xFFFF_FF60,
-                0xFFFF_FF18,
-                0xFFFF_FF00,
-            ],
-        );
+        shine.set_stops(&[
+            GradientStop::new(0.0, 0xFFFF_FFFF),
+            GradientStop::new(0.2, 0xFFFF_FFD0),
+            GradientStop::new(0.5, 0xFFFF_FF60),
+            GradientStop::new(0.8, 0xFFFF_FF18),
+            GradientStop::new(1.0, 0xFFFF_FF00),
+        ]);
         pool.ellipse(0.0, 0.0, REACH, REACH).fill_gradient(&shine);
         lit.set_mask(Some(&pool), Mask::Alpha);
         world.add(&lit);
@@ -194,7 +191,11 @@ impl Script for Light {
         let lamp = Group::new();
         let glow = Shape::new();
         let warmth = Gradient::radial(Point::new(0.0, 0.0), 1.0, Point::new(0.0, 0.0), 0.0);
-        warmth.set_stops(&[0.0, 0.25, 1.0], &[0xFFD0_7090, 0xFF9A_3C38, 0xFF70_2000]);
+        warmth.set_stops(&[
+            GradientStop::new(0.0, 0xFFD0_7090),
+            GradientStop::new(0.25, 0xFF9A_3C38),
+            GradientStop::new(1.0, 0xFF70_2000),
+        ]);
         glow.ellipse(0.0, 0.0, 1.0, 1.0).fill_gradient(&warmth);
         let flame = Shape::new();
         flame.ellipse(0.0, 0.0, 9.0, 9.0).fill(0xFFF6_D8FF);

@@ -53,8 +53,9 @@ pub fn filled(on: &Group, color: Rgba) -> Shape {
 
 /// Gives a gradient its colors, each with where it is, from 0 to 1.
 pub fn ramp(gradient: Gradient, stops: &[(f32, Rgba)]) -> Gradient {
-    let (offsets, colors): (Vec<_>, Vec<_>) = stops.iter().copied().unzip();
-    gradient.set_stops(&offsets, &colors);
+    let stops = stops.iter().copied();
+    let stops = stops.map(|(offset, color)| GradientStop::new(offset, color));
+    gradient.set_stops(&stops.collect::<Vec<_>>());
     gradient
 }
 

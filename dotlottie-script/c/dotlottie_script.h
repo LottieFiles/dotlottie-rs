@@ -74,6 +74,9 @@ typedef enum {
   DL_MASK_SUBTRACT, DL_MASK_INTERSECT, DL_MASK_DIFFERENCE, DL_MASK_LIGHTEN, DL_MASK_DARKEN
 } dl_mask;
 typedef enum { DL_SPREAD_PAD, DL_SPREAD_REFLECT, DL_SPREAD_REPEAT } dl_spread;
+typedef struct { float offset; dl_rgba color; } dl_gradient_stop;
+/* A node, by what `dl_node_id` answers for it. */
+typedef struct { bool is_some; uint32_t id; } dl_maybe_id;
 typedef enum { DL_CAP_BUTT, DL_CAP_ROUND, DL_CAP_SQUARE } dl_cap;
 typedef enum { DL_JOIN_MITER, DL_JOIN_ROUND, DL_JOIN_BEVEL } dl_join;
 typedef enum { DL_FILL_NON_ZERO, DL_FILL_EVEN_ODD } dl_fill_rule;
@@ -169,7 +172,7 @@ void dl_node_set_mask(dl_node n, bool has_source, dl_node source, dl_mask mask);
 DL_IMPORT("scene", "[method]node.bounds") void dl_node_bounds(dl_node n, dl_maybe_rect *to);
 DL_IMPORT("scene", "[method]node.contains") bool dl_node_contains(dl_node n, float x, float y);
 DL_IMPORT("scene", "root") dl_node dl_root(void);
-DL_IMPORT("scene", "pick") uint32_t dl_pick(float x, float y);
+DL_IMPORT("scene", "pick") void dl_pick(float x, float y, dl_maybe_id *to);
 
 /* paint */
 DL_IMPORT("paint", "[static]gradient.linear")
@@ -180,8 +183,7 @@ DL_IMPORT("paint", "[static]gradient.conic")
 dl_gradient dl_gradient_conic(float cx, float cy, float radians);
 DL_IMPORT("paint", "[resource-drop]gradient") void dl_gradient_drop(dl_gradient g);
 DL_IMPORT("paint", "[method]gradient.set-stops")
-void dl_gradient_set_stops(dl_gradient g, const float *offsets, uint32_t offset_count,
-                           const dl_rgba *colors, uint32_t color_count);
+void dl_gradient_set_stops(dl_gradient g, const dl_gradient_stop *stops, uint32_t count);
 DL_IMPORT("paint", "[method]gradient.set-spread")
 void dl_gradient_set_spread(dl_gradient g, dl_spread spread);
 DL_IMPORT("paint", "[method]gradient.set-transform")

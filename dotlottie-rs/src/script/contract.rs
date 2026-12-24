@@ -18,6 +18,8 @@ pub(crate) enum Param {
     Bytes,
     /// A list of numbers of four bytes each: the same.
     Words,
+    /// A list of pairs of those: where it is and how many pairs there are.
+    Pairs,
     /// Where the answer goes, which is two numbers of four bytes.
     ToTwo,
     /// The same, of three, of four, of five and of nine.
@@ -38,7 +40,7 @@ impl Param {
             | Self::ToFive
             | Self::ToNine => &[Num::I32],
             Self::F32 => &[Num::F32],
-            Self::Bytes | Self::Words => &[Num::I32, Num::I32],
+            Self::Bytes | Self::Words | Self::Pairs => &[Num::I32, Num::I32],
         }
     }
 
@@ -189,7 +191,7 @@ contract! {
         GradientRadial New "[static]gradient.radial"(F32, F32, F32, F32, F32, F32) -> I32;
         GradientConic New "[static]gradient.conic"(F32, F32, F32) -> I32;
         GradientDrop Tape "[resource-drop]gradient"(I32);
-        GradientSetStops Tape "[method]gradient.set-stops"(I32, Words, Words);
+        GradientSetStops Tape "[method]gradient.set-stops"(I32, Pairs);
         GradientSetSpread Tape "[method]gradient.set-spread"(I32, I32);
         GradientSetTransform Tape "[method]gradient.set-transform"(I32, F32, F32, F32, F32, F32, F32);
     }
@@ -206,7 +208,7 @@ contract! {
         NodeDuplicate New "[method]node.duplicate"(I32) -> I32;
         NodeBounds Ask "[method]node.bounds"(I32, ToFive);
         NodeContains Ask "[method]node.contains"(I32, F32, F32) -> I32;
-        Pick Ask "pick"(F32, F32) -> I32;
+        Pick Ask "pick"(F32, F32, ToTwo);
     }
     "effects" {
         EffectsClear Tape "clear"(I32);

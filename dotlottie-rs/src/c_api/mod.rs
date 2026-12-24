@@ -741,6 +741,70 @@ pub unsafe extern "C" fn dotlottie_poll_script_input(
     }
 }
 
+/// Get the next line that a script logged, for who builds it. Call this after each
+/// `dotlottie_tick`, and after a script is loaded, until there is none.
+///
+/// The last 256 lines are kept, also when the script failed or was unloaded.
+///
+/// # Parameters
+/// - `ptr`: Pointer to the Player instance
+/// - `line`: Pointer to receive the line, null-terminated, which is there until this is called
+///   again or the player is destroyed
+///
+/// # Returns
+/// 1 if there was one, 0 if there is none, or -1 if a pointer is NULL or if built without the
+/// `script` feature
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_poll_script_log(
+    ptr: *mut Player,
+    line: *mut *const c_char,
+) -> i32 {
+    #[cfg(not(feature = "script"))]
+    {
+        -1
+    }
+    #[cfg(feature = "script")]
+    {
+        let Some(player) = ptr.as_mut() else {
+            return -1;
+        };
+        if line.is_null() {
+            return -1;
+        }
+        match player.poll_script_log() {
+            Some(found) => {
+                line.write(found.as_ptr());
+                1
+            }
+            None => 0,
+        }
+    }
+}
+
+/// Have the scripts that are loaded from now on start their random numbers from `seed`, so as
+/// to have the same run again. Without this it is another number for each.
+///
+/// # Returns
+/// - `DotLottieResult::Success` on success
+/// - `DotLottieResult::InvalidParameter` if the player pointer is NULL
+/// - `DotLottieResult::FeatureNotEnabled` if built without the `script` feature
+#[cfg_attr(not(feature = "script"), allow(unused_variables))]
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_set_script_seed(ptr: *mut Player, seed: u32) -> DotLottieResult {
+    #[cfg(not(feature = "script"))]
+    {
+        DotLottieResult::FeatureNotEnabled
+    }
+    #[cfg(feature = "script")]
+    {
+        exec_dotlottie_player_op!(ptr, |dotlottie_player| {
+            dotlottie_player.set_script_seed(seed);
+            DotLottieResult::Success
+        })
+    }
+}
+
 /// Stop the script, if there is one, and clear what it drew.
 ///
 /// # Returns
@@ -4254,6 +4318,46 @@ mod script_tests {
                 assert_eq!(sent, DotLottieResult::InvalidParameter);
             }
             assert_eq!(dotlottie_destroy(player), DotLottieResult::Success);
+        }
+    }
+
+    #[test]
+    fn c_an_app_reads_what_a_script_logs() {
+        use DotLottieResult::{InvalidParameter, Success};
+
+        // Logs the lowest byte of its seed, and then fails.
+        let wasm = wat::parse_str(
+            r#"(module
+            (import "dotlottie:script/system@0.1.0" "log" (func $log (param i32 i32)))
+            (import "dotlottie:script/system@0.1.0" "seed" (func $seed (result i32)))
+            (memory (export "memory") 1)
+            (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32)
+                (i32.store8 (i32.const 0) (call $seed))
+                (call $log (i32.const 0) (i32.const 1)) unreachable)
+            (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32)))"#,
+        )
+        .unwrap();
+        unsafe {
+            let player = dotlottie_new_player();
+            let mut pixels = [0_u32; 64];
+            dotlottie_set_sw_target(player, pixels.as_mut_ptr(), 8, 8, 8, ColorSpace::ABGR8888);
+            let mut line = std::ptr::null();
+            assert_eq!(dotlottie_poll_script_log(player, &mut line), 0);
+            assert_eq!(dotlottie_set_script_seed(player, 0x4142), Success);
+            let (data, len) = (wasm.as_ptr().cast(), wasm.len());
+            assert_ne!(
+                dotlottie_load_script_data(player, data, len, 8.0, 8.0),
+                Success
+            );
+            assert_eq!(dotlottie_poll_script_log(player, &mut line), 1);
+            assert_eq!(CStr::from_ptr(line), c"B");
+            assert_eq!(dotlottie_poll_script_log(player, &mut line), 0);
+
+            let null = std::ptr::null_mut();
+            assert_eq!(dotlottie_poll_script_log(null, &mut line), -1);
+            assert_eq!(dotlottie_poll_script_log(player, null.cast()), -1);
+            assert_eq!(dotlottie_set_script_seed(null, 1), InvalidParameter);
+            assert_eq!(dotlottie_destroy(player), Success);
         }
     }
 

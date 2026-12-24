@@ -49,7 +49,7 @@ tvg-simd = []
 tracking_allocator = []
 dotlottie = ["dep:miniz_oxide"]
 # Scripts: WebAssembly built against wit/script.wit. With wasmtime it needs Rust 1.97.
-script = ["tvg", "dep:wasmtime"]
+script = ["tvg", "dep:wasmtime", "dep:libc"]
 # What the script benches reach into. Not for apps.
 script-bench = ["script"]
 state-machines = ["dotlottie"]
@@ -75,6 +75,8 @@ ndk-context = { version = "0.1", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rodio = { version = "0.23", optional = true, default-features = false, features = ["playback", "mp3"] }
+# For the time that the clock on the wall shows, which `std` does not have.
+libc = { version = "0.2", optional = true }
 
 # As `src/script/runtime/mod.rs` picks it.
 [target.'cfg(all(not(any(target_arch = "wasm32", script_wamr)), any(not(any(target_vendor = "apple", target_os = "android")), all(target_os = "macos", not(script_jsc)), all(target_os = "android", script_wasmtime))))'.dependencies]

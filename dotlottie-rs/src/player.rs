@@ -17,7 +17,7 @@ use crate::{
 #[cfg(feature = "script")]
 use crate::{
     renderer::{multiply_matrices, Overlay},
-    script::{InputEvent, Inputs, Script, ScriptError},
+    script::{Given, InputEvent, Inputs, Log, Script, ScriptError},
 };
 #[cfg(all(feature = "script", feature = "dotlottie"))]
 use crate::{
@@ -231,6 +231,12 @@ pub struct Player {
     script_audio: Option<crate::sound::ScriptAudio>,
     #[cfg(feature = "script")]
     script_error: Option<ScriptError>,
+    /// What scripts logged that was not polled yet, and the line that was polled last.
+    #[cfg(feature = "script")]
+    script_log: (Log, CString),
+    /// What the next script starts its random numbers from, if the app said.
+    #[cfg(feature = "script")]
+    script_seed: Option<u32>,
     /// Whether that script, or the one that failed, goes when the file does.
     #[cfg(all(feature = "script", feature = "dotlottie"))]
     is_script_of_file: bool,
@@ -334,6 +340,10 @@ impl Player {
             script_audio: None,
             #[cfg(feature = "script")]
             script_error: None,
+            #[cfg(feature = "script")]
+            script_log: Default::default(),
+            #[cfg(feature = "script")]
+            script_seed: None,
             #[cfg(all(feature = "script", feature = "dotlottie"))]
             is_script_of_file: false,
             #[cfg(all(feature = "script", feature = "dotlottie"))]
@@ -2082,8 +2092,14 @@ impl Player {
         self.kept_inputs.give(&mut inputs);
         let size = [width, height];
         let (matrix, canvas) = self.stage(size);
-        let (assets, output) = (self.assets(), self.sound_output());
-        let mut script = Script::load_on(wasm, size, assets, output, inputs, &matrix, canvas)?;
+        let given = Given {
+            assets: self.assets(),
+            output: self.sound_output(),
+            inputs,
+            log: self.script_log.0.clone(),
+            seed: self.script_seed.unwrap_or_else(crate::script::random),
+        };
+        let mut script = Script::load_on(wasm, size, given, &matrix, canvas)?;
         let overlay = script.scene(|scene| Overlay(scene.paint().cast()));
         // SAFETY: the scene is `self.script`'s from here on, and is taken off
         // the renderer before that is dropped.
@@ -2141,6 +2157,25 @@ impl Player {
     #[cfg(feature = "script")]
     pub fn script_error(&self) -> Option<&ScriptError> {
         self.script_error.as_ref()
+    }
+
+    /// The next line that a script logged, for who builds it. Call this after each
+    /// [`Self::tick`], and after a script is loaded, until it answers none.
+    ///
+    /// The last 256 lines are kept, also when the script failed or was unloaded.
+    #[cfg(feature = "script")]
+    pub fn poll_script_log(&mut self) -> Option<&CStr> {
+        let (log, line) = &mut self.script_log;
+        *line = log.take()?;
+
+        Some(line)
+    }
+
+    /// Has the scripts that are loaded from now on start their random numbers from `seed`, so
+    /// as to have the same run again. Without this it is another number for each.
+    #[cfg(feature = "script")]
+    pub fn set_script_seed(&mut self, seed: u32) {
+        self.script_seed = Some(seed);
     }
 
     #[cfg(feature = "script")]

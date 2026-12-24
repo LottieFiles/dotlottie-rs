@@ -295,6 +295,15 @@ contract! {
         WorkerDrop Tape "[resource-drop]worker"(I32);
         WorkersAnswer Ask "answer"(Bytes);
     }
+    "system" {
+        // At once, so that a line is there if the script fails right after it.
+        SystemLog Ask "log"(Bytes);
+        SystemNow Ask "now"(ToThree);
+        SystemSeed Ask "seed"() -> I32;
+    }
+    "text" {
+        TextMetrics Ask "metrics"(I32, ToThree);
+    }
 }
 
 /// The function a module imports as `name` of `module`, whichever version of

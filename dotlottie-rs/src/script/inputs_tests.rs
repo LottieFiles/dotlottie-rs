@@ -4,9 +4,8 @@ use std::ffi::CStr;
 
 use super::contract::{Num, FUNCTIONS};
 use super::inputs::{Inputs, Kind};
-use super::{InputValue, Script, ScriptError};
+use super::{Given, InputValue, Script, ScriptError};
 use crate::assets::Assets;
-use crate::sound::Output;
 use crate::{ColorSpace, Player};
 
 const PLAIN: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -80,16 +79,11 @@ fn inputs() -> Box<Inputs> {
 }
 
 fn load_with(wasm: &[u8], inputs: Box<Inputs>) -> Result<Script, ScriptError> {
-    let output = Output::new(0.0);
-    Script::load_on(
-        wasm,
-        [1.0; 2],
-        Assets::default(),
-        output,
+    let given = Given {
         inputs,
-        &PLAIN,
-        [1.0; 2],
-    )
+        ..Given::new(Assets::default())
+    };
+    Script::load_on(wasm, [1.0; 2], given, &PLAIN, [1.0; 2])
 }
 
 fn load(init: &str, update: &str) -> Script {

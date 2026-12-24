@@ -57,12 +57,15 @@ pub(super) struct Text {
     outline_color: u32,
     /// ThorVG's has an outline, seen or not.
     is_outlined: bool,
-    /// Whether the three below are of it as it is now.
+    /// Whether those below are of it as it is now.
     is_measured: bool,
     lines: u32,
-    measured: [f32; 2],
+    /// How high they are, together.
+    high: f32,
     /// What its glyphs are in, without the outline.
     ink: Extent,
+    /// How large it is, if that was asked for since it changed.
+    taken: Option<[f32; 2]>,
 }
 
 impl Text {
@@ -83,8 +86,9 @@ impl Text {
         is_outlined: false,
         is_measured: false,
         lines: 0,
-        measured: [0.0; 2],
+        high: 0.0,
         ink: NOWHERE,
+        taken: None,
     };
 
     /// What it says, for ThorVG. It takes no size of nothing, so then that is nothing.
@@ -95,6 +99,11 @@ impl Text {
         } else {
             c""
         }
+    }
+
+    /// How high that many lines are.
+    fn high_of(&self, font: &tvg::Tvg_Text_Metrics, lines: u32) -> f32 {
+        (font.advance * lines as f32 - font.linegap) * self.spacing[1]
     }
 
     /// How wide the outline is, if it is seen.
@@ -247,7 +256,7 @@ impl Scene {
         }
         text.stale |= stale | LISTED;
         if stale & (FONT | LAYOUT | TEXT) != 0 {
-            text.is_measured = false;
+            (text.is_measured, text.taken) = (false, None);
         }
     }
 
@@ -459,11 +468,9 @@ impl Scene {
             } else {
                 NOWHERE
             };
-            let wide = (text.ink[2] - text.ink[0]).max(0.0);
-            let high = metrics.filter(|_| is_drawn).map_or(0.0, |of| {
-                (of.advance * text.lines as f32 - of.linegap) * text.spacing[1]
-            });
-            text.measured = [wide, high];
+            text.high = metrics
+                .filter(|_| is_drawn)
+                .map_or(0.0, |of| text.high_of(&of, text.lines));
             text.is_measured = true;
         }
 
@@ -475,10 +482,105 @@ impl Scene {
         Ok(self.measured(index)?.lines)
     }
 
-    /// How wide the glyphs of a text are, and how high its lines.
+    /// How wide the longest line of a text is, and how high all of them are.
     pub(crate) fn measure(&mut self, id: u32) -> Result<[f32; 2], Refused> {
         let (_, index) = self.text(id)?;
-        Ok(self.measured(index)?.measured)
+        let text = &self.texts[index];
+        if let Some(taken) = text.taken {
+            return Ok(taken);
+        }
+        // Where lines are broken, what their ends are is not known.
+        let is_broken = text.wrap != 0 && text.frame[0] > 0.0;
+        let taken = if is_broken || text.size <= 0.0 {
+            None
+        } else {
+            self.advance(index)?
+        };
+        let taken = match taken {
+            Some(taken) => taken,
+            None => {
+                let text = self.measured(index)?;
+                [(text.ink[2] - text.ink[0]).max(0.0), text.high]
+            }
+        };
+        self.texts[index].taken = Some(taken);
+
+        Ok(taken)
+    }
+
+    /// How far the longest line of a text goes, with the spaces at its ends, and how high its
+    /// lines are. ThorVG only tells where there is ink, so each line has some put at both of
+    /// its ends, whose size is known. `None` for a font that has none for that.
+    fn advance(&mut self, index: u16) -> Result<Option<[f32; 2]>, Refused> {
+        const EDGE: u8 = b'|';
+
+        self.spend(BYTE_WORK * (1 + self.texts[index].text.len()))?;
+        let ruler = self.ruler()?;
+        let mut edged = std::mem::take(&mut self.edged);
+        edged.clear();
+        let text = &self.texts[index];
+        for line in text.shown().to_bytes().split(|&byte| byte == b'\n') {
+            edged.push(EDGE);
+            edged.extend_from_slice(line);
+            edged.extend([EDGE, b'\n']);
+        }
+        // In place of the last end of a line.
+        edged.pop();
+        edged.push(0);
+        let edged = Text {
+            text: edged,
+            font: text.font,
+            size: text.size,
+            spacing: text.spacing,
+            ..Text::START
+        };
+        let font = &self.fonts[usize::from(text.font)].name;
+        let (mut x, mut y, mut w, mut h) = (0.0, 0.0, 0.0, 0.0);
+        // SAFETY: it is a text, and alive, and the rest is written to.
+        let (lines, known, font, edge) = unsafe {
+            let mut font_of = std::mem::zeroed::<tvg::Tvg_Text_Metrics>();
+            let mut edge = std::mem::zeroed::<tvg::Tvg_Glyph_Metrics>();
+            edged.lay_out(ruler, font, FONT | LAYOUT | TEXT)?;
+            let name = c"|".as_ptr();
+            let known = [
+                tvg::tvg_paint_get_aabb(ruler, &mut x, &mut y, &mut w, &mut h),
+                tvg::tvg_text_get_text_metrics(ruler, &mut font_of),
+                tvg::tvg_text_get_glyph_metrics(ruler, name, &mut edge, ptr::null_mut()),
+            ];
+            (tvg::tvg_text_line_count(ruler), known, font_of, edge)
+        };
+        let high = edged.high_of(&font, lines);
+        // The first is up to where the line starts, and the other from where that ends.
+        let ink = edge.max.x - edge.min.x;
+        let edges = edge.advance * edged.spacing[0] + ink;
+        self.edged = edged.text;
+        let is_known = known.map(|of| done(of, NOT_SET).is_ok()) == [true; 3];
+
+        Ok((is_known && ink > 0.0 && w.is_finite()).then(|| [(w - edges).max(0.0), high]))
+    }
+
+    /// How far the font of a text reaches above its baseline and below it, and how far it is
+    /// from one baseline to the next.
+    pub(crate) fn metrics(&mut self, id: u32) -> Result<[f32; 3], Refused> {
+        let (_, index) = self.text(id)?;
+        let ruler = self.ruler()?;
+        let text = &self.texts[index];
+        if text.size <= 0.0 {
+            return Ok([0.0; 3]);
+        }
+        let font = &self.fonts[usize::from(text.font)].name;
+        // SAFETY: it is a text, and alive, and what is not known is left at zero.
+        let metrics = unsafe {
+            let mut metrics = std::mem::zeroed::<tvg::Tvg_Text_Metrics>();
+            let _ = tvg::tvg_text_set_font(ruler, font.as_ptr());
+            done(tvg::tvg_text_set_size(ruler, text.size * POINTS), NOT_SET)?;
+            tvg::tvg_text_get_text_metrics(ruler, &mut metrics);
+            metrics
+        };
+        let height = metrics.advance * text.spacing[1];
+
+        // Fonts have what is below the baseline as less than nothing.
+        Ok([metrics.ascent, metrics.descent.abs(), height])
     }
 
     /// What a text is in, with its outline.

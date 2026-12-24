@@ -25,6 +25,9 @@ mod kind_tests;
 mod link;
 mod mailbox;
 mod runtime;
+mod system;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod system_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -44,6 +47,7 @@ pub(crate) use inputs::Inputs;
 #[cfg(feature = "dotlottie")]
 pub(crate) use inputs::Kept;
 use runtime::Vm;
+pub(crate) use system::{random, Log};
 
 /// What a script may spend as it starts, if there is a limit. One pays for some 32
 /// instructions, see `link.rs`.
@@ -109,6 +113,31 @@ pub enum ScriptError {
     Trap(String),
 }
 
+/// What a script is given besides its module.
+pub(crate) struct Given {
+    /// Its pictures, fonts, animations and sounds.
+    pub(crate) assets: Assets,
+    /// What plays the last of those.
+    pub(crate) output: Output,
+    /// What an app is to set.
+    pub(crate) inputs: Box<Inputs>,
+    pub(crate) log: Log,
+    pub(crate) seed: u32,
+}
+
+impl Given {
+    #[cfg(any(test, feature = "script-bench"))]
+    pub(crate) fn new(assets: Assets) -> Self {
+        Self {
+            assets,
+            output: Output::new(0.0),
+            inputs: Box::default(),
+            log: Log::default(),
+            seed: 1,
+        }
+    }
+}
+
 /// A script that was loaded, and its scene.
 pub(crate) struct Script {
     vm: Vm,
@@ -130,28 +159,31 @@ impl Script {
     pub(crate) fn load(wasm: &[u8], size: [f32; 2], assets: Assets) -> Result<Self, ScriptError> {
         const PLAIN: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
-        let (output, inputs) = (Output::new(0.0), Box::default());
-        Self::load_on(wasm, size, assets, output, inputs, &PLAIN, size)
+        Self::load_on(wasm, size, Given::new(assets), &PLAIN, size)
     }
 
     /// Checks, links and starts `wasm`, whose stage is `size` and is on the canvas as
-    /// `matrix` says. Its pictures, fonts, animations and sounds are of `assets`, and
-    /// `output` plays the last. `inputs` are what an app is to set.
+    /// `matrix` says.
     pub(crate) fn load_on(
         wasm: &[u8],
         size: [f32; 2],
-        assets: Assets,
-        output: Output,
-        inputs: Box<Inputs>,
+        given: Given,
         matrix: &[f32; 9],
         canvas: [f32; 2],
     ) -> Result<Self, ScriptError> {
+        let Given {
+            assets,
+            output,
+            inputs,
+            log,
+            seed,
+        } = given;
         check::check(wasm)?;
         let linked = link::link_for(wasm, runtime::sharing())?;
         let sounds = Sounds::new(assets.clone(), output);
         let scene = Scene::new(assets).map_err(ScriptError::Refused)?;
         let mut script = Self {
-            vm: Vm::new(&linked, Host::new(scene, sounds))?,
+            vm: Vm::new(&linked, Host::new(scene, sounds, log, seed))?,
             device: linked.has_device.then(Device::new),
             inputs: Some(inputs),
             has_inputs: linked.has_inputs,

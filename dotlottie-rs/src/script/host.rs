@@ -5,6 +5,7 @@ use super::inputs::{InputValue, Inputs, Kind as Of};
 #[cfg(not(target_arch = "wasm32"))]
 use super::mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE_END, TAPE_LEN};
 use super::mailbox::{MAX_ANSWER, MAX_IDS};
+use super::system::{self, Log};
 use super::workers::Workers;
 use crate::scene::{finite, Along, Effect, Kind, Refused, Scene, TOO_MANY};
 use crate::sound::Sounds;
@@ -71,6 +72,8 @@ pub(crate) struct Host {
     /// The script's, while it runs.
     pub(crate) inputs: Option<Box<Inputs>>,
     pub(crate) workers: Workers,
+    log: Log,
+    seed: u32,
     /// The ids in the mailbox, in its order, and after how many of them are
     /// left: the tape says which were taken.
     ids: Vec<u32>,
@@ -154,12 +157,14 @@ fn set_text(inputs: &mut Inputs, input: u32, text: &[u8]) -> Result<(), Refused>
 }
 
 impl Host {
-    pub(crate) fn new(scene: Scene, sounds: Sounds) -> Self {
+    pub(crate) fn new(scene: Scene, sounds: Sounds, log: Log, seed: u32) -> Self {
         Self {
             scene,
             sounds,
             inputs: None,
             workers: Workers::default(),
+            log,
+            seed,
             ids: Vec::new(),
             scratch: Default::default(),
             #[cfg(feature = "script-bench")]
@@ -620,7 +625,11 @@ impl Host {
                 | Call::SoundSeconds
                 | Call::PlaybackPosition
                 | Call::WorkerPoll
-                | Call::WorkersAnswer => return Err("a call that is not for the tape"),
+                | Call::WorkersAnswer
+                | Call::SystemLog
+                | Call::SystemNow
+                | Call::SystemSeed
+                | Call::TextMetrics => return Err("a call that is not for the tape"),
             }
         }
 
@@ -687,6 +696,10 @@ impl Host {
             }
             Call::TextLineCount => answer.number = self.scene.line_count(a)?,
             Call::TextMeasure => answer.words = Some(sized(self.scene.measure(a)?)),
+            Call::TextMetrics => {
+                let [ascent, descent, height] = self.scene.metrics(a)?.map(f32::to_bits);
+                answer.words = Some([ascent, descent, height, 0, 0]);
+            }
             Call::PictureLoad => {
                 let name = memory.read(b, named(c)?, first).ok_or(OUTSIDE)?;
                 answer.number = self.scene.load_picture(a, name)?.into();
@@ -771,6 +784,16 @@ impl Host {
                 }
             }
             Call::WorkersAnswer => return Err("an answer, and is no worker"),
+            Call::SystemLog => {
+                let line = memory.read(a, Log::needs(b), first).ok_or(OUTSIDE)?;
+                self.log.add(line);
+            }
+            Call::SystemNow => {
+                let now = system::now();
+                let (fraction, offset) = (now.fraction.to_bits(), now.offset as u32);
+                answer.words = Some([now.seconds, fraction, offset, 0, 0]);
+            }
+            Call::SystemSeed => answer.number = self.seed,
             Call::AnimationFrame => answer.number = self.scene.frame(a)?.to_bits(),
             Call::AnimationIsComplete => answer.number = self.scene.is_complete(a)?.into(),
             _ => return Err("a call that is for the tape"),

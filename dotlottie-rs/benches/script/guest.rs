@@ -121,7 +121,7 @@ pub const EVERY: f32 = 47.0;
 /// Of what `PARTICLES` with 200 of them asks in 30 frames of 0.016 seconds.
 pub const PARTICLES_HASH: u32 = 1_837_230_663;
 /// The same of `EVERY`.
-pub const EVERY_HASH: u32 = 1_546_252_697;
+pub const EVERY_HASH: u32 = 928_005_705;
 
 /// The guest, with or without SIMD. Where there is no cargo, as on a phone, it is
 /// taken from the folder `SCRIPT_GUESTS` names, as `simd.wasm` or `scalar.wasm`.

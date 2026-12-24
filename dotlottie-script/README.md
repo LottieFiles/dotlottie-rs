@@ -328,6 +328,8 @@ To pack one, from the folder it is in:
 | `player.script_input(c"score")`                | `dotlottie_get_script_input(player, "score", &value)`      | `player.script_input("score")`            |
 | `player.manifest()`                            | `dotlottie_get_manifest(player, …)`                        | `player.manifest_string()`                |
 | `player.poll_script_input()`                   | `dotlottie_poll_script_input(player, &id, &value)`         | `player.poll_script_input()`              |
+| `player.poll_script_log()`                     | `dotlottie_poll_script_log(player, &line)`                 | `player.poll_script_log()`                |
+| `player.set_script_seed(7)`                    | `dotlottie_set_script_seed(player, 7)`                     | `player.set_script_seed(7)`               |
 
 The player has to be built with the feature `script`, and to be given its canvas before a
 file is loaded. A `.lottie` then starts the script that its `initial` names. An app that
@@ -343,6 +345,11 @@ player for ever: nothing limits how long it may take. An app that plays files of
 not trust can call `set_script_limit(true)` in Rust before it loads them. What a script does is
 then counted, and one that does far more than a frame has time for is stopped. Loading a file
 whose script fails is no error: ask for `script_error`.
+
+What a script says with `log` is for who writes it, and goes nowhere by itself: ask for one line
+after the other with `poll_script_log` until there is no more, also after a script has failed.
+The last 256 are kept. The number that `seed` gives a script is another each time it starts. With
+`set_script_seed` it is the one that the app says, so that a test sees the same each time.
 
 A script draws in `tick`, also when no animation plays, or there is none. So go on calling
 that while `is_script_running`.

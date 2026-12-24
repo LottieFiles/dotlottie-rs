@@ -9,7 +9,7 @@ use super::draw_tests::*;
 use super::{Script, ScriptError};
 use crate::assets::Assets;
 use crate::renderer::tvg::*;
-use crate::scene::Scene;
+use crate::scene::{Kind, Scene};
 use crate::{Layout, Rgba};
 
 const PNG: &[u8] = include_bytes!("../../assets/images/red.png");
@@ -1071,6 +1071,7 @@ fn what_is_asked_of_another_kind_is_answered() {
         (import "dotlottie:script/text@0.1.0" "set-box" (func $box (param i32 f32 f32 i32)))
         (import "dotlottie:script/text@0.1.0" "line-count" (func $lines (param i32) (result i32)))
         (import "dotlottie:script/text@0.1.0" "measure" (func $measure (param i32 i32)))
+        (import "dotlottie:script/text@0.1.0" "metrics" (func $metrics (param i32 i32)))
         (import "dotlottie:script/picture@0.1.0" "load" (func $load (param i32 i32 i32) (result i32)))
         (import "dotlottie:script/picture@0.1.0" "natural-size" (func $natural (param i32 i32)))
         (import "dotlottie:script/animation@0.1.0" "load" (func $read (param i32 i32 i32 i32)))
@@ -1123,6 +1124,12 @@ fn what_is_asked_of_another_kind_is_answered() {
             (call $is (f32.lt (f32.load (i32.const 512)) (f32.const 70)))
             (call $is (f32.gt (f32.load (i32.const 516)) (f32.const 12)))
             (call $is (f32.lt (f32.load (i32.const 516)) (f32.const 28)))
+            (i32.store (i32.const 540) (i32.const -1))
+            (call $metrics (global.get $t) (i32.const 528))
+            (call $is (f32.gt (f32.load (i32.const 528)) (f32.const 10)))
+            (call $is (f32.lt (f32.load (i32.const 532)) (f32.load (i32.const 528))))
+            (call $is (f32.gt (f32.load (i32.const 536)) (f32.load (i32.const 528))))
+            (call $is (i32.eq (i32.load (i32.const 540)) (i32.const -1)))
             (call $box (global.get $t) (f32.const 40) (f32.const 0) (i32.const 2))
             (call $is (i32.eq (i32.const 2) (call $lines (global.get $t))))
             ;; Of the same two words, one over the other.
@@ -1432,6 +1439,130 @@ fn a_text_is_where_it_is_drawn() {
         scene.duplicate(text, copy).unwrap();
         assert_eq!(scene.bounds(copy), Ok(Some([x, y, w, h])), "{what}");
     }
+}
+
+/// What is measured of a text is where the next goes on, also after a space, which is no ink.
+#[test]
+fn a_text_is_measured_up_to_what_goes_after_it() {
+    type Set = fn(&mut Scene, u32) -> Result<(), &'static str>;
+
+    let _player = player();
+    let mut scene = Scene::new(assets()).unwrap();
+    let sets: [(&str, Set); 5] = [
+        ("as it is", |_, _| Ok(())),
+        ("in another font", |scene, id| {
+            scene.set_font(id, b"Public", 30.0)
+        }),
+        ("apart", |scene, id| scene.set_spacing(id, [1.5, 2.0])),
+        ("small", |scene, id| scene.set_font(id, b"", 0.5)),
+        (
+            "italic, at its end, in a box that breaks none",
+            |scene, id| {
+                scene.set_italic(id, 0.4)?;
+                scene.set_box(id, [0.0, 90.0], 2)?;
+                scene.set_align(id, [1.0, 0.5])
+            },
+        ),
+    ];
+    let is_near = |a: f32, b: f32, size: f32| (a - b).abs() <= size * 0.002;
+    for (what, set) in sets {
+        let [text, next] = [(); 2].map(|()| made(&mut scene, Scene::create_text));
+        set(&mut scene, text).unwrap();
+        set(&mut scene, next).unwrap();
+        let mut wide = |of: &str| {
+            scene.set_text(text, of.as_bytes()).unwrap();
+            scene.measure(text).unwrap()[0]
+        };
+        let all = wide("hey you");
+        for (before, after) in [("hey", " you"), ("hey ", "you"), ("", "hey you")] {
+            let sum = wide(before) + wide(after);
+            assert!(is_near(sum, all, all), "{what}: {before:?} {sum}, {all}");
+        }
+        let space = wide(" ");
+        assert!(space > 0.0, "{what}");
+        assert!(is_near(wide("   "), 3.0 * space, all), "{what}");
+        assert!(is_near(wide("  hey  "), wide("hey") + 4.0 * space, all));
+        // Of the longest line, however little of that is to be seen.
+        let line = wide("i             ");
+        assert!(line > wide("hey"), "{what}");
+        assert_eq!(wide("hey\ni             \n"), line, "{what}");
+        // ThorVG moves one in italics to the side, by as much as its first letter is wide.
+        if what.starts_with("italic") {
+            continue;
+        }
+
+        // And it is seen there: at the end of the first the other is as in one text.
+        let right = |scene: &mut Scene, id| {
+            let [x, _, w, _] = scene.bounds(id).unwrap().unwrap();
+            x + w
+        };
+        scene.set_align(text, [0.0; 2]).unwrap();
+        scene.set_align(next, [0.0; 2]).unwrap();
+        scene.set_text(text, b"hey ").unwrap();
+        scene.set_text(next, b"you").unwrap();
+        let at = scene.measure(text).unwrap()[0];
+        scene.set_position(next, [at, 0.0]).unwrap();
+        let after = right(&mut scene, next);
+        scene.set_text(text, b"hey you").unwrap();
+        assert!(is_near(after, right(&mut scene, text), all), "{what}");
+    }
+
+    let text = made(&mut scene, Scene::create_text);
+    assert_eq!(
+        scene.measure(text),
+        Ok([0.0, scene.measure(text).unwrap()[1]])
+    );
+    scene.set_text(text, b"hey you  ").unwrap();
+    // Where lines are broken it is the ink.
+    let whole = scene.measure(text).unwrap()[0];
+    scene.set_box(text, [whole + 9.0, 0.0], 2).unwrap();
+    let [_, _, ink, _] = scene.bounds(text).unwrap().unwrap();
+    assert_eq!(scene.measure(text).unwrap()[0], ink);
+    assert!(ink < whole);
+    scene.set_font(text, b"", 0.0).unwrap();
+    assert_eq!(scene.measure(text), Ok([0.0; 2]));
+}
+
+#[test]
+fn a_font_tells_where_lines_go() {
+    let _player = player();
+    let mut scene = Scene::new(assets()).unwrap();
+    for (font, size) in [("", 16.0), ("Public", 40.0), ("Public", 0.75)] {
+        let text = made(&mut scene, Scene::create_text);
+        // The bottom of it is on the baseline.
+        scene.set_text(text, b"H").unwrap();
+        scene.set_font(text, font.as_bytes(), size).unwrap();
+        let bottom = |scene: &mut Scene| {
+            let [_, y, _, h] = scene.bounds(text).unwrap().unwrap();
+            y + h
+        };
+        let is_near = |a: f32, b: f32| (a - b).abs() <= size * 0.002;
+
+        let [ascent, descent, height] = scene.metrics(text).unwrap();
+        assert!(
+            ascent > 0.6 * size && ascent < 1.5 * size,
+            "{font} {ascent}"
+        );
+        assert!(descent > 0.1 * size && descent < size, "{font} {descent}");
+        assert!(height >= ascent + descent - 0.01, "{font} {height}");
+        let high = scene.measure(text).unwrap()[1];
+        assert!(is_near(high, ascent + descent), "{font} {high}");
+        let found = bottom(&mut scene);
+        assert!(is_near(found, ascent), "{font} {found}, {ascent}");
+
+        scene.set_spacing(text, [1.0, 2.0]).unwrap();
+        assert_eq!(scene.metrics(text), Ok([ascent, descent, 2.0 * height]));
+        assert!(is_near(bottom(&mut scene), ascent), "{font}");
+        scene.set_text(text, b"H\nH\nH").unwrap();
+        assert!(is_near(bottom(&mut scene), ascent + 4.0 * height), "{font}");
+        // To ask changes nothing.
+        assert_eq!(scene.metrics(text), Ok([ascent, descent, 2.0 * height]));
+    }
+    let text = made(&mut scene, Scene::create_text);
+    scene.set_font(text, b"", 0.0).unwrap();
+    assert_eq!(scene.metrics(text), Ok([0.0; 3]));
+    let shape = made(&mut scene, |scene, id| scene.create(id, Kind::Shape));
+    assert!(scene.metrics(shape).is_err());
 }
 
 /// An animation of the container is as the player draws it, pictures and all.

@@ -129,9 +129,12 @@ impl Bridge {
             let id = std::ffi::CString::new(id).unwrap_or_default();
             assert!(inputs.add(&id, value, false), "{id:?} is one too many");
         }
-        let (assets, output) = (Assets::default(), crate::sound::Output::new(0.0));
+        let given = super::Given {
+            inputs,
+            ..super::Given::new(Assets::default())
+        };
         let size = [width, height];
-        let script = Script::load_on(wasm, size, assets, output, inputs, &PLAIN, size)?;
+        let script = Script::load_on(wasm, size, given, &PLAIN, size)?;
 
         Ok(Self {
             script,

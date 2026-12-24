@@ -273,6 +273,8 @@ pub(crate) struct Scene {
     hook: Option<AssetHook>,
     /// What texts are measured by. Null until one is.
     ruler: tvg::Tvg_Paint,
+    /// What is measured with it, for its memory.
+    edged: Vec<u8>,
     /// How often a gradient was made or changed.
     stamp: u32,
     /// Slots whose node ended.
@@ -373,6 +375,7 @@ impl Scene {
             assets,
             hook: None,
             ruler: std::ptr::null_mut(),
+            edged: Vec::new(),
             stamp: 0,
             free: Vec::new(),
             moved: Vec::new(),

@@ -81,10 +81,11 @@ use raw::dotlottie::script::{animation, effects, picture, scene, shape, text};
 pub use animation::Info;
 pub use picture::Filter;
 pub use raw::dotlottie::script::paint::{Gradient, Spread};
+pub use raw::dotlottie::script::system::{log, now, seed, Time};
 pub use raw::dotlottie::script::types::{Affine, Point, Rect, Rgba, Size};
 pub use scene::{Blend, Kind, Mask};
 pub use shape::{Cap, FillRule, Join};
-pub use text::Wrap;
+pub use text::{LineMetrics, Wrap};
 
 impl Point {
     pub const fn new(x: f32, y: f32) -> Self {
@@ -540,6 +541,10 @@ impl Text {
 
     pub fn measure(&self) -> Size {
         text::measure(&self.0.raw)
+    }
+
+    pub fn metrics(&self) -> LineMetrics {
+        text::metrics(&self.0.raw)
     }
 }
 

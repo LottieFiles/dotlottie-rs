@@ -89,6 +89,10 @@ typedef struct {
 } dl_event;
 typedef struct { bool is_some; dl_event event; } dl_maybe_event;
 typedef struct { float x, y, width, height; } dl_rect;
+/* How far a font reaches above and below the baseline, and from one line to the next. */
+typedef struct { float ascent, descent, line_height; } dl_line_metrics;
+/* The time of day: seconds since 1970 began in UTC, and how many more the user's clock has. */
+typedef struct { uint32_t seconds; float fraction; int32_t utc_offset; } dl_time;
 /* Which input it is. It is the same for as long as the script runs. */
 typedef uint32_t dl_input;
 typedef struct { bool is_some; dl_input input; } dl_maybe_input;
@@ -216,6 +220,7 @@ DL_IMPORT("text", "set-align") void dl_text_set_align(dl_node n, float x, float 
 DL_IMPORT("text", "set-box") void dl_text_set_box(dl_node n, float width, float height, dl_wrap wrap);
 DL_IMPORT("text", "line-count") uint32_t dl_text_line_count(dl_node n);
 DL_IMPORT("text", "measure") void dl_text_measure(dl_node n, dl_size *to);
+DL_IMPORT("text", "metrics") void dl_text_metrics(dl_node n, dl_line_metrics *to);
 
 /* picture */
 DL_IMPORT("picture", "load") bool dl_picture_load(dl_node n, const char *asset, uint32_t len);
@@ -270,6 +275,11 @@ DL_IMPORT("effects", "tint")
 void dl_effects_tint(dl_node n, dl_rgba black, dl_rgba white, float intensity);
 DL_IMPORT("effects", "tritone")
 void dl_effects_tritone(dl_node n, dl_rgba shadow, dl_rgba midtone, dl_rgba highlight, float blend);
+
+/* system. `dl_system_log("here", 4)` is a line for whoever builds the script. */
+DL_IMPORT("system", "log") void dl_system_log(const char *message, uint32_t len);
+DL_IMPORT("system", "now") void dl_system_now(dl_time *to);
+DL_IMPORT("system", "seed") uint32_t dl_system_seed(void);
 
 /* sounds and music */
 DL_IMPORT("audio", "[static]sound.load")

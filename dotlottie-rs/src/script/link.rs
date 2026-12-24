@@ -881,17 +881,18 @@ impl Body<'_> {
     /// is one that has it do so.
     ///
     /// Where that is comes last on the tape, at `end` of which the call was written:
-    /// see [`Self::record`] for why it is read there. The first of `args` is not it,
-    /// and is what `check_access` uses.
+    /// see [`Self::record`] for why it is read there.
     fn take_answer(&mut self, params: &[Param], args: &[(u8, u32)], end: u32) {
-        let to = args.get(1..).and_then(<[_]>::last);
-        let (Some(param), Some((_, to))) = (params.last(), to) else {
-            return;
-        };
-        let count = param.answers();
+        let count = params.last().map_or(0, |param| param.answers());
         if count == 0 {
             return;
         }
+        // Not in the first of `args`, as `check_access` uses that. After them and `end`
+        // the locals are free.
+        let to = &match args {
+            [_, .., (_, last)] => *last,
+            _ => self.local(I32, args.len() as u32 + 2),
+        };
         self.op(op::LOCAL_GET, end);
         self.access(op::I32_LOAD, 2, mailbox::TAPE + 4 * args.len() as u32);
         self.op(op::LOCAL_SET, *to);

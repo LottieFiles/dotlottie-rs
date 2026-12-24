@@ -647,6 +647,23 @@ impl DotLottiePlayerWasm {
         self.player.script_error().map(ToString::to_string)
     }
 
+    /// The next line that a script logged, for who builds it. Call this after each `tick`, and
+    /// after a script is loaded, until it answers `undefined`. The last 256 lines are kept, also
+    /// when the script failed or was unloaded.
+    #[cfg(feature = "script")]
+    pub fn poll_script_log(&mut self) -> Option<String> {
+        let line = self.player.poll_script_log()?;
+
+        Some(line.to_string_lossy().into_owned())
+    }
+
+    /// Has the scripts that are loaded from now on start their random numbers from `seed`, so
+    /// as to have the same run again. Without this it is another number for each.
+    #[cfg(feature = "script")]
+    pub fn set_script_seed(&mut self, seed: u32) {
+        self.player.set_script_seed(seed);
+    }
+
     // ── Render loop ───────────────────────────────────────────────────────────
 
     /// Advance the animation by `dt` milliseconds and render if the frame changed.

@@ -41,8 +41,8 @@ pub trait Work: Default + 'static {
     /// And what it is answered.
     type Answer: Message;
 
-    /// Answers a message. It may take as many frames as it likes, up to some two thousand
-    /// million instructions.
+    /// Answers a message. It may take as many frames as it likes, up to some seventy
+    /// thousand million instructions.
     fn message(&mut self, message: Self::Message) -> Self::Answer;
 }
 

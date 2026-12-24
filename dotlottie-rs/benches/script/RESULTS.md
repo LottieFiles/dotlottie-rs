@@ -28,6 +28,8 @@ has, measured here with `RUSTFLAGS="--cfg script_wamr"`.
 
 Those in bold miss. 25 ns on web is for now.
 
+The endless loop and paths are from before a frame could do more: see "The limit of a frame".
+
 - On WAMR a `set-position` takes **24.5 ns** and misses, a whole frame of 2,000 nodes
   1.16x that of native Rust, SIMD math is 3.5x as fast as scalar, and an endless loop
   is stopped after 52 ms.
@@ -261,7 +263,8 @@ on ThorVG, with neither.
   the children for each one it removes.
 - A script that does not return is stopped by a count of what it did, not by a
   clock. So it holds the frame longer where scripts are interpreted, and longer
-  still on a phone. As it loads it may do eight times as much as in a frame.
+  still on a phone. How long is under "The limit of a frame". As it loads it may do as much
+  as in a frame.
 - Nothing stops a script that is made to take long to load. On WAMR one of 1 MB
   took 2.5 s, and one of 3 MB 8 s before it was refused.
 - ThorVG makes each node and each path an allocation of its own, wherever the system
@@ -515,6 +518,122 @@ Interpreted: both by a patched WAMR, two to four runs.
   do not get it. It may matter on iOS, where a script may be run by a thread of high priority.
 - What the player answers a script is two numbers in registers again. As a larger value it
   made `rect` 5% slower for every script.
+
+## Large examples, against native code
+
+`make bench-demos`, 2026-12-24, wasmtime. Each is run twice in turn, frame by frame: as a
+script in a player, and as the same Rust source compiled for the machine, which calls ThorVG
+itself. 1280 x 720, middle of 120 frames after as many, in milliseconds. "Computes" is the code
+of the script, "calls" all that the player does for what it asks, and "draws" is ThorVG.
+
+On one thread, where only the code differs:
+
+|                      | Script | Native | Times | Computes | Natively | Calls | Draws |
+| -------------------- | ------ | ------ | ----- | -------- | -------- | ----- | ----- |
+| marbles, 640 x 360   | 69.3   | 51.0   | 1.36  | 62.8     | 44.6     | 0.03  | 6.4   |
+| marbles, 1280 x 720  | 221.9  | 156.3  | 1.42  | 221.2    | 155.5    | 0.12  | 0.8   |
+| ink, 480 x 270       | 15.3   | 11.0   | 1.39  | 9.3      | 5.1      | 0.02  | 6.0   |
+| ink, 1280 x 720      | 50.7   | 29.4   | 1.72  | 49.7     | 28.6     | 0.12  | 0.8   |
+| particles, 262,144   | 7.8    | 4.1    | 1.92  | 7.0      | 3.3      | 0.11  | 0.8   |
+| particles, 2,097,152 | 22.9   | 12.4   | 1.84  | 22.0     | 11.6     | 0.11  | 0.8   |
+| glide, 640 x 360     | 22.0   | 14.4   | 1.53  | 14.7     | 7.4      | 0.04  | 7.4   |
+| glide, 1280 x 720    | 40.8   | 21.0   | 1.94  | 39.2     | 19.6     | 0.12  | 1.6   |
+
+On eight, as an app has them. The effects draw shapes, and compute next to nothing:
+
+|                      | Script | Native | Times | Computes | Natively | Calls  | Draws |
+| -------------------- | ------ | ------ | ----- | -------- | -------- | ------ | ----- |
+| marbles, 640 x 360   | 17.9   | 14.5   | 1.24  | 11.5     | 8.1      | 0.03   | 6.4   |
+| marbles, 1280 x 720  | 39.7   | 28.0   | 1.42  | 39.1     | 27.1     | 0.14   | 0.5   |
+| ink, 480 x 270       | 8.1    | 8.2    | 0.99  | 2.1      | 2.3      | 0.02   | 6.0   |
+| ink, 1280 x 720      | 9.9    | 7.1    | 1.40  | 9.0      | 6.3      | 0.13   | 0.8   |
+| particles, 262,144   | 2.7    | 2.0    | 1.32  | 1.8      | 1.2      | 0.13   | 0.8   |
+| particles, 2,097,152 | 5.7    | 3.6    | 1.56  | 4.7      | 2.9      | 0.13   | 0.8   |
+| glide, 640 x 360     | 10.3   | 8.5    | 1.21  | 2.8      | 1.5      | 0.04   | 7.4   |
+| glide, 1280 x 720    | 8.2    | 4.7    | 1.77  | 6.3      | 3.3      | 0.13   | 1.7   |
+| fire                 | 6.4    | 6.3    | 1.02  | 0.23     | 0.08     | < 0.01 | 6.2   |
+| explosion            | 6.2    | 6.3    | 0.99  | 0.02     | 0.01     | < 0.01 | 6.2   |
+| light                | 6.7    | 6.4    | 1.05  | 0.01     | 0.01     | < 0.01 | 6.7   |
+
+Where there is time to win, the most first:
+
+- **ThorVG takes some 6 ms to stretch a picture over the stage**, and 0.8 ms where a pixel of it
+  is one of the stage. That is as much without a script. `glide` is done sooner at 1280 x 720
+  than at 640 x 360 for it. Not tried: to stretch it on every core, or with SIMD.
+- **The code that wasmtime makes** is what scripts are slower by. Of what `marbles`, `ink`,
+  `particles` and `glide` compute on one thread:
+  - 9, 14 to 17, 10 to 20 and 1 to 6% is comparing each address with the end of the memory. It
+    is there as the player installs no handler of signals, which might be in the way of an app's
+    crash reporter. With one the hardware does it.
+  - 3, 3, 5 to 7 and up to 2% is the counter that stops a script without an end.
+  - The rest, 1.2 to 1.8 times as long as natively, is that Cranelift makes slower code than
+    LLVM does.
+- **Calls are next to nothing**: up to 0.14 ms, nearly all of it the copy of 3.7 MB of pixels
+  from the script's memory. 10 KB of paths take less than 0.05 ms.
+
+What to know about these numbers:
+
+- The Mac was in Low Power Mode, and other programs ran.
+- Native code has threads of the benchmark's own for its jobs, which wait as those of scripts
+  do but are not the same. Its vectors are those of the ARM.
+- Sounds are made on both sides and played on neither.
+- All draw the same but for up to 1.5% of the pixels of `ink` and 0.3% of `glide`, which differ
+  by more than 8 of 255: their sines are not the same to the last bit.
+
+### In browsers
+
+`run.mjs --demos`: the whole frame in milliseconds, middle of 60 after as many. With threads is
+on a page that is cross-origin isolated.
+
+|                      | Chromium 153 | 1 thread | Firefox 155 | 1 thread | WebKit 26.6 | 1 thread |
+| -------------------- | ------------ | -------- | ----------- | -------- | ----------- | -------- |
+| marbles, 640 x 360   | 19.3         | 65.7     | 22.3        | 73.0     | 19.0        | 69.0     |
+| marbles, 1280 x 720  | 36.7         | 198.9    | 42.0        | 221.0    | 39.4        | 215.0    |
+| ink, 480 x 270       | 11.0         | 16.7     | 13.0        | 19.0     | 12.3        | 14.0     |
+| ink, 1280 x 720      | 11.0         | 45.5     | 12.2        | 47.0     | 11.6        | 38.0     |
+| particles, 262,144   | 5.0          | 9.0      | 5.5         | 10.0     | 5.2         | 9.0      |
+| particles, 2,097,152 | 8.0          | 22.6     | 8.4         | 25.0     | 8.1         | 21.0     |
+| glide, 640 x 360     | 12.1         | 21.2     | 14.0        | 24.0     | 10.9        | 19.0     |
+| glide, 1280 x 720    | 9.4          | 34.6     | 10.4        | 38.0     | 8.7         | 32.0     |
+
+- Threads make the whole frame up to 5 times as fast, and what the script computes up to 6 times.
+  On a page that is not isolated, of 60 frames a second there is only time for `particles`, up to
+  a million, and about for the smallest `ink`.
+- On one thread Chromium takes 43 ms for what `ink` computes at 1280 x 720 and 31 for `glide`,
+  where wasmtime takes 50 and 39. So there is that much for wasmtime to win.
+
+### Against the originals
+
+`marbles`, `ink`, `particles` and `glide` are demos of engine-plugins. Compiled for a script
+they draw the same pixels as there, byte for byte, in all of 300 to 1,000 frames each, played by
+themselves and with a mouse, and compute them in the same time (within 1%, V8, one thread, no
+player). What differs:
+
+- Their sounds are made once by a worker, and not on an audio thread as they are played: none
+  moves from left to right. The chords of `particles` open with speed by mixing two sounds, and
+  the wind of `glide` by being played faster.
+- The words are in the font of the player, over the picture, and say "script" for "plugin".
+- `glide` makes its land over 185 frames and not before the first, which froze it for 0.7 s.
+- `particles` has the outlines of its letters with it, of Cantarell (SIL OFL 1.1).
+
+### The limit of a frame
+
+A frame had 134 million instructions, and all four went over that at some size. It was to be
+some 40 ms, but that was measured with an empty loop: code that computes does eight times as
+many in that time. Now one from the counter pays for 32 instructions, rounded up for each loop,
+and a frame has 2^28 of them, up to eight thousand million instructions. `marbles` at 1280 x 720
+spends 58% of it. The price is that a script without an end holds a frame for longer:
+
+|                    | wasmtime | WAMR   | Chromium | Firefox | WebKit |
+| ------------------ | -------- | ------ | -------- | ------- | ------ |
+| `runaway/endless`  | 718 ms   | 945 ms | 228 ms   | 737 ms  | 260 ms |
+| before             | 40 ms    | 52 ms  | 13 ms    | 41 ms   | 36 ms  |
+| `runaway/flood`    | 77 ms    | 77 ms  | 110 ms   | 400 ms  | 112 ms |
+| before             | 39 ms    | 39 ms  | 56 ms    | 63 ms   | 56 ms  |
+
+It does so once, and is stopped then. One that computes much each time round holds it for longer,
+up to a few seconds. Growing memory and asking the player are paid for as they were, so a frame
+can do no more of those than before.
 
 ## Workers
 

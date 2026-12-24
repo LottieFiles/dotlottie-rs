@@ -42,7 +42,8 @@
 /// # The .lottie
 ///
 /// A ZIP with `manifest.json`, scripts in `w/`, animations in `a/`, images in `i/`, fonts in
-/// `f/` and sounds in `u/`. The example is `w/ring.wasm`, with this manifest:
+/// `f/` and sounds in `u/`. They may be stored or deflated. The example is `w/ring.wasm`, with
+/// this manifest:
 ///
 /// ```json
 /// {
@@ -55,8 +56,10 @@
 /// ```
 ///
 /// `width` and `height` are the stage. An input has an `id` and a `type`, which is a kind of
-/// `inputs`, and may have a `value` to start with. It may be `readonly`, if only the script
-/// sets it. A `choice` has `options`, each with a `value` and a `name`.
+/// `inputs`, and may have a `value` to start with. Without one it is 0, false, opaque black, the
+/// first option, or empty. A color is written `"#RRGGBB"` or `"#RRGGBBAA"`, and `numbers` are a
+/// list. An input may be `readonly`, if only the script sets it. A `choice` has `options`, each
+/// with a `value` and a `name`.
 ///
 /// # The module
 ///
@@ -67,6 +70,9 @@
 ///   `inputs.numbers` or workers. Binding generators add it.
 /// - It imports only what is in this file. There is no WASI, and one unknown import has the
 ///   script refused. Leave out imports that are not used.
+/// - Imports are named as `wasm-tools component embed --world script --dummy-names legacy
+///   script.wit -t` prints them, such as `[method]node.add` in `dotlottie:script/scene@0.1.0`.
+///   Values are passed as in the Component Model's canonical ABI. Binding generators do both.
 /// - It has one memory. SIMD and bulk memory are allowed. Threads, relaxed SIMD, tail calls,
 ///   exceptions and garbage collection are not. A device without SIMD refuses a module that has
 ///   it.
@@ -276,6 +282,8 @@ interface text {
   use scene.{node};
   use paint.{gradient};
 
+  /// `ellipsis` cuts the text between two letters where the width of the box ends, and puts
+  /// three dots there.
   enum wrap { none, character, word, smart, ellipsis }
 
   /// Up to 65,536 bytes.
@@ -283,6 +291,11 @@ interface text {
   /// A font by its name in the .lottie, with or without .ttf or .otf, or one that the app
   /// loaded. If there is none, or the name is empty, it is the font built into the player.
   /// That one and a size of 16 to start with.
+  ///
+  /// The built-in font has only the 95 printable characters of ASCII. For any other, put a font
+  /// that has them in `f/` of the .lottie: a letter that the font lacks is a gap. Letters are
+  /// placed one by one from left to right, so writing that joins them or goes from right to
+  /// left, such as Arabic, is not drawn right with any font.
   set-font: func(n: borrow<node>, name: string, size: f32);
   /// Black to start with.
   fill: func(n: borrow<node>, color: rgba);
@@ -374,7 +387,8 @@ interface animation {
   set-speed: func(n: borrow<node>, speed: f32);
   /// False to start with.
   set-looping: func(n: borrow<node>, looping: bool);
-  /// The frames that it plays, from `begin` to `end`. Those it does not have are left out.
+  /// The frames that it plays, from `begin` to `end`. Those it does not have are left out. If
+  /// it is at a frame outside of them, it goes to the nearest end at once.
   set-segment: func(n: borrow<node>, begin: f32, end: f32);
   /// Whether it played to its end, and was not played or set to a frame since. One that
   /// loops is never complete.
@@ -516,6 +530,9 @@ interface device {
     /// - 8 key-up
     /// - 9 text: a character was typed
     /// - 10 blur: the app lost the focus, and nothing is held any more
+    ///
+    /// While a button or a finger is down, its moves and its pointer-up also arrive from
+    /// outside the canvas.
     kind: u8,
     modifiers: modifiers,
     /// 0 is the mouse. A finger is 1 to 16, the same until it is lifted.
@@ -552,6 +569,9 @@ interface device {
 /// What the app sets is there from the next `update` on, and what it set before the script
 /// started is there in `init`. What the script sets it can read at once, and the app is told
 /// once the `init` or `update` is over. Setting an input to what it already is tells nobody.
+///
+/// Numbers that the app sets are always finite, but can be of any size, and a `choice` can be
+/// one that is not in `options`.
 interface inputs {
   use types.{rgba};
 

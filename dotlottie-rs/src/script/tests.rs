@@ -231,6 +231,31 @@ fn a_script_that_does_not_return_is_stopped() {
     assert!(run(recursion, "(call $f) (i32.const 0)").is_err());
 }
 
+/// What takes longer than an instruction is paid for as that, however many of those are free.
+#[test]
+fn what_is_dear_is_done_only_so_often_in_a_frame() {
+    const AT: u32 = 60_000;
+    let _player = player();
+    for (dear, most) in [
+        ("(drop (memory.grow (i32.const 0)))", 300_000),
+        (
+            "(memory.fill (i32.const 0) (i32.const 0) (i32.const 32768))",
+            70_000,
+        ),
+        ("(call $many)", 45_000),
+    ] {
+        let more = format!("(func $many {})", "(local i64)".repeat(50_000));
+        let body = format!(
+            "(loop $l {dear} (i32.store (i32.const {AT}) (i32.add (i32.load (i32.const {AT})) (i32.const 1))) (br $l)) (i32.const 0)"
+        );
+        let mut script =
+            Script::load(&script("", &more, &body), [1.0, 1.0], Assets::default()).unwrap();
+        assert_eq!(script.update(0.0), Err(ScriptError::OutOfFuel), "{dear}");
+        let times = script.vm.read(AT);
+        assert!(times > 1_000 && times < most, "{dear}: {times}");
+    }
+}
+
 /// As one that computes every pixel does.
 #[test]
 fn a_frame_has_room_for_a_thousand_million_instructions() {

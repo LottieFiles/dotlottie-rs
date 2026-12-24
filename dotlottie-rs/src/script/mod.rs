@@ -46,7 +46,8 @@ use runtime::Vm;
 /// What a script may spend as it starts: about an eighth as many as it runs instructions.
 const START_FUEL: i32 = 1 << 30;
 /// And in a frame, with all of its jobs. It is there to stop a script that would not end, and
-/// not to hold one to its time: one that computes every pixel spends up to half of it.
+/// not to hold one to its time: one that computes every pixel spends up to half of it. An
+/// empty loop without an end is stopped in some 0.3 s, one that computes in seconds.
 const FRAME_FUEL: i32 = 1 << 30;
 
 /// And in a worker, for a message: as many as can be counted.

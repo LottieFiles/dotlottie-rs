@@ -122,15 +122,17 @@ const MAX_CHARGE: u32 = 256;
 const BYTES_PAID: u32 = 2;
 /// Bytes a charge's amount has in the code: those of any `i32`.
 const CHARGE_LEN: usize = 5;
-/// What a call is charged over the instruction it is.
+/// What a call is charged over the instruction it is, in instructions.
 const CALL_CHARGE: u32 = 8;
-/// And one that is done at once: leaving the script takes that long. It is less than
-/// [`MAX_CHARGE`], so as not to need one of its own.
-const ASK_CHARGE: u32 = 192;
+/// What one that is done at once takes from the counter, as leaving the script takes its
+/// time. This and what follows is not in instructions, of which one pays for many.
+const ASK_CHARGE: u32 = 1536;
 /// And one that is read from the mailbox: about what it is made of.
-const PEEK_CHARGE: u32 = 24;
+const PEEK_CHARGE: u32 = 192;
 /// And growing memory, even by nothing: a browser makes it anew.
-const GROW_CHARGE: u32 = 512;
+const GROW_CHARGE: u32 = 4096;
+/// How many locals are paid for with one: each is set to 0 as its function is entered.
+const LOCALS_PAID: u32 = 2;
 /// How many bytes of code a byte of the script's may become.
 const MAX_GROWTH: usize = 16;
 
@@ -323,7 +325,10 @@ enum Len {
 struct Charge {
     /// Where in the code the amount goes, once it is known.
     at: usize,
+    /// How many instructions it pays for.
     count: u32,
+    /// What it takes for what costs more than they do.
+    more: u32,
 }
 
 /// A function as it is written anew.
@@ -452,20 +457,31 @@ impl Body<'_> {
         if let Some(block) = self.blocks.last_mut() {
             *block = self.charges.len();
         }
-        self.charges.push(Charge { at, count: 0 });
+        self.charges.push(Charge {
+            at,
+            count: 0,
+            more: 0,
+        });
     }
 
-    /// Has the open block's charge pay for `count` more.
+    /// Has the open block's charge pay for `count` more instructions.
     fn pay(&mut self, count: u32) {
         if let Some(&charge) = self.blocks.last() {
             self.charges[charge].count += count;
         }
     }
 
+    /// Has it take `more` from the counter.
+    fn pay_over(&mut self, more: u32) {
+        if let Some(&charge) = self.blocks.last() {
+            self.charges[charge].more += more;
+        }
+    }
+
     /// Writes how much each charge is.
     fn settle(&mut self) {
         for charge in &self.charges {
-            let count = charge.count.div_ceil(INSTRUCTIONS_PAID);
+            let count = charge.count.div_ceil(INSTRUCTIONS_PAID) + charge.more;
             for (nth, byte) in self.code[charge.at..][..CHARGE_LEN].iter_mut().enumerate() {
                 let more = u8::from(nth + 1 < CHARGE_LEN) << 7;
                 *byte = (count >> (7 * nth)) as u8 & 0x7f | more;
@@ -508,7 +524,7 @@ impl Body<'_> {
             let len = self.local(I32, 1);
             self.op(op::LOCAL_TEE, len);
             self.op(op::LOCAL_GET, len);
-            self.constant(4);
+            self.constant(BYTES_PAID.ilog2());
             self.emit(&[op::I32_SHR_U]);
             self.burn();
         }
@@ -535,8 +551,8 @@ impl Body<'_> {
         match function.how {
             How::Same => return,
             How::Root => return self.constant(ROOT),
-            How::Ask | How::Copy | How::Take => self.pay(ASK_CHARGE),
-            How::Peek => self.pay(PEEK_CHARGE),
+            How::Ask | How::Copy | How::Take => self.pay_over(ASK_CHARGE),
+            How::Peek => self.pay_over(PEEK_CHARGE),
             How::Tape | How::New | How::Get | How::Changed | How::Set => {}
         }
         // The first local of numbers is what `burn` and `move_address` use.
@@ -994,7 +1010,7 @@ impl Body<'_> {
             op::MEMORY_GROW => {
                 let before = self.local(I32, 0);
                 self.charge();
-                self.pay(GROW_CHARGE);
+                self.pay_over(GROW_CHARGE);
                 if self.module.has_jobs {
                     self.refuse_in_jobs();
                 }
@@ -1325,7 +1341,7 @@ fn code(
         };
         body.charge();
         // Every local is set to 0 as the function is entered.
-        body.pay(locals / 4);
+        body.pay_over(locals / LOCALS_PAID);
         while !function.0.is_empty() {
             if body.blocks.is_empty() {
                 return refused("code after a function's end");

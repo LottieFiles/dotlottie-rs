@@ -236,7 +236,7 @@ contract! {
         PictureLoad Ask "load"(I32, Bytes) -> I32;
         PictureSetPixels Tape "set-pixels"(I32, I32, I32, Bytes);
         PictureSetSize Tape "set-size"(I32, F32, F32);
-        PictureNaturalSize Ask "natural-size"(I32, ToTwo);
+        PictureNaturalSize Ask "natural-size"(I32, ToThree);
         PictureSetFilter Tape "set-filter"(I32, I32);
     }
     "animation" {

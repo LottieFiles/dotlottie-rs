@@ -50,6 +50,7 @@ typedef uint32_t dl_playback;
 
 typedef struct { float width, height; } dl_size;
 typedef struct { bool is_some; float x, y, width, height; } dl_maybe_rect;
+typedef struct { bool is_some; float width, height; } dl_maybe_size;
 typedef struct { bool is_some; float frames, seconds, width, height; } dl_maybe_info;
 typedef struct { bool is_some; float begin, end; } dl_maybe_frames;
 /* Which slot of an animation it is, the same for each node that shows that. */
@@ -236,7 +237,7 @@ DL_IMPORT("picture", "load") bool dl_picture_load(dl_node n, const char *asset, 
 DL_IMPORT("picture", "set-pixels")
 void dl_picture_set_pixels(dl_node n, uint32_t width, uint32_t height, const uint8_t *rgba, uint32_t len);
 DL_IMPORT("picture", "set-size") void dl_picture_set_size(dl_node n, float width, float height);
-DL_IMPORT("picture", "natural-size") void dl_picture_natural_size(dl_node n, dl_size *to);
+DL_IMPORT("picture", "natural-size") void dl_picture_natural_size(dl_node n, dl_maybe_size *to);
 DL_IMPORT("picture", "set-filter") void dl_picture_set_filter(dl_node n, dl_filter filter);
 
 /* animation */

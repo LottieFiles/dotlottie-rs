@@ -330,10 +330,11 @@ impl Scene {
         Ok(())
     }
 
-    /// How large the picture is of itself, or nothing if there is none.
-    pub(crate) fn natural_size(&self, id: u32) -> Result<[f32; 2], Refused> {
+    /// How large the picture is of itself, if there is one.
+    pub(crate) fn natural_size(&self, id: u32) -> Result<Option<[f32; 2]>, Refused> {
         let (_, index) = self.picture(id)?;
-        Ok(self.pictures[index].natural)
+        let picture = &self.pictures[index];
+        Ok((!picture.paint.is_null()).then_some(picture.natural))
     }
 
     pub(crate) fn set_filter(&mut self, id: u32, filter: u32) -> Result<(), Refused> {

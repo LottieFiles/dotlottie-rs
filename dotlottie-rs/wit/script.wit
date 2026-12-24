@@ -344,8 +344,8 @@ interface picture {
   /// Stretches this picture, and any that the node shows later. Until this is called, each is
   /// of its natural size.
   set-size: func(n: borrow<node>, size: size);
-  /// The size of the image itself, in pixels. 0 by 0 if there is none.
-  natural-size: func(n: borrow<node>) -> size;
+  /// The size of the image itself, in pixels. None if the node has no image yet.
+  natural-size: func(n: borrow<node>) -> option<size>;
   /// How it looks when it is enlarged. `smooth` to start with.
   set-filter: func(n: borrow<node>, filter: filter);
 }

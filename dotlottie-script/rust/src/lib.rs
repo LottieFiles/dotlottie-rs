@@ -571,7 +571,8 @@ impl Picture {
         self
     }
 
-    pub fn natural_size(&self) -> Size {
+    /// None if it has no image yet.
+    pub fn natural_size(&self) -> Option<Size> {
         picture::natural_size(&self.0.raw)
     }
 

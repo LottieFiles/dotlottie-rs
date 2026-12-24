@@ -736,7 +736,11 @@ impl Host {
                 let pixels = memory.read(d, e, first).ok_or(OUTSIDE)?;
                 self.scene.set_pixels(a, [b, c], pixels)?;
             }
-            Call::PictureNaturalSize => answer.words = Some(sized(self.scene.natural_size(a)?)),
+            Call::PictureNaturalSize => {
+                let size = self.scene.natural_size(a)?;
+                let [w, h] = size.unwrap_or_default().map(f32::to_bits);
+                answer.words = Some([size.is_some().into(), w, h, 0, 0]);
+            }
             Call::AnimationLoad => {
                 let name = memory.read(b, named(c)?, first).ok_or(OUTSIDE)?;
                 let info = self.scene.load_animation(a, name)?;

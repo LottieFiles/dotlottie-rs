@@ -199,8 +199,8 @@ impl Other {
             Self::Pixels => picture::set_pixels(node, 8, 8, &[(w * 20.0) as u8; 256]),
             Self::Size => picture::set_size(node, size(w, w)),
             Self::NaturalSize => {
-                let size = picture::natural_size(node);
-                node.set_pivot(point(size.width, w));
+                let wide = picture::natural_size(node).map_or(0.0, |size| size.width);
+                node.set_pivot(point(wide, w));
             }
             Self::Filtering => {
                 let filter = if is_odd {

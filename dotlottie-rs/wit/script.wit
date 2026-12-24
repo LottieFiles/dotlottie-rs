@@ -389,9 +389,9 @@ interface animation {
 /// What is set is for this node only, and is seen from this frame on. A copy of the node has it
 /// too, and loading an animation starts without any.
 ///
-/// Changing slots has the player make the animation of the node anew, which takes up to twice as
-/// long as it does to show another frame of it. That is the same for one slot as for all of them.
-/// To set a slot to what it is costs next to nothing.
+/// Changing slots has the player make the animation of the node anew, which takes about as long
+/// as it does to show another frame of it. That is the same for one slot as for all of them. To
+/// set a slot to what it is costs next to nothing.
 interface slots {
   use types.{rgba, point};
   use scene.{node};

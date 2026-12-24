@@ -430,7 +430,7 @@ scroll by what is done on the canvas.
   and one on the web. `measure` and `line-count` lay the text out, which takes three more.
 - Reading an input costs what reading a variable does, but for a text or a list. A chart of
   10,000 points is one input that is a list, and not 10,000 numbers.
-- Filling the slots of an animation takes up to twice as long as showing another of its frames,
+- Filling the slots of an animation takes about as long as showing another of its frames,
   whether that is one slot or fifty. To set one to what it is costs next to nothing.
 - Make nodes in `init` and hide those that are not needed, rather than make and drop them
   each frame.

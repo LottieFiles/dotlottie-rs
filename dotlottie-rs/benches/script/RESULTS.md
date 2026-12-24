@@ -154,6 +154,9 @@ each given something else every frame.
 - `set-pixels` is ThorVG looking through all the pictures there are: see its own bugs.
 - An animation that plays costs what ThorVG takes to bring its (small) Lottie to a frame,
   whether the script or the time that goes by moves it.
+- Since scripts can fill slots, `looping`, `speed`, `play-pause` and `segment` read 8 to 12%
+  slower on wasmtime, in both of two runs, on a computer that was busy with other work. That is
+  1 to 2 ns a node. The others that were repeated are as they were. The table is from before.
 
 These ask, so what is on the tape is done first, and the script waits for the answer:
 
@@ -795,22 +798,23 @@ Microseconds a frame, with what the app does before it and hears after it:
 
 ## Slots
 
-Microseconds a frame, at 512 x 512 on the CPU, for the slots that an app sets on the player, as
-those tell ThorVG the same. Each is the median. The balls are `bouncy_ball.json` so many times
-in one animation, each with a slot of its own.
+Microseconds a frame of a script that shows an animation, at 512 x 512 on the CPU, on wasmtime.
+Each is the median of 250 frames, and of three runs. The balls are `bouncy_ball.json` so many
+times in one animation, each with a slot of its own.
 
-| Animation         | Another frame | One color, the same frame | Another frame and one color | And 10 colors | And 50 |
-| ----------------- | ------------- | ------------------------- | --------------------------- | ------------- | ------ |
-| `test.json`       | 51.8          | 57.5                      | 62.1                        |               |        |
-| One ball          | 32.3          | 35.7                      | 38.9                        |               |        |
-| 50, of 171 KB     | 604           | 924                       | 965                         | 964           | 972    |
-| 300, of 1,032 KB  | 3,530         | 5,799                     | 6,024                       | 5,995         | 5,968  |
+| Balls             | Another frame | One color, the same frame | Another frame and one color | And 50 colors | The same color |
+| ----------------- | ------------- | ------------------------- | --------------------------- | ------------- | -------------- |
+| 1, of 3 KB        | 30.8          | 29.8                      | 32.0                        |               | 0.5            |
+| 50, of 171 KB     | 603           | 582                       | 605                         | 661           | 0.5            |
+| 300, of 1,032 KB  | 3,553         | 3,451                     | 3,505                       | 3,550         | 0.5            |
 
 - ThorVG makes all of an animation anew for a slot, so what it takes is by how large the
-  animation is, and not by how many slots are filled. So the player tells it of them once a
-  frame, before the frame itself, however often a script set any.
+  animation is, and not by how many slots are filled. So it is told of them once a frame, right
+  before the frame itself, and makes it once for both.
 - A slot that is set to what it is, and a node that is not to be seen, take nothing.
-- It keeps an image for each slot that has one, and reads it each time that is filled.
+- An app that sets one color on the player (`set_color_slot`) waits 5,799 for the last of these,
+  and not 3,451. Why was not looked into.
+- ThorVG keeps an image for each slot that has one, and reads it each time that is filled.
 
 ## Sound
 

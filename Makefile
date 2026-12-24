@@ -1,6 +1,6 @@
 BINDINGS_DIR ?= dotlottie-rs/build
 
-.PHONY: all help list-platforms setup clean test test-script bench-script script-examples clippy fmt native native-opengl native-webgpu native-clean
+.PHONY: all help list-platforms setup clean test test-script bench-script bench-demos script-examples clippy fmt native native-opengl native-webgpu native-clean
 
 # Must come before the includes so that it is the default target.
 all: help
@@ -132,11 +132,15 @@ test-script:
 bench-script:
 	cargo bench --manifest-path dotlottie-rs/Cargo.toml --features script-bench --bench script
 
+# Whole frames of the large examples. OPTIONS as in benches/demos.rs, such as --threads=1.
+bench-demos: script-examples
+	SCRIPT_GUESTS=$(CURDIR)/release/script-examples cargo bench --manifest-path dotlottie-rs/Cargo.toml --features script-bench --bench demos -- $(OPTIONS)
+
 # The scripts of dotlottie-script/, each in Rust or C.
 script-examples:
 	RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --release --examples --target wasm32-unknown-unknown --manifest-path dotlottie-script/rust/Cargo.toml --target-dir dotlottie-script/target
 	@mkdir -p release/script-examples
-	@for name in fire explosion light lava fractal paint chimes chart; do \
+	@for name in fire explosion light lava fractal paint chimes chart marbles ink particles glide; do \
 		cp dotlottie-script/target/wasm32-unknown-unknown/release/examples/$$name.wasm release/script-examples/; \
 	done
 	$(WASM_CC) --target=wasm32 -O3 -msimd128 -mbulk-memory -nostdlib -Wl,--no-entry -Wl,--strip-all -o release/script-examples/snow.wasm dotlottie-script/c/examples/snow.c

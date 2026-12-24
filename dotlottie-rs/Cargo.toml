@@ -146,6 +146,11 @@ name = "script"
 harness = false
 required-features = ["script-bench"]
 
+[[bench]]
+name = "demos"
+harness = false
+required-features = ["script-bench"]
+
 [[test]]
 name = "script"
 required-features = ["script-bench"]

@@ -203,6 +203,18 @@ impl Bridge {
         }
     }
 
+    /// Hands it an event, for its next frame.
+    pub fn push(&mut self, event: &InputEvent) {
+        self.script.push(event);
+    }
+
+    /// What the last frame took of what one may spend: about an eighth as many as it ran
+    /// instructions, on all threads together.
+    #[cfg(not(script_jsc))]
+    pub fn spent(&mut self) -> u32 {
+        super::FRAME_FUEL.abs_diff(self.script.vm.left())
+    }
+
     /// What came from the script since this was last asked.
     pub fn take_counts(&mut self) -> Counts {
         self.script.take_counts()
@@ -335,7 +347,7 @@ impl Drop for Native {
 mod web {
     use wasm_bindgen::prelude::*;
 
-    use super::{Bridge, Counts, Native};
+    use super::{Bridge, Counts, InputEvent, Native};
 
     #[wasm_bindgen]
     pub struct ScriptBridge(Bridge);
@@ -383,6 +395,21 @@ mod web {
                 self.0.move_pointer(events);
                 self.0.update(0.01)?;
             }
+            Ok(())
+        }
+
+        /// Presses a key, for the next frame.
+        pub fn press(&mut self, code: u32) {
+            self.0.push(&InputEvent {
+                kind: 7,
+                code,
+                ..InputEvent::default()
+            });
+        }
+
+        /// One frame.
+        pub fn frame(&mut self, delta: f32) -> Result<(), JsError> {
+            self.0.update(delta)?;
             Ok(())
         }
 

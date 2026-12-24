@@ -42,6 +42,26 @@ crate-type = ["cdylib"]
 name = "chart"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "marbles"
+path = "examples/marbles/lib.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "ink"
+path = "examples/ink/lib.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "particles"
+path = "examples/particles/lib.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "glide"
+path = "examples/glide/lib.rs"
+crate-type = ["cdylib"]
+
 [profile.release]
 codegen-units = 1
 lto = true

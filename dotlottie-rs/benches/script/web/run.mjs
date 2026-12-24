@@ -2,6 +2,7 @@
 //
 //   make wasm-script-bench script-examples
 //   node dotlottie-rs/benches/script/web/run.mjs [--check] [chromium firefox webkit]
+//   node dotlottie-rs/benches/script/web/run.mjs --demos [chromium firefox webkit]
 //
 // Needs Playwright: installed here, or PLAYWRIGHT=<folder that has it>.
 
@@ -33,6 +34,16 @@ const guest = (name, flags, built = "script_guest", more = []) => {
   );
   return readFile(join(target, "wasm32-unknown-unknown/release", `${built}.wasm`));
 };
+const isDemos = process.argv.includes("--demos");
+/** Each, the frames until there is something to press a key for, and what each key computes. */
+const demos = [
+  ["marbles", 0, ["640 x 360", "960 x 540", "1280 x 720"]],
+  ["ink", 0, ["480 x 270", "960 x 540", "1280 x 720"]],
+  ["particles", 0, ["262,144", "1,048,576", "2,097,152"]],
+  ["glide", 186, ["640 x 360", "960 x 540", "1280 x 720"]],
+];
+/** The keys 1, 2 and 3. */
+const keys = [30, 31, 32];
 const effects = ["fire", "explosion", "light", "snow", "lava"];
 const wiring = resolve(crate, "../dotlottie-script/web/input.js");
 const examples = resolve(crate, "../release/script-examples");
@@ -67,7 +78,7 @@ const files = {
   "/fractal.wasm": await readFile(join(examples, "fractal.wasm")),
   "/threads.js": await readFile(join(crate, "src/script/runtime/threads.js")),
 };
-for (const name of effects) files[`/${name}.wasm`] = await readFile(join(examples, `${name}.wasm`));
+for (const name of [...effects, ...demos.map(([name]) => name)]) files[`/${name}.wasm`] = await readFile(join(examples, `${name}.wasm`));
 const types = { js: "text/javascript", wasm: "application/wasm", json: "application/json" };
 const serve = async (headers) => {
   const server = createServer((request, response) => {
@@ -147,12 +158,38 @@ const checkInput = async (page) => {
   return failed;
 };
 
+/** What frames of the demos take, each in a page of its own, with threads and without. */
+const measureDemos = async (browser) => {
+  const cell = (value) => (typeof value === "number" ? value.toFixed(2) : value).padStart(9);
+  const heads = ["alone", "95%", "drawn", "95%", "1 thread", "95%", "drawn", "95%"];
+  console.log(`${"milliseconds a frame".padEnd(24)}${heads.map(cell).join("")}`);
+  for (const [name, starts, sizes] of demos) {
+    for (const [nth, size] of sizes.entries()) {
+      const row = [];
+      for (const server of [servers[1], servers[0]]) {
+        const page = await browser.newPage();
+        await page.goto(`http://127.0.0.1:${server.address().port}/`);
+        await page.waitForFunction(() => globalThis.demo);
+        const took = await page.evaluate((how) => demo(...how), [name, starts, keys[nth], 60]);
+        row.push(...(took.why ? [took.why] : [...took.alone, ...took.drawn]));
+        await page.close();
+      }
+      console.log(`${name.padEnd(12)}${size.padEnd(12)}${row.map(cell).join("")}`);
+    }
+  }
+};
+
 const measured = {};
 let hasFailed = false;
 for (const name of browsers) {
   let browser;
   try {
     browser = await playwright[name].launch();
+    if (isDemos) {
+      console.log(`\n${name} ${browser.version()}`);
+      await measureDemos(browser);
+      continue;
+    }
     const open = async (server) => {
       const page = await browser.newPage({ hasTouch: true });
       page.on("pageerror", (error) => console.error(`${name}: ${error}`));
@@ -196,7 +233,7 @@ for (const name of browsers) {
 }
 for (const server of servers) server.close();
 
-if (isMeasured) {
+if (isMeasured && !isDemos) {
   const names = Object.keys(measured);
   console.log(`\n${"µs a frame".padEnd(22)}${names.map((name) => name.padStart(12)).join("")}`);
   for (const bench of Object.keys(measured[names[0]] ?? {})) {

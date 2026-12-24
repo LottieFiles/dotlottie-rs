@@ -527,6 +527,53 @@ globalThis.run = async ({ hashes, each, effects: names, isMeasured }) => {
   return { failed, results, jobs: jobs.hash };
 };
 
+/**
+ * Milliseconds the frames of a demo take, as in `benches/demos.rs`: the median and what 95 of
+ * 100 take at most, for the script alone and with it drawn. Or why it stopped.
+ */
+globalThis.demo = async (name, starts, key, frames) => {
+  const core = await import("/core/dotlottie_rs.js");
+  await core.default({ module_or_path: "/core/dotlottie_rs_bg.wasm" });
+  const wasm = await bytes(`/${name}.wasm`);
+  const [width, height, delta] = [1280, 720, 0.0165];
+  // What a worker answers, and threads that start, come in between frames.
+  const between = () => new Promise((done) => setTimeout(done));
+  const spread = async (press, frame) => {
+    for (let nth = 0; nth < starts; nth++) {
+      frame();
+      await between();
+    }
+    press();
+    const times = [];
+    for (let nth = 0; nth < 2 * frames; nth++) {
+      const start = performance.now();
+      frame();
+      if (nth >= frames) times.push(performance.now() - start);
+      await between();
+    }
+    times.sort((a, b) => a - b);
+    return [times[times.length >> 1], times[Math.floor(times.length * 0.95)]];
+  };
+
+  const bridge = new core.ScriptBridge(wasm, width, height);
+  let alone;
+  try {
+    alone = await spread(() => bridge.press(key), () => bridge.frame(delta));
+  } catch (error) {
+    return { why: `${error.message ?? error}` };
+  }
+  bridge.free();
+  const player = new core.DotLottiePlayerWasm();
+  player.setup_sw_target(width, height);
+  player.load_script_data(wasm, width, height);
+  const press = () => player.script_device_event(7, 0, 0, key, 0, 0, 0, 0, 0, 0);
+  const drawn = await spread(press, () => player.tick(delta * 1000));
+  const why = player.script_error();
+  player.free();
+
+  return why ? { why } : { alone, drawn };
+};
+
 /** Listens to a canvas that is shown at half its size, and answers what a player is handed. */
 globalThis.listenToCanvas = async () => {
   const { listen } = await import("/input.js");

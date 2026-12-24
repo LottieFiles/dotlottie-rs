@@ -526,6 +526,12 @@ impl Vm {
         self.finish(ran)
     }
 
+    /// What the last call left of its fuel.
+    #[cfg(feature = "script-bench")]
+    pub(crate) fn left(&mut self) -> i32 {
+        self.fuel.get(&mut self.store).i32().unwrap_or(-1)
+    }
+
     fn finish(&mut self, ran: Result<(), Error>) -> Result<(), ScriptError> {
         let Err(error) = ran else {
             return self.drain();

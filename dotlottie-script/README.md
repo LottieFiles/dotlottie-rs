@@ -241,6 +241,12 @@ script of that size is laid out, and are what whole frames are measured with
 | [`particles`](rust/examples/particles/lib.rs)   | Up to two million that form shapes      | A `Worker` for the shapes, `jobs` to move them |
 | [`glide`](rust/examples/glide/lib.rs)           | A paper plane over a land, through rings | A long start, some of it in each frame      |
 
+[`kickshift`](rust/examples/kickshift/lib.rs) is a whole game, of car football: menus, matches
+against bots, a cup, replays, sounds, and the pointer, fingers and keys. It draws its arena in
+perspective, of shapes, and plays the animations of [its `.lottie`](rust/examples/kickshift/lottie)
+in it: the ball, the effects and the skylines. `make script-examples` packs them into
+`kickshift.lottie`.
+
 What they share is in [`kit`](rust/examples/kit/mod.rs): vectors, colors, four numbers at once,
 labels, and a synthesizer that makes their sounds in a `Worker`.
 

@@ -144,6 +144,13 @@ script-examples:
 		cp dotlottie-script/target/wasm32-unknown-unknown/release/examples/$$name.wasm release/script-examples/; \
 	done
 	$(WASM_CC) --target=wasm32 -O3 -msimd128 -mbulk-memory -nostdlib -Wl,--no-entry -Wl,--strip-all -o release/script-examples/snow.wasm dotlottie-script/c/examples/snow.c
+	@# This one plays animations, so it needs its .lottie around it.
+	@rm -rf release/script-examples/kickshift release/script-examples/kickshift.lottie
+	@cp -R dotlottie-script/rust/examples/kickshift/lottie release/script-examples/kickshift
+	@mkdir release/script-examples/kickshift/w
+	@cp dotlottie-script/target/wasm32-unknown-unknown/release/examples/kickshift.wasm release/script-examples/kickshift/w/
+	@cd release/script-examples/kickshift && zip -q -9 -X -D -r ../kickshift.lottie .
+	@rm -r release/script-examples/kickshift
 	@ls -l release/script-examples
 
 clippy:

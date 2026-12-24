@@ -62,6 +62,11 @@ name = "glide"
 path = "examples/glide/lib.rs"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "kickshift"
+path = "examples/kickshift/lib.rs"
+crate-type = ["cdylib"]
+
 [profile.release]
 codegen-units = 1
 lto = true

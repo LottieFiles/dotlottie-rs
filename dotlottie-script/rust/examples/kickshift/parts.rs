@@ -1,0 +1,122 @@
+//! What all that is drawn is made with. The colors of the game are written as 0xRRGGBB.
+
+use std::ops::Deref;
+
+use dotlottie_script::*;
+
+pub const WHITE: Rgba = 0xFFFF_FFFF;
+
+/// A color as the player takes it.
+pub const fn hex(rgb: u32) -> Rgba {
+    rgb << 8 | 0xFF
+}
+
+/// One that is seen through, from 0 to 1.
+pub fn faded(rgb: u32, alpha: f32) -> Rgba {
+    rgb << 8 | (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u32
+}
+
+fn each(rgb: u32, change: impl Fn(f32, u32) -> f32) -> u32 {
+    [16, 8, 0]
+        .map(|shift| {
+            let part = change((rgb >> shift & 255) as f32, shift);
+
+            ((part + 0.5).clamp(0.0, 255.0) as u32) << shift
+        })
+        .into_iter()
+        .sum()
+}
+
+/// From the first color at 0 to the other at 1.
+pub fn mix(from: u32, to: u32, t: f32) -> u32 {
+    each(from, |part, shift| {
+        part + ((to >> shift & 255) as f32 - part) * t.clamp(0.0, 1.0)
+    })
+}
+
+/// A color in so much light, where 1 leaves it as it is.
+pub fn lit(rgb: u32, light: f32) -> u32 {
+    each(rgb, |part, _| part * light)
+}
+
+/// Puts a node in a group, over all that is there.
+pub fn put<N: Deref<Target = Node>>(on: &Group, node: N) -> N {
+    on.add(&node);
+    node
+}
+
+pub fn filled(on: &Group, color: Rgba) -> Shape {
+    let shape = put(on, Shape::new());
+    shape.fill(color);
+    shape
+}
+
+/// Words whose middle is where they are put.
+pub fn words(on: &Group, words: &str, size: f32, color: Rgba) -> Text {
+    let text = put(on, Text::new());
+    text.set_text(words)
+        .set_font("", size)
+        .fill(color)
+        .set_align(0.5, 0.5);
+    text
+}
+
+/// One of the animations of the file.
+pub struct Art {
+    node: Animation,
+    pub info: Info,
+}
+
+impl Art {
+    pub fn load(on: &Group, id: &str) -> Option<Self> {
+        let node = Animation::new();
+        let info = node.load(id)?;
+
+        Some(Self {
+            node: put(on, node),
+            info,
+        })
+    }
+
+    /// Fills a slot that its designer left open.
+    pub fn paint(&self, slot: &str, rgb: u32) {
+        if let Some(slot) = self.node.slot(slot, SlotKind::Color) {
+            self.node.set_slot_color(slot, hex(rgb));
+        }
+    }
+
+    /// Plays it over and over.
+    pub fn run(&self) {
+        self.node.set_looping(true).play();
+    }
+}
+
+impl Deref for Art {
+    type Target = Animation;
+
+    fn deref(&self) -> &Animation {
+        &self.node
+    }
+}
+
+pub fn center(rect: &Rect) -> (f32, f32) {
+    (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+}
+
+pub fn holds(rect: &Rect, x: f32, y: f32) -> bool {
+    (rect.x..rect.x + rect.width).contains(&x) && (rect.y..rect.y + rect.height).contains(&y)
+}
+
+/// Adds a closed outline to a path.
+pub fn polygon(path: &mut Path, points: &[(f32, f32)]) {
+    for (nth, &(x, y)) in points.iter().enumerate() {
+        if nth == 0 {
+            path.move_to(x, y);
+        } else {
+            path.line_to(x, y);
+        }
+    }
+    if !points.is_empty() {
+        path.close();
+    }
+}

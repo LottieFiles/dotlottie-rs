@@ -1,0 +1,27 @@
+{
+  "version": "2",
+  "generator": "dotlottie-rs",
+  "animations": [
+    { "id": "ball" },
+    { "id": "ball_gloss" },
+    { "id": "confetti" },
+    { "id": "flame" },
+    { "id": "fx_dust" },
+    { "id": "fx_goal" },
+    { "id": "fx_hit" },
+    { "id": "fx_pickup" },
+    { "id": "fx_spawn" },
+    { "id": "fx_wreck" },
+    { "id": "logo" },
+    { "id": "orb" },
+    { "id": "pitch_frost" },
+    { "id": "pitch_meadow" },
+    { "id": "pitch_neon" },
+    { "id": "sky_frost" },
+    { "id": "sky_meadow" },
+    { "id": "sky_neon" },
+    { "id": "trophy" }
+  ],
+  "scripts": [{ "id": "kickshift", "name": "Kickshift", "width": 1280, "height": 720 }],
+  "initial": { "script": "kickshift" }
+}

@@ -138,7 +138,8 @@ bench-demos: script-examples
 
 # The scripts of dotlottie-script/, each in Rust or C.
 script-examples:
-	RUSTFLAGS="-Ctarget-feature=+simd128" cargo build --release --examples --target wasm32-unknown-unknown --manifest-path dotlottie-script/rust/Cargo.toml --target-dir dotlottie-script/target
+	@# What panics say has the paths of the source in it: not with the name of who builds it.
+	RUSTFLAGS="-Ctarget-feature=+simd128 --remap-path-prefix=$(HOME)=home" cargo build --release --examples --target wasm32-unknown-unknown --manifest-path dotlottie-script/rust/Cargo.toml --target-dir dotlottie-script/target
 	@mkdir -p release/script-examples
 	@for name in fire explosion light lava fractal paint chimes chart marbles ink particles glide; do \
 		cp dotlottie-script/target/wasm32-unknown-unknown/release/examples/$$name.wasm release/script-examples/; \

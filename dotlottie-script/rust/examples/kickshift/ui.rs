@@ -3,7 +3,10 @@
 
 use dotlottie_script::*;
 
-use super::parts::{faded, filled, hex, holds, polygon, put, words, Art, WHITE};
+use super::parts::{
+    downwards, faded, filled, hex, holds, leaning, loud, plate, polygon, put, rounded, sheen,
+    words, Art, WHITE,
+};
 
 pub const INK: u32 = 0x0B1220;
 pub const PLATE: u32 = 0x18222F;
@@ -21,12 +24,8 @@ pub struct Words {
 }
 
 impl Words {
-    pub fn new(on: &Group, says: &str, size: f32, slant: f32) -> Self {
-        let [shade, face] = [faded(INK, 0.85), WHITE].map(|color| {
-            let text = words(on, says, size, color);
-            text.set_italic(slant);
-            text
-        });
+    pub fn new(on: &Group, says: &str, size: f32) -> Self {
+        let [shade, face] = [faded(INK, 0.85), WHITE].map(|color| loud(on, says, size, color));
 
         Self {
             shade,
@@ -39,6 +38,10 @@ impl Words {
         change(&self.shade);
         change(&self.face);
         self
+    }
+
+    pub fn width(&self) -> f32 {
+        self.face.measure().width
     }
 
     pub fn set_align(&self, x: f32, y: f32) -> &Self {
@@ -124,15 +127,49 @@ impl<A: Copy> Ui<A> {
         self.slots.clear();
     }
 
+    /// Darkens what is behind the screen, the most where the words are.
     pub fn dim(&mut self, port: Rect, color: u32, alpha: f32) {
-        self.panel(
-            port.x,
-            port.y,
-            port.width,
-            port.height,
-            0.0,
-            faded(color, alpha),
-        );
+        let part = |by: f32| faded(color, (alpha * by).min(1.0));
+        let stops = [(0.0, part(1.5)), (0.45, part(0.85)), (1.0, part(1.6))];
+        put(&self.root, Shape::new())
+            .rect(port.x, port.y, port.width, port.height, 0.0)
+            .fill_gradient(&downwards(port.y, port.y + port.height, &stops));
+    }
+
+    /// What words and numbers lie on.
+    pub fn card(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let card = put(&self.root, Shape::new());
+        let stops = [(0.0, faded(0x2A3B50, 0.95)), (1.0, faded(0x111924, 0.95))];
+        card.rect(x, y, w, h, 16.0)
+            .fill_gradient(&downwards(y, y + h, &stops))
+            .stroke(1.5, faded(0xFFFFFF, 0.14));
+    }
+
+    /// What can be pressed: it leans, and is lit from above.
+    fn slab(&mut self, rect: &Rect, color: u32) {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = *rect;
+        let middle = y + height * 0.5;
+        let radius = height * 0.16;
+        let below = Rect {
+            y: y + height * 0.1,
+            ..*rect
+        };
+        let shade = plate(&self.root, &leaning(&below, middle), radius);
+        shade.fill(faded(INK, 0.55));
+        let face = plate(&self.root, &leaning(rect, middle), radius);
+        face.fill_gradient(&sheen(color, y, y + height));
+        let shine = Rect {
+            x: x + 4.0,
+            y: y + 3.0,
+            width: width - 8.0,
+            height: height * 0.4,
+        };
+        plate(&self.root, &leaning(&shine, middle), radius * 0.7).fill(faded(0xFFFFFF, 0.13));
     }
 
     pub fn panel(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Rgba) -> Shape {
@@ -148,9 +185,38 @@ impl<A: Copy> Ui<A> {
         text
     }
 
+    /// Words that can be read over anything.
+    pub fn shout(&mut self, says: &str, x: f32, y: f32, size: f32) -> Words {
+        let words = Words::new(&self.root, says, size);
+        words.set_position(x, y);
+        words
+    }
+
+    /// A color to choose.
+    pub fn swatch(&mut self, rect: Rect, color: u32, is_chosen: bool, act: A) {
+        let middle = rect.y + rect.height * 0.5;
+        let chip = plate(&self.root, &leaning(&rect, middle), 5.0);
+        chip.fill_gradient(&sheen(color, rect.y, rect.y + rect.height));
+        if is_chosen {
+            chip.stroke(3.0, WHITE);
+        }
+        self.hits.push((rect, act));
+    }
+
+    /// Words over all else on the screen, with a line under them.
     pub fn title(&mut self, says: &str, x: f32, y: f32, size: f32) -> Words {
-        let title = Words::new(&self.root, says, size, 0.18);
-        title.set_position(x, y);
+        let title = self.shout(says, x, y, size);
+        let wide = title.width();
+        let top = y + size * 0.56;
+        for (left, width) in [(-0.5, 0.42), (-0.05, 0.05), (0.03, 0.02)] {
+            let line = Rect {
+                x: x + wide * left,
+                y: top,
+                width: wide * width,
+                height: size * 0.09,
+            };
+            plate(&self.root, &leaning(&line, top), 1.0).fill(hex(ACCENT));
+        }
         title
     }
 
@@ -163,14 +229,13 @@ impl<A: Copy> Ui<A> {
             width: w,
             height: h,
         };
-        self.panel(rect.x + 3.0, rect.y + 5.0, w, h, h * 0.28, faded(INK, 0.55));
-        self.panel(rect.x, rect.y, w, h, h * 0.28, hex(color));
+        self.slab(&rect, color);
         let ink = if LIGHT.contains(&color) {
             hex(INK)
         } else {
             WHITE
         };
-        self.text(label, x, y, (h * 0.42).min(30.0), ink, 0.5);
+        loud(&self.root, label, (h * 0.47).min(34.0), ink).set_position(x, y);
         self.hits.push((rect, act));
         self.slots.push(Slot {
             rect,
@@ -199,11 +264,21 @@ impl<A: Copy> Ui<A> {
             width: w,
             height: h,
         };
-        self.panel(rect.x, rect.y, w, h, h * 0.24, faded(PLATE, 0.92));
-        self.text(label, rect.x + 22.0, y, h * 0.3, hex(SOFT), 0.0);
+        let stops = [(0.0, faded(0x2F4259, 0.96)), (1.0, faded(PLATE, 0.96))];
+        plate(&self.root, &leaning(&rect, y), h * 0.16)
+            .fill_gradient(&downwards(rect.y, rect.y + h, &stops))
+            .stroke(1.5, faded(0xFFFFFF, 0.12));
+        let edge = Rect {
+            x: rect.x + 8.0,
+            y: rect.y + h * 0.22,
+            width: 5.0,
+            height: h * 0.56,
+        };
+        plate(&self.root, &leaning(&edge, y), 1.5).fill(hex(ACCENT));
+        self.text(label, rect.x + 30.0, y, h * 0.29, hex(SOFT), 0.0);
         let room = w * 0.58;
         let middle = rect.x + w - room * 0.5 - 8.0;
-        self.text(value, middle, y, h * 0.4, WHITE, 0.5);
+        loud(&self.root, value, h * 0.42, WHITE).set_position(middle, y);
         for (way, act) in [(-1.0f32, prev), (1.0, next)] {
             let cx = middle + way * (room * 0.5 - h * 0.45);
             let r = h * 0.2;
@@ -265,9 +340,19 @@ impl<A: Copy> Ui<A> {
         self.ring.clear();
         if let Some(slot) = self.slots.get(self.focus).filter(|_| self.keys) {
             let r = slot.rect;
-            let (width, height) = (r.width + 8.0, r.height + 8.0);
-            self.ring
-                .rect(r.x - 4.0, r.y - 4.0, width, height, r.height * 0.3);
+            let around = Rect {
+                x: r.x - 5.0,
+                y: r.y - 5.0,
+                width: r.width + 10.0,
+                height: r.height + 10.0,
+            };
+            let mut path = Path::new();
+            rounded(
+                &mut path,
+                &leaning(&around, r.y + r.height * 0.5),
+                r.height * 0.2,
+            );
+            path.give_to(&self.ring);
         }
     }
 

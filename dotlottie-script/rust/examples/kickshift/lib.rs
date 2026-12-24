@@ -33,7 +33,7 @@ use self::{
     parts::{center, faded, hex, put, WHITE},
     play::{Kind, Match, Phase, Setup},
     sfx::{Audio, Cue},
-    ui::{Ui, ACCENT, BLUE, INK, PLATE, SOFT},
+    ui::{Ui, ACCENT, BLUE, INK, SOFT},
     world::Controls,
 };
 
@@ -312,7 +312,7 @@ impl Game {
                     white,
                     0.5,
                 );
-                self.blink = Some(self.ui.title("TAP TO KICK OFF", cx, cy + 150.0, 40.0));
+                self.blink = Some(self.ui.shout("TAP TO KICK OFF", cx, cy + 150.0, 48.0));
                 self.ui.text(
                     "ARROWS OR WASD DRIVE    SHIFT BOOST    SPACE JUMP    Z DRIFT    C CAMERA",
                     cx,
@@ -382,14 +382,7 @@ impl Game {
                 }
                 self.ui
                     .button("BACK", cx - 250.0, cy + 250.0, 220.0, 64.0, Act::Back, GREY);
-                self.ui.panel(
-                    cx + 60.0,
-                    cy - 182.0,
-                    400.0,
-                    344.0,
-                    18.0,
-                    faded(PLATE, 0.92),
-                );
+                self.ui.card(cx + 60.0, cy - 182.0, 400.0, 344.0);
                 if let Some(map) = self.ui.art(arena.map, cx + 80.0, cy - 166.0, 360.0) {
                     map.paint("home", PAINTS[self.paint].1);
                     map.paint("away", RIVALS[self.level * 2].color);
@@ -428,10 +421,9 @@ impl Game {
                     let next = round == self.cup;
                     if next {
                         self.ui
-                            .panel(cx - 404.0, y - 4.0, 808.0, 80.0, 18.0, hex(ACCENT));
+                            .panel(cx - 404.0, y - 4.0, 808.0, 80.0, 20.0, hex(ACCENT));
                     }
-                    self.ui
-                        .panel(cx - 400.0, y, 800.0, 72.0, 15.0, faded(PLATE, 0.96));
+                    self.ui.card(cx - 400.0, y, 800.0, 72.0);
                     self.ui
                         .panel(cx - 400.0, y, 14.0, 72.0, 6.0, hex(RIVALS[rival].color));
                     self.ui.text(title, cx - 370.0, y + 24.0, 15.0, soft, 0.0);
@@ -450,23 +442,20 @@ impl Game {
                 }
             }
             Screen::Garage => {
-                self.ui.title("GARAGE", cx, top + 64.0, 52.0);
-                self.ui.panel(
-                    cx - 300.0,
-                    bottom - 262.0,
-                    600.0,
-                    246.0,
-                    20.0,
-                    faded(INK, 0.72),
-                );
-                self.ui
-                    .button("DONE", cx, bottom - 58.0, 240.0, 60.0, Act::Back, ACCENT);
+                // Beside the car, or under it where there is no room for that.
+                let (x, y) = if port.width > port.height {
+                    (cx + port.width * 0.24, cy)
+                } else {
+                    (cx, bottom - 250.0)
+                };
+                self.ui.card(x - 290.0, y - 232.0, 580.0, 452.0);
+                self.ui.title("GARAGE", x, y - 172.0, 62.0);
                 self.ui.stepper(
                     "CAR",
                     MODELS[self.model].name,
-                    cx,
-                    bottom - 212.0,
-                    540.0,
+                    x,
+                    y - 66.0,
+                    530.0,
                     62.0,
                     Act::Model(-1),
                     Act::Model(1),
@@ -474,26 +463,25 @@ impl Game {
                 self.ui.stepper(
                     "PAINT",
                     PAINTS[self.paint].0,
-                    cx,
-                    bottom - 138.0,
-                    540.0,
+                    x,
+                    y + 10.0,
+                    530.0,
                     62.0,
                     Act::Paint(-1),
                     Act::Paint(1),
                 );
                 for (index, &(_, color)) in PAINTS.iter().enumerate() {
-                    let x = cx - 300.0 + 36.0 + index as f32 * 75.5;
-                    let chosen = index == self.paint;
-                    let (w, h) = if chosen { (62.0, 16.0) } else { (50.0, 10.0) };
-                    self.ui.panel(
-                        x - w * 0.5,
-                        bottom - 288.0 - h * 0.5,
-                        w,
-                        h,
-                        h * 0.5,
-                        hex(color),
-                    );
+                    let swatch = Rect {
+                        x: x - 262.0 + index as f32 * 66.4,
+                        y: y + 58.0,
+                        width: 59.0,
+                        height: 34.0,
+                    };
+                    let by = index as i32 - self.paint as i32;
+                    self.ui.swatch(swatch, color, by == 0, Act::Paint(by));
                 }
+                self.ui
+                    .button("DONE", x, y + 158.0, 280.0, 66.0, Act::Back, ACCENT);
             }
             Screen::Paused => {
                 self.ui.dim(port, INK, 0.62);
@@ -595,8 +583,7 @@ impl Game {
 
         let top = cy - 190.0 + (6 - count) as f32 * 18.0;
         let height = 54.0 + count as f32 * 44.0;
-        self.ui
-            .panel(cx - 400.0, top, 800.0, height, 18.0, faded(PLATE, 0.95));
+        self.ui.card(cx - 400.0, top, 800.0, height);
         let columns = [
             ("GOALS", 40.0),
             ("ASSISTS", 130.0),

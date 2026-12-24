@@ -782,8 +782,9 @@ impl Scene {
         match camera.project(top) {
             Some((x, y, depth)) if depth < 2600.0 => {
                 let scale = (camera.scale_at(depth) * 1.5).clamp(0.6, 1.5);
+                // On show there is nobody in it.
                 car.marker
-                    .set_visible(true)
+                    .set_visible(!car.look.name.is_empty())
                     .set_position(x, y)
                     .set_scale(scale, scale);
                 let y = y - 15.0 * scale;
@@ -791,7 +792,7 @@ impl Scene {
                 let port = self.port;
                 let (middle, _) = center(&port);
                 let half = car.tag.width / 2.0;
-                let is_under = y < port.y + 92.0 && (x - middle).abs() < 205.0 + half;
+                let is_under = y < port.y + 92.0 && (x - middle).abs() < 226.0 + half;
                 let is_behind = ball.is_some_and(|(bx, by, far)| {
                     let reach = BALL_R * camera.scale_at(far) + 6.0;
 

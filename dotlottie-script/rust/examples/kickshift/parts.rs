@@ -87,13 +87,24 @@ pub fn glow(on: &Group, rgb: u32, alpha: f32) -> Shape {
     shape
 }
 
+/// The fonts of the game: what is read is in the one, and what is shouted in the other.
+const PLAIN: &str = "kanit-semibold";
+const LOUD: &str = "kanit-black-italic";
+
 /// Words whose middle is where they are put.
 pub fn words(on: &Group, words: &str, size: f32, color: Rgba) -> Text {
     let text = put(on, Text::new());
     text.set_text(words)
-        .set_font("", size)
+        .set_font(PLAIN, size)
         .fill(color)
         .set_align(0.5, 0.5);
+    text
+}
+
+/// The same for titles and numbers.
+pub fn loud(on: &Group, says: &str, size: f32, color: Rgba) -> Text {
+    let text = words(on, says, size, color);
+    text.set_font(LOUD, size);
     text
 }
 
@@ -155,4 +166,66 @@ pub fn polygon(path: &mut Path, points: &[(f32, f32)]) {
     if !points.is_empty() {
         path.close();
     }
+}
+
+/// Adds an outline with round corners.
+pub fn rounded(path: &mut Path, corners: &[(f32, f32)], radius: f32) {
+    let count = corners.len();
+    for (nth, &(x, y)) in corners.iter().enumerate() {
+        // Where the curve starts or ends, and what bends it there.
+        let toward = |(to_x, to_y): (f32, f32)| {
+            let (dx, dy) = (to_x - x, to_y - y);
+            let by = (radius / dx.hypot(dy).max(0.001)).min(0.5);
+            let at = |by: f32| (x + dx * by, y + dy * by);
+
+            (at(by), at(by * 0.45))
+        };
+        let (start, first) = toward(corners[(nth + count - 1) % count]);
+        let (end, second) = toward(corners[(nth + 1) % count]);
+        if nth == 0 {
+            path.move_to(start.0, start.1);
+        } else {
+            path.line_to(start.0, start.1);
+        }
+        path.cubic_to(first.0, first.1, second.0, second.1, end.0, end.1);
+    }
+    path.close();
+}
+
+/// How far to the right what leans goes for each unit up.
+const LEAN: f32 = 0.2;
+
+/// The corners of a box that leans about that height.
+pub fn leaning(rect: &Rect, about: f32) -> [(f32, f32); 4] {
+    let at = |x: f32, y: f32| (x + (about - y) * LEAN, y);
+    let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+
+    [
+        at(rect.x, rect.y),
+        at(right, rect.y),
+        at(right, bottom),
+        at(rect.x, bottom),
+    ]
+}
+
+/// A shape with that outline and round corners.
+pub fn plate(on: &Group, corners: &[(f32, f32)], radius: f32) -> Shape {
+    let shape = put(on, Shape::new());
+    let mut path = Path::new();
+    rounded(&mut path, corners, radius);
+    path.give_to(&shape);
+    shape
+}
+
+/// A color as it is on what is a little round: lighter at the top.
+pub fn sheen(rgb: u32, top: f32, bottom: f32) -> Gradient {
+    downwards(
+        top,
+        bottom,
+        &[
+            (0.0, hex(mix(rgb, 0xFFFFFF, 0.2))),
+            (0.5, hex(rgb)),
+            (1.0, hex(mix(rgb, 0x0B1220, 0.26))),
+        ],
+    )
 }

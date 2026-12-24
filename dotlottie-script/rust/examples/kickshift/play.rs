@@ -159,7 +159,7 @@ impl Match {
                     CarLook {
                         model: setup.model,
                         paint: home,
-                        name: "YOU".into(),
+                        name: if kind == Kind::Showcase { "" } else { "YOU" }.into(),
                         team: 0,
                         is_player: true,
                     },
@@ -183,7 +183,7 @@ impl Match {
         let player = (!matches!(kind, Kind::Attract | Kind::Showcase)).then_some(0);
         if kind == Kind::Showcase {
             world.cars[0].place(v3(-40.0, 30.0, 0.0), 0.6);
-            world.ball.pos = v3(70.0, -60.0, BALL_R);
+            world.ball.pos = v3(-760.0, 380.0, BALL_R);
         }
 
         let mut scene = Scene::new(arena, layer);
@@ -624,8 +624,14 @@ impl Match {
             (Kind::Showcase, _) => {
                 let car = self.view.cars[0].pos;
                 let turn = self.time * 0.45;
-                let from = car + v3(turn.cos() * 235.0, turn.sin() * 235.0, 92.0);
-                self.look(from, car + v3(0.0, 0.0, 26.0));
+                let (sin, cos) = turn.sin_cos();
+                // The menu is on the right, or under it all, and so the car is not in the middle.
+                let aside = if self.port.width > self.port.height {
+                    v3(sin * 68.0, -cos * 68.0, 24.0)
+                } else {
+                    v3(0.0, 0.0, -26.0)
+                };
+                self.look(car + v3(cos * 225.0, sin * 225.0, 84.0), car + aside);
                 zoom = 1.12;
             }
             (Kind::Attract, _) => {

@@ -4,7 +4,10 @@
 use dotlottie_script::*;
 
 use super::{
-    parts::{center, faded, filled, hex, holds, mix, polygon, put, words, Art, WHITE},
+    parts::{
+        center, downwards, faded, filled, hex, holds, leaning, loud, mix, polygon, put, ramp,
+        rounded, sheen, words, Art, WHITE,
+    },
     play::{Kind, Match, Note, Phase},
     ui::{Words, ACCENT, INK},
     world::WRECK_TIME,
@@ -38,14 +41,19 @@ struct Pop {
 pub struct Hud {
     root: Group,
     port: Rect,
+    /// The corners of the view, a little darker.
+    corners: Shape,
     board: Shape,
     chips: [Shape; 2],
+    chip_colors: [u32; 2],
+    shine: Shape,
     names: [Text; 2],
     scores: [Text; 2],
     clock: Text,
     shown_score: [u32; 2],
     shown_clock: i32,
     gauge_back: Shape,
+    gauge_track: Shape,
     gauge: Shape,
     gauge_text: Text,
     gauge_label: Text,
@@ -54,9 +62,13 @@ pub struct Hud {
     jump_label: Text,
     drift: Shape,
     drift_label: Text,
+    /// What the buttons do, as pictures.
+    icons: Shape,
+    skids: Shape,
     pause: Shape,
     camera: Shape,
-    camera_label: Text,
+    camera_icon: Shape,
+    pause_icon: Shape,
     stick_base: Shape,
     stick_knob: Shape,
     radar: Group,
@@ -112,8 +124,11 @@ impl Hud {
         let on = &root;
         let colors = game.colors;
         let free = game.setup.kind == Kind::Free;
-        let board = filled(on, faded(INK, 0.8));
+        let corners = put(on, Shape::new());
         let chips = colors.map(|color| filled(on, hex(color)));
+        let shine = filled(on, faded(0xFFFFFF, 0.14));
+        let board = put(on, Shape::new());
+        board.stroke(1.5, faded(0xFFFFFF, 0.2));
         let ink = |color: u32| {
             let bright = (color >> 16 & 255) * 3 + (color >> 8 & 255) * 6 + (color & 255);
             if bright > 1900 {
@@ -128,39 +143,49 @@ impl Hud {
             name
         });
         let scores = [0, 1].map(|team| {
-            let score = words(on, "0", 34.0, ink(colors[team]));
+            let score = loud(on, "0", 42.0, ink(colors[team]));
             score.set_align(1.0 - team as f32, 0.5);
             score
         });
-        let clock = words(on, "", 27.0, WHITE);
+        let clock = loud(on, "", 32.0, WHITE);
 
         let gauge_back = filled(on, faded(INK, 0.5));
-        gauge_back.stroke(11.0, faded(INK, 0.7));
+        let gauge_track = put(on, Shape::new());
+        gauge_track
+            .stroke(15.0, faded(INK, 0.72))
+            .set_stroke_style(Cap::Round, Join::Round, 4.0);
         let gauge = put(on, Shape::new());
         gauge
-            .stroke(11.0, hex(ACCENT))
+            .stroke(10.0, hex(ACCENT))
             .set_stroke_style(Cap::Round, Join::Round, 4.0);
-        let gauge_text = words(on, "34", 34.0, WHITE);
-        let gauge_label = words(on, "BOOST", 12.0, faded(0xFFFFFF, 0.8));
+        let gauge_text = loud(on, "34", 42.0, WHITE);
+        let gauge_label = words(on, "BOOST", 13.0, faded(0xFFFFFF, 0.85));
         let jump = disc(on, 0.42);
-        let jump_label = words(on, "JUMP", 17.0, WHITE);
+        let jump_label = words(on, "JUMP", 14.0, WHITE);
         let drift = disc(on, 0.42);
-        let drift_label = words(on, "DRIFT", 13.0, WHITE);
+        let drift_label = words(on, "DRIFT", 12.0, WHITE);
+        let icons = filled(on, faded(0xFFFFFF, 0.95));
+        let skids = put(on, Shape::new());
+        skids
+            .stroke(4.5, faded(0xFFFFFF, 0.95))
+            .set_stroke_style(Cap::Round, Join::Round, 4.0);
         let pause = disc(on, 0.5);
         let camera = disc(on, 0.5);
-        let camera_label = words(on, "CAM", 12.0, WHITE);
+        let [camera_icon, pause_icon] = [(); 2].map(|()| filled(on, faded(0xFFFFFF, 0.95)));
         let stick_base = filled(on, faded(INK, 0.22));
         stick_base.stroke(2.5, faded(0xFFFFFF, 0.4));
         let stick_knob = filled(on, faded(0xFFFFFF, 0.5));
 
         let radar = put(on, Group::new());
-        filled(&radar, faded(INK, 0.6)).rect(
-            -6.0,
-            -6.0,
-            RADAR_W + 12.0,
-            RADAR_W * MAP.1 / MAP.0 + 12.0,
-            10.0,
-        );
+        let high = RADAR_W * MAP.1 / MAP.0;
+        put(&radar, Shape::new())
+            .rect(-7.0, -7.0, RADAR_W + 14.0, high + 14.0, 12.0)
+            .fill_gradient(&downwards(
+                -7.0,
+                high + 7.0,
+                &[(0.0, faded(0x2A3B50, 0.8)), (1.0, faded(INK, 0.8))],
+            ))
+            .stroke(1.5, faded(0xFFFFFF, 0.2));
         if let Some(map) = Art::load(&radar, game.arena_map()) {
             let scale = RADAR_W / MAP.0;
             map.paint("home", colors[0]);
@@ -177,23 +202,23 @@ impl Hud {
         let me_dot = put(&radar, Shape::new());
         me_dot.stroke(2.0, WHITE);
 
-        let hidden = |size: f32, slant: f32| {
-            let words = Words::new(on, "", size, slant);
+        let hidden = |size: f32| {
+            let words = Words::new(on, "", size);
             words.set_visible(false);
             words
         };
         let pops = (0..4)
             .map(|_| Pop {
-                text: hidden(25.0, 0.15),
+                text: hidden(28.0),
                 left: 0.0,
             })
             .collect();
-        let banner = hidden(100.0, 0.2);
+        let banner = hidden(112.0);
         let strip = put(on, Shape::new());
         strip.set_visible(false);
-        let under = hidden(28.0, 0.0);
-        let count = hidden(180.0, 0.2);
-        let tag = hidden(22.0, 0.0);
+        let under = hidden(28.0);
+        let count = hidden(210.0);
+        let tag = hidden(24.0);
         tag.set_align(0.0, 0.5);
         let arrow = filled(on, WHITE);
         arrow.stroke(2.0, hex(INK)).set_visible(false);
@@ -207,14 +232,18 @@ impl Hud {
         let mut hud = Self {
             root,
             port,
+            corners,
             board,
             chips,
+            chip_colors: colors,
+            shine,
             names,
             scores,
             clock,
             shown_score: [u32::MAX; 2],
             shown_clock: -1,
             gauge_back,
+            gauge_track,
             gauge,
             gauge_text,
             gauge_label,
@@ -223,9 +252,12 @@ impl Hud {
             jump_label,
             drift,
             drift_label,
+            icons,
+            skids,
             pause,
             camera,
-            camera_label,
+            camera_icon,
+            pause_icon,
             stick_base,
             stick_knob,
             radar,
@@ -264,20 +296,57 @@ impl Hud {
         let (cx, _) = center(&port);
         let top = port.y + 12.0;
         let (right, bottom) = (port.x + port.width, port.y + port.height);
-        self.board.clear().rect(cx - 62.0, top, 124.0, 52.0, 0.0);
+        let middle = Point::new(cx, port.y + port.height * 0.5);
+        let reach = port.width.hypot(port.height) * 0.5;
+        let dark = [(0.0, 0.0), (0.62, 0.0), (1.0, 0.42)].map(|(at, by)| (at, faded(INK, by)));
+        self.corners
+            .clear()
+            .rect(port.x, port.y, port.width, port.height, 0.0)
+            .fill_gradient(&ramp(Gradient::radial(middle, reach, middle, 0.0), &dark));
+
+        // The board gets narrower to its foot, and so do the sides of it.
+        self.path.clear();
+        rounded(
+            &mut self.path,
+            &[
+                (cx - 78.0, top),
+                (cx + 78.0, top),
+                (cx + 65.0, top + 62.0),
+                (cx - 65.0, top + 62.0),
+            ],
+            9.0,
+        );
+        self.path.give_to(&self.board);
+        let stops = [(0.0, hex(0x24344A)), (1.0, hex(INK))];
+        self.board
+            .fill_gradient(&downwards(top, top + 62.0, &stops));
+        let mut shine = Path::new();
+        for (chip, (side, color)) in self
+            .chips
+            .iter()
+            .zip([-1.0, 1.0].into_iter().zip(self.chip_colors))
+        {
+            let strip = |from: f32, to: f32, outer: f32| {
+                let at = |x: f32, y: f32| (cx + side * (x - y * 0.21), top + y);
+
+                [at(66.0, from), at(outer, from), at(outer, to), at(66.0, to)]
+            };
+            self.path.clear();
+            rounded(&mut self.path, &strip(0.0, 50.0, 226.0), 9.0);
+            self.path.give_to(chip);
+            chip.fill_gradient(&sheen(color, top, top + 50.0));
+            rounded(&mut shine, &strip(3.0, 22.0, 222.0), 6.0);
+        }
+        shine.give_to(&self.shine);
         for team in 0..2 {
             let side = if team == 0 { -1.0 } else { 1.0 };
-            let x = if team == 0 { cx - 196.0 } else { cx + 62.0 };
-            self.chips[team].clear().rect(x, top, 134.0, 52.0, 12.0);
-            // Square the inner corners off against the clock.
-            let inner = if team == 0 { cx - 82.0 } else { cx + 62.0 };
-            self.chips[team].rect(inner, top, 20.0, 52.0, 0.0);
-            self.names[team].set_position(cx + side * 184.0, top + 27.0);
-            self.scores[team].set_position(cx + side * 74.0, top + 27.0);
+            self.names[team].set_position(cx + side * 204.0, top + 25.0);
+            self.scores[team].set_position(cx + side * 88.0, top + 24.0);
         }
-        self.clock.set_position(cx, top + 27.0);
+        self.clock.set_position(cx, top + 30.0);
         let show = !self.free;
         self.board.set_visible(show);
+        self.shine.set_visible(show);
         self.clock.set_visible(show);
         for team in 0..2 {
             self.chips[team].set_visible(show);
@@ -299,27 +368,78 @@ impl Hud {
         };
         self.gauge_back
             .clear()
-            .ellipse(boost.0, boost.1, boost.2, boost.2);
-        self.gauge
-            .clear()
-            .ellipse(boost.0, boost.1, boost.2, boost.2);
-        self.gauge_text.set_position(boost.0, boost.1 - 6.0);
-        self.gauge_label.set_position(boost.0, boost.1 + 24.0);
+            .ellipse(boost.0, boost.1, boost.2 - 7.0, boost.2 - 7.0);
+        // Three quarters of a circle, open at its foot.
+        self.path.clear();
+        for step in 0..=40 {
+            let turn = (0.75 + 1.5 * step as f32 / 40.0) * std::f32::consts::PI;
+            let (x, y) = (
+                boost.0 + turn.cos() * boost.2,
+                boost.1 + turn.sin() * boost.2,
+            );
+            if step == 0 {
+                self.path.move_to(x, y);
+            } else {
+                self.path.line_to(x, y);
+            }
+        }
+        self.path.give_to(&self.gauge_track);
+        self.path.give_to(&self.gauge);
+        self.gauge_text.set_position(boost.0 - 2.0, boost.1 - 4.0);
+        self.gauge_label.set_position(boost.0, boost.1 + 27.0);
         self.jump.clear().ellipse(jump.0, jump.1, jump.2, jump.2);
-        self.jump_label.set_position(jump.0, jump.1);
+        self.jump_label.set_position(jump.0, jump.1 + 25.0);
         self.drift
             .clear()
             .ellipse(drift.0, drift.1, drift.2, drift.2);
-        self.drift_label.set_position(drift.0, drift.1);
+        self.drift_label.set_position(drift.0, drift.1 + 20.0);
+        self.path.clear();
+        // Up, and up again.
+        for y in [jump.1 - 24.0, jump.1 - 9.0] {
+            let tip = [
+                (0.0, 0.0),
+                (19.0, 15.0),
+                (19.0, 24.0),
+                (0.0, 9.0),
+                (-19.0, 24.0),
+                (-19.0, 15.0),
+            ];
+            polygon(&mut self.path, &tip.map(|(dx, dy)| (jump.0 + dx, y + dy)));
+        }
+        self.path.give_to(&self.icons);
+        // Two tracks that swing out.
+        self.path.clear();
+        for x in [drift.0 - 11.0, drift.0 + 6.0] {
+            let y = drift.1 - 10.0;
+            self.path.move_to(x - 4.0, y + 17.0).cubic_to(
+                x - 6.0,
+                y + 4.0,
+                x + 12.0,
+                y + 2.0,
+                x + 9.0,
+                y - 13.0,
+            );
+        }
+        self.path.give_to(&self.skids);
         self.pause
             .clear()
-            .ellipse(pause.0, pause.1, pause.2, pause.2)
-            .rect(pause.0 - 9.0, pause.1 - 10.0, 6.0, 20.0, 1.5)
-            .rect(pause.0 + 3.0, pause.1 - 10.0, 6.0, 20.0, 1.5);
+            .ellipse(pause.0, pause.1, pause.2, pause.2);
         self.camera
             .clear()
             .ellipse(camera.0, camera.1, camera.2, camera.2);
-        self.camera_label.set_position(camera.0, camera.1);
+        self.pause_icon
+            .clear()
+            .rect(pause.0 - 8.5, pause.1 - 9.0, 6.0, 18.0, 1.5)
+            .rect(pause.0 + 2.5, pause.1 - 9.0, 6.0, 18.0, 1.5);
+        // A box, and before it what lets the light in.
+        self.path.clear();
+        let body = [(-13.0, -7.5), (4.0, -7.5), (4.0, 7.5), (-13.0, 7.5)];
+        let lens = [(6.5, -2.5), (13.0, -7.0), (13.0, 7.0), (6.5, 2.5)];
+        for (part, radius) in [(body, 3.0), (lens, 1.0)] {
+            let part = part.map(|(dx, dy)| (camera.0 + dx, camera.1 + dy));
+            rounded(&mut self.path, &part, radius);
+        }
+        self.path.give_to(&self.camera_icon);
         self.stick(None, (0.0, 0.0));
         self.radar.set_position(port.x + 20.0, port.y + 18.0);
         self.tag.set_position(port.x + 20.0, port.y + 162.0);
@@ -342,17 +462,25 @@ impl Hud {
         match note {
             Note::Banner(big, small, color) => {
                 let (cx, cy) = center(&self.port);
-                let wide = small.len() as f32 * 17.0 + 70.0;
                 self.banner.set_text(&big).set_visible(true);
                 self.under.set_text(&small).set_visible(true);
+                let wide = self.under.width() + 84.0;
+                let strip = Rect {
+                    x: cx - wide * 0.5,
+                    y: cy - 68.0,
+                    width: wide,
+                    height: 46.0,
+                };
+                self.path.clear();
+                rounded(&mut self.path, &leaning(&strip, cy - 45.0), 8.0);
+                self.path.give_to(&self.strip);
+                let color = if color == 0xFFFFFF {
+                    0x1D2A3B
+                } else {
+                    mix(color, INK, 0.25)
+                };
                 self.strip
-                    .clear()
-                    .rect(cx - wide * 0.5, cy - 68.0, wide, 44.0, 10.0)
-                    .fill(if color == 0xFFFFFF {
-                        faded(INK, 0.7)
-                    } else {
-                        hex(mix(color, INK, 0.25))
-                    })
+                    .fill_gradient(&sheen(color, strip.y, strip.y + strip.height))
                     .set_visible(true);
                 self.banner_life = 2.6;
                 self.banner_span = 2.6;
@@ -427,7 +555,7 @@ impl Hud {
                 self.gauge
                     .set_trim(0.0, (car.boost / 100.0).clamp(0.001, 1.0), true);
                 self.gauge
-                    .stroke(11.0, hex(if boost >= 100 { GOLD } else { ACCENT }));
+                    .stroke(10.0, hex(if boost >= 100 { GOLD } else { ACCENT }));
             }
         }
 
@@ -485,7 +613,7 @@ impl Hud {
             let grow = 1.0 + (1.0 - (age / 0.22).min(1.0)) * 0.9;
             let fade = (self.banner_life / 0.4).clamp(0.0, 1.0);
             self.banner.place(cx, cy - 120.0, grow).set_opacity(fade);
-            self.under.set_position(cx, cy - 46.0).set_opacity(fade);
+            self.under.set_position(cx, cy - 45.0).set_opacity(fade);
             self.strip.set_opacity(fade);
             if self.banner_life <= 0.0 {
                 self.banner.set_visible(false);
@@ -544,7 +672,10 @@ impl Hud {
 
     fn show_controls(&mut self, shown: bool) {
         self.gauge_back.set_visible(shown);
+        self.gauge_track.set_visible(shown);
         self.gauge.set_visible(shown);
+        self.icons.set_visible(shown);
+        self.skids.set_visible(shown);
         self.gauge_text.set_visible(shown);
         self.gauge_label.set_visible(shown);
         self.jump.set_visible(shown);
@@ -554,7 +685,7 @@ impl Hud {
         self.stick_base.set_visible(shown);
         self.stick_knob.set_visible(shown);
         self.camera.set_visible(shown);
-        self.camera_label.set_visible(shown);
+        self.camera_icon.set_visible(shown);
     }
 
     /// Lights the buttons that are held.

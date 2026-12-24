@@ -330,6 +330,9 @@ the CPU renderer, and with no script.
 - **Giving pictures pixels takes longer the more of them there are.** Each call looks
   through all the pictures there are (`_findFromCache`): 0.5 µs for one of 200, and
   9.9 for one of 2,000.
+- **Stretching a picture takes some 6 ms a frame**, to 1280 x 720 of whatever size it is, and
+  0.8 where a pixel of it is one of the stage. It is the largest cost that is left in most
+  scenes with a picture. To be looked at later; see "Large examples, against native code".
 - **A font that was loaded from memory is never let go.** Unloading it, by a call with
   null data as the header says, answers that it did, but the font is still found:
   looking for it counts as a use, and that is all that is then taken back. A font of a
@@ -530,30 +533,30 @@ On one thread, where only the code differs:
 
 |                      | Script | Native | Times | Computes | Natively | Calls | Draws |
 | -------------------- | ------ | ------ | ----- | -------- | -------- | ----- | ----- |
-| marbles, 640 x 360   | 69.3   | 51.0   | 1.36  | 62.8     | 44.6     | 0.03  | 6.4   |
-| marbles, 1280 x 720  | 221.9  | 156.3  | 1.42  | 221.2    | 155.5    | 0.12  | 0.8   |
-| ink, 480 x 270       | 15.3   | 11.0   | 1.39  | 9.3      | 5.1      | 0.02  | 6.0   |
-| ink, 1280 x 720      | 50.7   | 29.4   | 1.72  | 49.7     | 28.6     | 0.12  | 0.8   |
-| particles, 262,144   | 7.8    | 4.1    | 1.92  | 7.0      | 3.3      | 0.11  | 0.8   |
-| particles, 2,097,152 | 22.9   | 12.4   | 1.84  | 22.0     | 11.6     | 0.11  | 0.8   |
-| glide, 640 x 360     | 22.0   | 14.4   | 1.53  | 14.7     | 7.4      | 0.04  | 7.4   |
-| glide, 1280 x 720    | 40.8   | 21.0   | 1.94  | 39.2     | 19.6     | 0.12  | 1.6   |
+| marbles, 640 x 360   | 69.0   | 50.8   | 1.36  | 62.6     | 44.4     | 0.03  | 6.4   |
+| marbles, 1280 x 720  | 221.6  | 155.9  | 1.42  | 220.7    | 155.0    | 0.14  | 0.8   |
+| ink, 480 x 270       | 15.2   | 10.9   | 1.40  | 9.2      | 4.9      | 0.02  | 6.0   |
+| ink, 1280 x 720      | 50.1   | 29.1   | 1.72  | 49.2     | 28.4     | 0.12  | 0.8   |
+| particles, 262,144   | 7.8    | 4.1    | 1.91  | 6.9      | 3.3      | 0.11  | 0.8   |
+| particles, 2,097,152 | 22.5   | 12.3   | 1.84  | 21.6     | 11.5     | 0.11  | 0.8   |
+| glide, 640 x 360     | 21.4   | 14.2   | 1.51  | 14.3     | 7.3      | 0.03  | 7.3   |
+| glide, 1280 x 720    | 40.0   | 20.3   | 1.97  | 38.3     | 19.1     | 0.11  | 1.7   |
 
 On eight, as an app has them. The effects draw shapes, and compute next to nothing:
 
 |                      | Script | Native | Times | Computes | Natively | Calls  | Draws |
 | -------------------- | ------ | ------ | ----- | -------- | -------- | ------ | ----- |
-| marbles, 640 x 360   | 17.9   | 14.5   | 1.24  | 11.5     | 8.1      | 0.03   | 6.4   |
-| marbles, 1280 x 720  | 39.7   | 28.0   | 1.42  | 39.1     | 27.1     | 0.14   | 0.5   |
-| ink, 480 x 270       | 8.1    | 8.2    | 0.99  | 2.1      | 2.3      | 0.02   | 6.0   |
-| ink, 1280 x 720      | 9.9    | 7.1    | 1.40  | 9.0      | 6.3      | 0.13   | 0.8   |
-| particles, 262,144   | 2.7    | 2.0    | 1.32  | 1.8      | 1.2      | 0.13   | 0.8   |
-| particles, 2,097,152 | 5.7    | 3.6    | 1.56  | 4.7      | 2.9      | 0.13   | 0.8   |
-| glide, 640 x 360     | 10.3   | 8.5    | 1.21  | 2.8      | 1.5      | 0.04   | 7.4   |
-| glide, 1280 x 720    | 8.2    | 4.7    | 1.77  | 6.3      | 3.3      | 0.13   | 1.7   |
-| fire                 | 6.4    | 6.3    | 1.02  | 0.23     | 0.08     | < 0.01 | 6.2   |
-| explosion            | 6.2    | 6.3    | 0.99  | 0.02     | 0.01     | < 0.01 | 6.2   |
-| light                | 6.7    | 6.4    | 1.05  | 0.01     | 0.01     | < 0.01 | 6.7   |
+| marbles, 640 x 360   | 17.2   | 14.0   | 1.23  | 10.8     | 7.6      | 0.03   | 6.4   |
+| marbles, 1280 x 720  | 38.4   | 26.9   | 1.43  | 37.4     | 26.1     | 0.16   | 0.9   |
+| ink, 480 x 270       | 8.1    | 8.2    | 0.98  | 2.1      | 2.3      | 0.02   | 5.9   |
+| ink, 1280 x 720      | 9.5    | 6.9    | 1.38  | 8.7      | 6.1      | 0.13   | 0.7   |
+| particles, 262,144   | 2.6    | 2.0    | 1.29  | 1.6      | 1.2      | 0.13   | 0.8   |
+| particles, 2,097,152 | 5.5    | 3.5    | 1.55  | 4.5      | 2.7      | 0.13   | 0.8   |
+| glide, 640 x 360     | 9.8    | 8.2    | 1.20  | 2.4      | 1.3      | 0.03   | 7.3   |
+| glide, 1280 x 720    | 8.0    | 4.6    | 1.77  | 6.2      | 3.2      | 0.13   | 1.7   |
+| fire                 | 6.3    | 6.2    | 1.02  | 0.23     | 0.08     | < 0.01 | 6.1   |
+| explosion            | 6.1    | 6.1    | 1.00  | 0.01     | 0.01     | < 0.01 | 6.1   |
+| light                | 6.7    | 6.4    | 1.04  | 0.01     | < 0.01   | < 0.01 | 6.7   |
 
 Where there is time to win, the most first:
 
@@ -566,8 +569,8 @@ Where there is time to win, the most first:
     is there as the player installs no handler of signals, which might be in the way of an app's
     crash reporter. With one the hardware does it.
   - 3, 3, 5 to 7 and up to 2% is the counter that stops a script without an end.
-  - The rest, 1.2 to 1.8 times as long as natively, is that Cranelift makes slower code than
-    LLVM does.
+  - The rest, 1.2 to 1.7 times as long as natively, was not split further. It is likely that
+    Cranelift makes slower code than LLVM does. These were runs of 30 frames each.
 - **Calls are next to nothing**: up to 0.14 ms, nearly all of it the copy of 3.7 MB of pixels
   from the script's memory. 10 KB of paths take less than 0.05 ms.
 
@@ -622,7 +625,9 @@ A frame had 134 million instructions, and all four went over that at some size. 
 some 40 ms, but that was measured with an empty loop: code that computes does eight times as
 many in that time. Now one from the counter pays for 32 instructions, rounded up for each loop,
 and a frame has 2^28 of them, up to eight thousand million instructions. `marbles` at 1280 x 720
-spends 58% of it. The price is that a script without an end holds a frame for longer:
+spends 56 to 58% of it, so at 1920 x 1080 it would be stopped. A loop pays for 32 instructions
+each time round, however short it is. The price is that a script without an end holds a frame
+for longer:
 
 |                    | wasmtime | WAMR   | Chromium | Firefox | WebKit |
 | ------------------ | -------- | ------ | -------- | ------- | ------ |
@@ -631,9 +636,10 @@ spends 58% of it. The price is that a script without an end holds a frame for lo
 | `runaway/flood`    | 77 ms    | 77 ms  | 110 ms   | 400 ms  | 112 ms |
 | before             | 39 ms    | 39 ms  | 56 ms    | 63 ms   | 56 ms  |
 
-It does so once, and is stopped then. One that computes much each time round holds it for longer,
-up to a few seconds. Growing memory and asking the player are paid for as they were, so a frame
-can do no more of those than before.
+It does so once, and is stopped then. These are loops that do next to nothing. One that only
+divides takes 5.0 s on wasmtime and 11.0 on WAMR, and one of only square roots 10.6 and 20.0.
+In a worker, or where a page allows none in the frame, a message may take twice that. Growing
+memory and asking the player are paid for as they were, so a frame can do no more of those.
 
 ## Workers
 
@@ -901,4 +907,4 @@ clock. So these are to compare the engines by, and not to a few percent.
 
 ## Not measured yet
 
-iOS, the effects on Android, and Rive on web.
+iOS, the effects on Android, Rive on web, and the large examples on WAMR.

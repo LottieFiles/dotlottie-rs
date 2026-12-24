@@ -340,7 +340,7 @@ the app loads something else, and goes on if it loads another animation of the s
 one from `load_script_data` runs until it is unloaded or replaced. A script that fails or
 does not return is stopped, and the animation plays on. What stops one is a count of what it
 does, not a clock, so it is the same on every device: up to eight thousand million
-instructions a frame, its jobs and itself together. Loading a file whose script fails
+instructions a frame, its jobs and itself together. Each time round a loop counts as 32 at least. Loading a file whose script fails
 is no error: ask for `script_error`.
 
 A script draws in `tick`, also when no animation plays, or there is none. So go on calling

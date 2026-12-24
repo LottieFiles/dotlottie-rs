@@ -50,9 +50,9 @@ const START_FUEL: i32 = 1 << 28;
 /// long one without an end takes to be stopped is in `benches/script/RESULTS.md`.
 const FRAME_FUEL: i32 = 1 << 28;
 
-/// And in a worker, for a message: as many as can be counted.
+/// And in a worker, for a message: twice as much as in a frame.
 #[cfg_attr(script_jsc, allow(dead_code))]
-const MESSAGE_FUEL: i32 = i32::MAX;
+const MESSAGE_FUEL: i32 = 1 << 29;
 
 /// Has the scripts of all players run their jobs on at most `count` threads, with the one that
 /// a player is on, and their workers on one less, but at least on one. There are never more

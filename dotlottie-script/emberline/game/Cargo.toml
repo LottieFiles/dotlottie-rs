@@ -11,8 +11,10 @@ crate-type = ["cdylib"]
 
 [dependencies]
 dotlottie-script = { path = "../../rust" }
+emberline-art = { path = "../art" }
 emberline-core = { path = "../core" }
-rapier2d = "0.36.1"
+# Later ones have soft bodies, which make the game 140 KB larger, and are not for this.
+rapier2d = "=0.34.0"
 
 [profile.release]
 opt-level = 3

@@ -8,8 +8,6 @@ use crate::geo::{p, P};
 type Stops = [(f32, u32); 4];
 
 pub struct Hue {
-    /// What the names of its pictures begin with.
-    pub pictures: &'static str,
     /// Where the sun or the moon is in the picture of the sky.
     pub light_at: P,
     /// About it: wide, near, and over all that is before it. The color, and how much of it.
@@ -44,7 +42,6 @@ impl Hue {
 }
 
 const DUSK: Hue = Hue {
-    pictures: "",
     light_at: p(0.70, 0.60),
     lights: [(0xFF8A_3AFF, 0x50), (0xFFD9_8AFF, 0x78), (0xFF9A_4AFF, 0x34)],
     fog: [
@@ -66,7 +63,6 @@ const DUSK: Hue = Hue {
 };
 
 const NIGHT: Hue = Hue {
-    pictures: "night-",
     light_at: p(0.78, 0.397),
     lights: [(0x5C93_D0FF, 0x34), (0xC4DC_FFFF, 0x40), (0x6A9A_D8FF, 0x20)],
     fog: [
@@ -88,7 +84,6 @@ const NIGHT: Hue = Hue {
 };
 
 const DAWN: Hue = Hue {
-    pictures: "dawn-",
     light_at: p(0.70, 0.60),
     lights: [(0xFFC2_78FF, 0x40), (0xFFEE_C0FF, 0x70), (0xFFD0_90FF, 0x2C)],
     fog: [

@@ -1,25 +1,29 @@
 //! What is heard.
 
 use dotlottie_script::{Playback, Random, Sound};
+use emberline_art::sound::{DARK, MUSIC, RATE, WIND};
+
+use crate::studio::Heard as Came;
 
 /// Seconds until the music begins anew, over what rings on of the last time.
 const ROUND: f32 = 16.0 * 4.0 * 60.0 / 104.0;
 
 struct Kind {
-    sounds: Vec<Sound>,
+    sounds: Vec<Option<Sound>>,
     /// How long until it may be heard again.
     waits: f32,
 }
 
 pub struct Sounds {
+    /// By `Heard`, and after that those that go on all the time.
     kinds: Vec<Kind>,
-    music: Option<Sound>,
     wind: Option<Playback>,
     dark: Option<Playback>,
     until: f32,
     dice: Random,
 }
 
+/// In the order of `ALL`.
 #[derive(Clone, Copy)]
 #[repr(usize)]
 pub enum Heard {
@@ -43,48 +47,35 @@ pub enum Heard {
     Tick,
 }
 
-const NAMES: [(&str, usize); 15] = [
-    ("step", 4),
-    ("knock", 3),
-    ("chime", 8),
-    ("jump", 1),
-    ("flip", 1),
-    ("land", 1),
-    ("roll", 1),
-    ("crash", 1),
-    ("glass", 1),
-    ("flap", 1),
-    ("wings", 1),
-    ("out", 1),
-    ("beacon", 1),
-    ("whole", 1),
-    ("tick", 1),
-];
-
 impl Sounds {
     pub fn new() -> Self {
-        let load = |(name, count): (&str, usize)| {
-            let of = |nth| if count == 1 { format!("{name}.wav") } else { format!("{name}-{nth}.wav") };
+        let kinds = (0..=MUSIC).map(|_| Kind { sounds: Vec::new(), waits: 0.0 }).collect();
 
-            Kind { sounds: (0..count).filter_map(|nth| Sound::load(&of(nth))).collect(), waits: 0.0 }
-        };
+        Self { kinds, wind: None, dark: None, until: 0.0, dice: Random::new(5) }
+    }
 
-        Self { kinds: NAMES.map(load).into(), music: Sound::load("music.mp3"), wind: None, dark: None, until: 0.0, dice: Random::new(5) }
+    /// Has one be heard from now on.
+    pub fn keep(&mut self, came: Came) {
+        let sounds = &mut self.kinds[came.what].sounds;
+        // Those of a kind come in any order.
+        while sounds.len() <= came.nth {
+            sounds.push(None);
+        }
+        sounds[came.nth] = Some(Sound::from_samples(RATE as u32, came.what == MUSIC, &came.samples));
     }
 
     /// The music, the wind that is stronger the faster it goes, and the dark by how near it is.
     pub fn step(&mut self, delta: f32, speed: f32, pace: f32, dark: f32) {
         self.kinds.iter_mut().for_each(|kind| kind.waits -= delta);
         self.until -= delta;
-        if self.until <= 0.0 {
-            self.until += ROUND;
-            if let Some(music) = &self.music {
-                music.play().set_volume(0.55, 0.0);
-            }
+        let of = |what: usize| self.kinds[what].sounds.first().and_then(Option::as_ref);
+        if let Some(music) = of(MUSIC).filter(|_| self.until <= 0.0) {
+            self.until = ROUND + self.until.max(-0.1);
+            music.play().set_volume(0.55, 0.0);
         }
-        for (playing, name) in [(&mut self.wind, "wind.wav"), (&mut self.dark, "dark.wav")] {
+        for (playing, what) in [(&mut self.wind, WIND), (&mut self.dark, DARK)] {
             if playing.is_none() {
-                *playing = Sound::load(name).map(|sound| sound.play());
+                *playing = of(what).map(Sound::play);
                 if let Some(playing) = playing {
                     playing.set_looping(true).set_volume(0.0, 0.0);
                 }
@@ -106,7 +97,7 @@ impl Sounds {
         }
         kind.waits = if matches!(heard, Heard::Knock) { 0.05 } else { 0.03 };
         let any = (self.dice.unit() * kind.sounds.len() as f32) as usize;
-        let sound = &kind.sounds[nth.unwrap_or(any) % kind.sounds.len()];
+        let Some(sound) = &kind.sounds[nth.unwrap_or(any) % kind.sounds.len()] else { return };
         let speed = if nth.is_some() { 1.0 } else { self.dice.between(0.92, 1.09) };
         sound.play().set_volume(volume.min(1.0), 0.0).set_speed(speed, 0.0);
     }

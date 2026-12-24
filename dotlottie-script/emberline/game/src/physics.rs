@@ -11,6 +11,12 @@ use crate::{
 pub const STEP: f32 = 1.0 / 60.0;
 const PULL: f32 = 12.0;
 
+/// How often a step is solved: for ropes that hold, and for somebody who falls limp and not stiff.
+/// It is of all there is, and not of the bodies that need it: this Rapier forgets what a body asks
+/// for (`additional_solver_iterations`) if another is awake when it is put there.
+const TAUT: usize = 10;
+const LIMP: usize = 8;
+
 const STILL: Group = Group::GROUP_1;
 const LOOSE: Group = Group::GROUP_2;
 const RUNNER: Group = Group::GROUP_3;
@@ -146,6 +152,7 @@ impl Physics {
         let mut world = PhysicsWorld::default();
         world.gravity = Vector::new(0.0, PULL);
         world.integration_parameters.dt = STEP;
+        world.integration_parameters.num_solver_iterations = TAUT;
 
         Self { world, loose: Vec::new(), runner: Vec::new(), is_runner_there: false, doll: None }
     }
@@ -218,8 +225,7 @@ impl Physics {
             let body = RigidBodyBuilder::dynamic()
                 .translation(v(at))
                 .linear_damping(0.9)
-                .angular_damping(2.5)
-                .additional_solver_iterations(6);
+                .angular_damping(2.5);
             let shape = ColliderBuilder::cuboid(LONG * 0.5 - 0.04, THICK * 0.5)
                 .density(5.0)
                 .friction(0.9)
@@ -330,6 +336,7 @@ impl Physics {
     pub fn drop_doll(&mut self, before: &[P; POINTS], now: &[P; POINTS], push: P, spin: f32) {
         self.hide_runner();
         self.take_doll();
+        self.world.integration_parameters.num_solver_iterations = LIMP;
         let mut bodies: Vec<RigidBodyHandle> = Vec::new();
         let mut spots: Vec<Spot> = Vec::new();
         for part in &PARTS {
@@ -345,7 +352,6 @@ impl Physics {
                 .linvel(v(speed))
                 .angvel(turning)
                 .angular_damping(1.2)
-                .additional_solver_iterations(4)
                 .ccd_enabled(true);
             let shape = ColliderBuilder::capsule_from_endpoints(v(-along), v(along), part.thick)
                 .density(part.dense)
@@ -376,6 +382,7 @@ impl Physics {
     }
 
     pub fn take_doll(&mut self) {
+        self.world.integration_parameters.num_solver_iterations = TAUT;
         for body in self.doll.take().into_iter().flat_map(|doll| doll.bodies) {
             self.world.remove_body(body);
         }

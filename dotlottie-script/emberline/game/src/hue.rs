@@ -24,6 +24,8 @@ pub struct Hue {
     pub shards: [u32; 2],
     /// Poles and frames.
     pub iron: u32,
+    /// A bridge: its planks, their edges, and the ropes behind and before.
+    pub bridge: [u32; 4],
     pub dust: u32,
     pub mote: u32,
     pub leaf: u32,
@@ -56,6 +58,7 @@ const DUSK: Hue = Hue {
     pane: [(0.0, 0xFFE3_BCA8), (0.4, 0xE8A0_9450), (0.62, 0xFFD2_A690), (1.0, 0x9C6A_8858)],
     shards: [0xE9B8_A2B8, 0xFFF3_DCE8],
     iron: 0x2417_2AFF,
+    bridge: [0x9A58_44FF, 0x3A20_2CFF, 0x4A2C_38FF, 0x2417_2AFF],
     dust: 0xE9B4_9AFF,
     mote: 0xFFD9_9A8C,
     leaf: 0x7A35_2EFF,
@@ -77,6 +80,7 @@ const NIGHT: Hue = Hue {
     pane: [(0.0, 0xC8DE_FAA0), (0.4, 0x7E9C_C850), (0.62, 0xB4D0_F490), (1.0, 0x4A64_9458)],
     shards: [0xA8C2_E6B8, 0xEAF4_FFE8],
     iron: 0x0C12_22FF,
+    bridge: [0x3E44_5EFF, 0x1218_2AFF, 0x2430_4AFF, 0x0C12_22FF],
     dust: 0x8FA8_CCFF,
     mote: 0x9EBC_E68C,
     leaf: 0x2A3A_58FF,
@@ -98,6 +102,7 @@ const DAWN: Hue = Hue {
     pane: [(0.0, 0xF4FA_FFA8), (0.4, 0xB8D2_E450), (0.62, 0xFFF0_DC98), (1.0, 0x88A4_BC58)],
     shards: [0xD8E6_F0B8, 0xFFFC_F4F0],
     iron: 0x3A34_46FF,
+    bridge: [0xA887_72FF, 0x5C46_4AFF, 0x6E5C_62FF, 0x3A34_46FF],
     dust: 0xF0D4_BEFF,
     mote: 0xFFF0_CC8C,
     leaf: 0x7A56_3EFF,

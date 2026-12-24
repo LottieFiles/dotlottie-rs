@@ -25,7 +25,9 @@ set it again before the script starts, as `play.mjs` does.
     node play.mjs       # at http://127.0.0.1:4173, with the web player of ~/Projects/dotlottie-web
 
 The player has to be of the same contract (`dotlottie-rs/wit/script.wit`) as the script, or it
-does not start.
+does not start. One from before `set-stops` took one list wants the script built with a
+`game/src/stops.rs` that gives `set_stops` the offsets and the colours apart, against the
+`dotlottie-script/rust` of that time.
 
 ## What is where
 

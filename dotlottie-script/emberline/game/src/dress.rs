@@ -533,19 +533,19 @@ struct Deck {
 }
 
 impl Deck {
-    fn new(ends: [P; 2], behind: &Group, before: &Group) -> Self {
+    fn new(ends: [P; 2], hue: &Hue, behind: &Group, before: &Group) -> Self {
         let [tops, edges, back, front] = std::array::from_fn(|_| Shape::new());
-        tops.fill(0x9A58_44FF);
-        edges.fill(0x3A20_2CFF);
-        back.stroke(2.0, 0x4A2C_38FF);
-        front.stroke(2.4, 0x2417_2AFF);
+        tops.fill(hue.bridge[0]);
+        edges.fill(hue.bridge[1]);
+        back.stroke(2.0, hue.bridge[2]);
+        front.stroke(2.4, hue.bridge[3]);
         let posts = [LEAN * 0.6, LEAN * -0.6].map(|side| {
             let shape = Shape::new();
             for end in ends {
                 let at = (end + side) * PX;
                 shape.rect(at.x - 3.4, at.y - 1.05 * PX, 6.8, 1.12 * PX, 2.0);
             }
-            shape.fill(IRON);
+            shape.fill(hue.iron);
             shape
         });
         behind.add(&posts[0]).add(&back).add(&edges).add(&tops);
@@ -657,7 +657,7 @@ impl Dress {
         let last = self.owns.iter().map(|(nth, ..)| *nth + 1).max().unwrap_or(0);
         for roof in course.roofs.iter().filter(|roof| roof.nth >= last) {
             if let Some(bridge) = &roof.bridge {
-                self.owns.push((roof.nth, 0, bridge.ends[0].x, Own::Deck(Deck::new(bridge.ends, &self.behind, &self.before))));
+                self.owns.push((roof.nth, 0, bridge.ends[0].x, Own::Deck(Deck::new(bridge.ends, self.hue, &self.behind, &self.before))));
             }
             for (which, stood) in roof.things.iter().enumerate() {
                 let at = stood.at;

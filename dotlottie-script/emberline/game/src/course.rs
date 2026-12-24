@@ -53,7 +53,8 @@ impl Rope {
     pub fn knots(&self) -> Vec<P> {
         let [left, right] = self.poles.map(|pole| pole + p(0.0, -self.high));
         let long = right.x - left.x;
-        let count = (long / 0.3) as usize;
+        // A little more, as it is to be the same number wherever the rope is.
+        let count = (long / 0.3 + 0.01) as usize;
 
         (0..=count).map(|nth| {
             let t = nth as f32 / count as f32;

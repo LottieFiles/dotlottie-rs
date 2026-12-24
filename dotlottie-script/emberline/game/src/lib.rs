@@ -413,7 +413,7 @@ impl Emberline {
                 if *since > 0.55 && *since - STEP <= 0.55 {
                     let far = (self.end - self.runner.feet.x).max(1.0);
                     let hint = if self.is_touch { "TAP  run again" } else { "SPACE  run again        ESC  levels" };
-                    let head = if self.light.is_out() { "The dark caught up" } else { "The lamp went out" };
+                    let head = if self.light.is_out() { "The dark caught up" } else { "You fell" };
                     self.signs.show(head, &format!("{far:.0} m to the beacon,  {} of {} lanterns lit", self.lit, self.lamps), hint, None);
                 }
             }
@@ -680,6 +680,8 @@ impl Emberline {
     fn write(&mut self, delta: f32) {
         self.title.see(delta, self.time, self.scene == Scene::Title, self.there);
         self.map.see(delta, self.time, self.scene == Scene::Title, self.level, &self.won, self.is_touch, &mut self.path);
+        // The name of a level waits until it can be seen.
+        let delta = if self.is_there { delta } else { 0.0 };
         if self.signs.catches(delta) {
             self.sounds.play(Heard::Chime, 0.8, Some(5));
         }

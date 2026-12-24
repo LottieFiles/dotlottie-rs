@@ -153,6 +153,9 @@ fn play(level: &'static Level, drain: f32, mut player: Player, tells: bool) -> W
         }
     }
     went.all = lamps.len();
+    if went.end == End::Beacon {
+        assert_eq!(went.all, course.lamps(), "lanterns of {}", level.name);
+    }
 
     went
 }

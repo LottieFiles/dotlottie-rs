@@ -1006,6 +1006,36 @@ clock. So these are to compare the engines by, and not to a few percent.
 - Measured before the last four interfaces and the effects were there. Those are to be run
   with the phone awake: asleep, it turns its fastest core off and halves the clock.
 
+### The demos
+
+The five files of the demo page, in the app `sample-scripts` of dotlottie-android on the same
+phone, drawn with OpenGL ES at 1080 by 608 and with sound. Frames a second, as the median of the
+last 5 of 9 seconds from the start of the app. One run each, on battery at 35 %, not throttled,
+and the display does 120. So these are to tell what can be used, and no more.
+
+|                             | WAMR       | wasmtime |
+| --------------------------- | ---------- | -------- |
+| Emberline, a level as well  | 120        | 120      |
+| KickSHIFT, its title        | 60         | 117      |
+| Ink                         | 28         | 115      |
+| Particles                   | 15         | 56       |
+| Glide, once its land is made | 4–8       | 60       |
+| The library for arm64       | 4.5 MB     | 10.3 MB  |
+
+- Emberline drew nothing for 3 s on wasmtime, which compiled it by then. On WAMR it is there
+  within the first second.
+- Glide makes its land for some 5 s on WAMR first, so its number is from the 3 s after that.
+- Ink, particles and Glide compute every pixel or every particle, and scale down by themselves:
+  what they show is coarser on WAMR as well as slower.
+
+## Of ThorVG
+
+- **A JPEG with 4:4:4 color as FFmpeg writes it is not drawn**, with a script or without. FFmpeg
+  gives all three components a sampling of 1x2, and `tvgJpgd.cpp` knows only 1x1 for the second
+  and third (`JPGD_UNSUPPORTED_SAMP_FACTORS`), in every version since June 2026. The header is
+  read, so loading succeeds: a script's `picture.load` answers true, `natural-size` has the size,
+  and nothing is seen. 4:2:0, which is what most programs write, is drawn.
+
 ## Not measured yet
 
-iOS, the effects on Android, Rive on web, and the large examples on WAMR.
+iOS, the effects on Android, Rive on web, and the frame times of the large examples on WAMR.

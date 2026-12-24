@@ -1,0 +1,32 @@
+[package]
+name = "emberline"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "A run over the roofs at dusk, as a dotLottie script"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+dotlottie-script = { path = "../../rust" }
+emberline-core = { path = "../core" }
+rapier2d = "0.36.1"
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true
+
+# To try things out: it is there in a few seconds, and nearly as fast.
+[profile.quick]
+inherits = "release"
+codegen-units = 16
+lto = false
+incremental = true
+strip = false
+
+[workspace]

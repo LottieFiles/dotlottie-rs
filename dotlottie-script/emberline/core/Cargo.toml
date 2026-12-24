@@ -1,0 +1,9 @@
+[package]
+name = "emberline-core"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "What Emberline and the tool that makes its pictures both need"
+
+[workspace]

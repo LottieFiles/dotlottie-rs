@@ -1,0 +1,1 @@
+{"version":"2","animations":[],"scripts":[{"id":"game","name":"Emberline","width":1280,"height":720,"inputs":[{"id":"save","type":"text","value":""}]}],"initial":{"script":"game"}}

@@ -1,0 +1,18 @@
+[package]
+name = "emberline-check"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Plays Emberline without a player, far faster than it is seen"
+
+[dependencies]
+emberline-core = { path = "../core" }
+rapier2d = "0.36.1"
+
+[profile.release]
+debug = false
+incremental = true
+codegen-units = 16
+
+[workspace]

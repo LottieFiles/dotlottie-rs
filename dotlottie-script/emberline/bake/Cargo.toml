@@ -1,0 +1,20 @@
+[package]
+name = "emberline-bake"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Makes what Emberline has in its .lottie: the moves and the pictures"
+
+[dependencies]
+emberline-core = { path = "../core" }
+tiny-skia = "0.11"
+
+[profile.release]
+opt-level = 3
+debug = false
+# It is built again and again as the pictures are made.
+incremental = true
+codegen-units = 16
+
+[workspace]

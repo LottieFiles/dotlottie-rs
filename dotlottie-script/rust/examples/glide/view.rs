@@ -40,8 +40,12 @@ pub struct Camera {
     pub roll: f32,
 }
 
+/// The player refuses a path that goes on for more than twice this.
+const FAR_ASIDE: f32 = 50_000.0;
+
 impl Camera {
-    /// Where a point is seen on a picture of a size, and how far it is.
+    /// Where a point is seen on a picture of a size, and how far it is. None of one that is
+    /// behind, or so far aside that nobody sees it: what is steered away from gets there.
     pub fn place(&self, at: Vec2, high: f32, size: Size) -> Option<(Vec2, f32)> {
         let off = (at - self.at).rotated(-self.heading);
         if off.x < 1.0 {
@@ -52,7 +56,7 @@ impl Camera {
         let y =
             (self.high - high) / off.x * scale + size.height * self.horizon + x * self.roll.tan();
 
-        Some((Vec2::new(x + size.width / 2.0, y), off.x))
+        (x.abs().max(y.abs()) < FAR_ASIDE).then_some((Vec2::new(x + size.width / 2.0, y), off.x))
     }
 }
 

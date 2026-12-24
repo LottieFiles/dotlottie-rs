@@ -22,10 +22,10 @@ use super::{
     },
 };
 
-/// The ball is drawn this wide, and its pattern comes round after this much rolling.
+/// The ball is drawn this wide, and its pattern comes round after a fifth of a turn.
 const BALL_ART: f32 = 128.0;
 const BALL_ART_R: f32 = 60.0;
-const BALL_TURN: f32 = 120.0;
+const BALL_TURN: f32 = BALL_R * TAU / 5.0;
 
 /// How far aside a shadow is for each unit that what throws it is above the floor.
 const SHADOW: V3 = v3(0.25, 0.31, 0.0);
@@ -345,7 +345,6 @@ impl Scene {
     pub fn new(arena: &'static Arena, below: &Group) -> Self {
         let root = put(below, Group::new());
         let bowl = Bowl::new(arena, &root);
-        bowl.run();
         let [lights, softs] = [(); 2].map(|()| put(&bowl.floor, Group::new()));
         let ball_soft = glow(&softs, arena.shade, 0.75);
         let [shadows, marks] = [faded(arena.shade, 0.34), faded(0xFFFFFF, 0.45)]

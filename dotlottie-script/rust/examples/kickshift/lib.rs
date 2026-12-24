@@ -566,9 +566,9 @@ impl Game {
             ("DEFEAT", 0xFF5A5F)
         };
         self.ui
-            .title(words, cx, port.y + 64.0, 60.0)
+            .title(words, cx, port.y + 54.0, 60.0)
             .fill(hex(color));
-        self.ui.text(&score, cx, port.y + 122.0, 30.0, WHITE, 0.5);
+        self.ui.text(&score, cx, port.y + 126.0, 30.0, WHITE, 0.5);
 
         let again = match (kind, won) {
             (Kind::Cup(_), true) => "NEXT ROUND",
@@ -582,7 +582,7 @@ impl Game {
             .button("MENU", cx - 180.0, y, 240.0, 62.0, Act::Menu, GREY);
 
         let top = cy - 190.0 + (6 - count) as f32 * 18.0;
-        let height = 54.0 + count as f32 * 44.0;
+        let height = 64.0 + count as f32 * 44.0;
         self.ui.card(cx - 400.0, top, 800.0, height);
         let columns = [
             ("GOALS", 40.0),

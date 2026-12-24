@@ -26,7 +26,8 @@ use super::{
 /// Where the light comes from.
 pub const LIGHT: V3 = v3(-0.36, -0.46, 0.81);
 
-/// The skyline is drawn this wide for a full turn, with the horizon this far down it.
+/// The skyline is drawn this wide for a full turn, with the horizon this far down it. It ends
+/// just under that, as the floor is in front of the rest.
 const SKY_WIDTH: f32 = 3600.0;
 const SKY_HORIZON: f32 = 500.0;
 /// How wide the lines on the floor are.
@@ -777,11 +778,6 @@ impl Bowl {
         }
     }
 
-    /// Starts what moves by itself.
-    pub fn run(&self) {
-        self.skyline.iter().for_each(Art::run);
-    }
-
     pub fn set_colors(&self, colors: [u32; 2]) {
         for (tint, color) in self.tints.iter().zip(colors) {
             tint.fill(faded(color, self.arena.tint));
@@ -821,9 +817,11 @@ impl Bowl {
             left += wide;
         }
         for (nth, strip) in self.skyline.iter().enumerate() {
+            let x = left - nth as f32 * wide;
             strip
+                .set_visible(x < port.x + port.width && x + wide > port.x)
                 .set_scale(scale, scale)
-                .set_position(left - nth as f32 * wide, horizon - SKY_HORIZON * scale);
+                .set_position(x, horizon - SKY_HORIZON * scale);
         }
     }
 

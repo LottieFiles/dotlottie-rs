@@ -7,15 +7,16 @@ use super::{
     motion::{Block, LANE},
 };
 
+/// What the particles move on: the stage.
 pub const WIDTH: usize = 1280;
 pub const HEIGHT: usize = 720;
-/// How many counts are kept at once: one for every core that counts.
+/// How many counts are kept at once at most: one for every core that counts.
 const TALLIES: usize = 8;
+/// How many blocks are worth a count of their own, which has to be cleared and added up.
+const BLOCKS: usize = 512;
 /// The glow is worked out for every four by four pixels, in bands of four
 /// rows.
 const COARSE: usize = 4;
-const LOW: usize = WIDTH / COARSE;
-const BANDS: usize = HEIGHT / COARSE;
 const SHADES: usize = 4096;
 
 /// The colors the light goes through as there is more of it.
@@ -26,18 +27,18 @@ const THEMES: [[u32; 6]; 4] = [
     [0x030a08, 0x00553f, 0x00b36b, 0xa4e84a, 0xfff07a, 0xffffff],
 ];
 
-type Tally = [u16; WIDTH * HEIGHT];
-type Row = [u16; WIDTH];
-
 pub struct Light {
-    tallies: Vec<Tally>,
-    counts: Vec<[Row; COARSE]>,
+    /// Pixels of the picture. What is kept of it has whole bands, so there may be rows below it.
+    wide: usize,
+    high: usize,
+    tallies: Vec<Vec<u16>>,
+    counts: Vec<u16>,
     /// The counts of every sixteen pixels, then spread out to its sides, and
     /// up and down.
-    low: Vec<[f32; LOW]>,
-    wide: Vec<[f32; LOW]>,
-    glow: Vec<[f32; LOW]>,
-    pixels: Vec<[[[u8; 4]; WIDTH]; COARSE]>,
+    low: Vec<f32>,
+    aside: Vec<f32>,
+    glow: Vec<f32>,
+    pixels: Vec<[u8; 4]>,
     shades: Vec<[f32; 3]>,
     shown: Vec<[u8; 4]>,
     theme: usize,
@@ -56,8 +57,8 @@ fn shade(theme: usize, index: usize) -> [f32; 3] {
 }
 
 /// Spreads a line out: each is told of `reach` on either side.
-fn blur<const N: usize>(from: impl Fn(usize) -> f32, to: &mut [f32; N], reach: usize) {
-    let at = |index: usize| from(index.min(N - 1));
+fn blur(from: &[f32], to: &mut [f32], reach: usize) {
+    let at = |index: usize| from[index.min(from.len() - 1)];
     let mut sum: f32 = (0..reach).map(at).sum::<f32>() + at(0) * reach as f32;
     for (index, to) in to.iter_mut().enumerate() {
         sum += at(index + reach);
@@ -67,18 +68,39 @@ fn blur<const N: usize>(from: impl Fn(usize) -> f32, to: &mut [f32; N], reach: u
 }
 
 impl Light {
-    pub fn new() -> Self {
-        Self {
-            tallies: vec![[0; WIDTH * HEIGHT]; TALLIES],
-            counts: vec![[[0; WIDTH]; COARSE]; BANDS],
-            low: vec![[0.0; LOW]; BANDS],
-            wide: vec![[0.0; LOW]; BANDS],
-            glow: vec![[0.0; LOW]; BANDS],
-            pixels: vec![[[[0, 0, 0, 255]; WIDTH]; COARSE]; BANDS],
+    pub fn new(wide: usize) -> Self {
+        let mut light = Self {
+            wide: 0,
+            high: 0,
+            tallies: Vec::new(),
+            counts: Vec::new(),
+            low: Vec::new(),
+            aside: Vec::new(),
+            glow: Vec::new(),
+            pixels: Vec::new(),
             shades: (0..SHADES).map(|index| shade(0, index)).collect(),
             shown: vec![[0; 4]; SHADES],
             theme: 0,
+        };
+        light.fit(wide);
+
+        light
+    }
+
+    /// Has the picture be so many pixels wide, a multiple of [`COARSE`].
+    pub fn fit(&mut self, wide: usize) {
+        if self.wide == wide {
+            return;
         }
+        let high = wide * HEIGHT / WIDTH;
+        let bands = high.div_ceil(COARSE);
+        let all = wide * bands * COARSE;
+        let low = vec![0.0; wide / COARSE * bands];
+        (self.wide, self.high) = (wide, high);
+        self.tallies = vec![vec![0; all]; TALLIES];
+        self.counts = vec![0; all];
+        (self.low, self.aside, self.glow) = (low.clone(), low.clone(), low);
+        self.pixels = vec![[0, 0, 0, 255]; all];
     }
 
     pub fn next_colors(&mut self) {
@@ -86,58 +108,68 @@ impl Light {
     }
 
     pub fn shine(&mut self, blocks: &[Block], delta: f32, picture: &Picture) {
-        let part = |nth: usize| nth * blocks.len() / TALLIES;
-        jobs::run(&mut self.tallies, |nth, tally| {
+        let wide = self.wide;
+        let across = wide / COARSE;
+        // Pixels to a unit of the stage.
+        let scale = wide as f32 / WIDTH as f32;
+        let used = (blocks.len() / BLOCKS).clamp(1, TALLIES);
+        let part = |nth: usize| nth * blocks.len() / used;
+        jobs::run(&mut self.tallies[..used], |nth, tally| {
             tally.fill(0);
             for block in &blocks[part(nth)..part(nth + 1)] {
-                for lane in 0..LANE {
-                    let at = block.y[lane] as usize * WIDTH + block.x[lane] as usize;
+                // Apart from the counting, for this to be done for four at once.
+                let places: [u32; LANE] = std::array::from_fn(|lane| {
+                    let [x, y] = [block.x[lane], block.y[lane]].map(|at| (at * scale) as u32);
+
+                    y * wide as u32 + x
+                });
+                for at in places {
                     // `motion` keeps them within the picture.
-                    if let Some(count) = tally.get_mut(at) {
+                    if let Some(count) = tally.get_mut(at as usize) {
                         *count += 1;
                     }
                 }
             }
         });
 
-        let tallies = &self.tallies;
-        jobs::run(&mut self.counts, |band, rows| {
-            for (nth, row) in rows.iter_mut().enumerate() {
-                let from = (band * COARSE + nth) * WIDTH;
-                row.copy_from_slice(&tallies[0][from..from + WIDTH]);
-                for tally in &tallies[1..] {
-                    for (sum, count) in row.iter_mut().zip(&tally[from..from + WIDTH]) {
-                        *sum += count;
-                    }
+        let tallies = &self.tallies[..used];
+        let counts = self.counts.chunks_mut(wide * COARSE);
+        let mut bands: Vec<_> = counts.zip(self.low.chunks_mut(across)).collect();
+        jobs::run(&mut bands, |band, (counts, low)| {
+            let from = band * COARSE * wide;
+            counts.copy_from_slice(&tallies[0][from..from + counts.len()]);
+            for tally in &tallies[1..] {
+                for (sum, count) in counts.iter_mut().zip(&tally[from..]) {
+                    *sum += count;
+                }
+            }
+            low.fill(0.0);
+            for row in counts.chunks_exact(wide) {
+                for (low, some) in low.iter_mut().zip(row.as_chunks::<COARSE>().0) {
+                    let sum: u32 = some.iter().map(|&count| u32::from(count)).sum();
+                    *low += sum as f32 / (COARSE * COARSE) as f32;
                 }
             }
         });
-
-        let counts = &self.counts;
-        jobs::run(&mut self.low, |band, low| {
-            for (index, low) in low.iter_mut().enumerate() {
-                let rows = counts[band].iter();
-                let sum: u32 = rows
-                    .flat_map(|row| &row[index * COARSE..(index + 1) * COARSE])
-                    .map(|&count| u32::from(count))
-                    .sum();
-                *low = sum as f32 / (COARSE * COARSE) as f32;
-            }
-        });
+        // As far on the stage, however many pixels that is.
+        let reach = ((5.0 * scale).round() as usize).max(1);
         // Twice, for it to fade out and not end.
         for _ in 0..2 {
             let low = &self.low;
-            jobs::run(&mut self.wide, |band, wide| {
-                blur(|at| low[band][at], wide, 5)
+            let mut rows: Vec<_> = self.aside.chunks_mut(across).collect();
+            jobs::run(&mut rows, |band, aside| {
+                blur(&low[band * across..][..across], aside, reach);
             });
-            let wide = &self.wide;
-            jobs::run(&mut self.glow, |band, glow| {
-                let bands = band.saturating_sub(5)..=(band + 5).min(BANDS - 1);
+            let aside = &self.aside;
+            let mut rows: Vec<_> = self.glow.chunks_mut(across).collect();
+            let last = rows.len() - 1;
+            jobs::run(&mut rows, |band, glow| {
+                let bands = band.saturating_sub(reach)..=(band + reach).min(last);
                 let share = 1.0 / bands.clone().count() as f32;
                 glow.fill(0.0);
                 for near in bands {
-                    for (glow, wide) in glow.iter_mut().zip(&wide[near]) {
-                        *glow += wide * share;
+                    for (glow, aside) in glow.iter_mut().zip(&aside[near * across..][..across]) {
+                        *glow += aside * share;
                     }
                 }
             });
@@ -153,30 +185,34 @@ impl Light {
             *shown = [color[0] as u8, color[1] as u8, color[2] as u8, 255];
         }
         // As bright however many there are.
-        let average = (blocks.len() * LANE) as f32 / (WIDTH * HEIGHT) as f32;
+        let average = (blocks.len() * LANE) as f32 / (wide * self.high) as f32;
         let (bright, glowing) = (34.0 / average, 26.0 / average);
-        let (low, shown) = (&self.low, &self.shown);
-        jobs::run(&mut self.pixels, |band, rows| {
-            let below = &low[(band + 1).min(BANDS - 1)];
-            for (nth, row) in rows.iter_mut().enumerate() {
+        let (low, shown, counts) = (&self.low, &self.shown, &self.counts);
+        let mut bands: Vec<_> = self.pixels.chunks_mut(wide * COARSE).collect();
+        let last = bands.len() - 1;
+        jobs::run(&mut bands, |band, pixels| {
+            let above = &low[band * across..][..across];
+            let below = &low[(band + 1).min(last) * across..][..across];
+            let counts = &counts[band * COARSE * wide..][..pixels.len()];
+            let rows = pixels.chunks_exact_mut(wide);
+            for (nth, (row, counts)) in rows.zip(counts.chunks_exact(wide)).enumerate() {
                 let down = nth as f32 / COARSE as f32;
-                let counts = &counts[band][nth];
-                let glow = |at: usize| low[band][at] + (below[at] - low[band][at]) * down;
+                let glow = |at: usize| above[at] + (below[at] - above[at]) * down;
                 let mut here = glow(0);
-                for cell in 0..LOW {
-                    let next = glow((cell + 1).min(LOW - 1));
+                let cells = row.as_chunks_mut::<COARSE>().0.iter_mut();
+                for (cell, (row, counts)) in cells.zip(counts.as_chunks::<COARSE>().0).enumerate() {
+                    let next = glow((cell + 1).min(across - 1));
                     let step = (next - here) / COARSE as f32;
-                    for across in 0..COARSE {
-                        let at = cell * COARSE + across;
-                        let lit = f32::from(counts[at]) * bright
-                            + (here + step * across as f32) * glowing;
+                    for at in 0..COARSE {
+                        let lit =
+                            f32::from(counts[at]) * bright + (here + step * at as f32) * glowing;
                         row[at] = shown[(lit as usize).min(SHADES - 1)];
                     }
                     here = next;
                 }
             }
         });
-        let pixels = self.pixels.as_flattened().as_flattened();
-        picture.set_pixels(WIDTH as u32, HEIGHT as u32, pixels.as_flattened());
+        let pixels = &self.pixels[..wide * self.high];
+        picture.set_pixels(wide as u32, self.high as u32, pixels.as_flattened());
     }
 }

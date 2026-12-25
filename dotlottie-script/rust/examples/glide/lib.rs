@@ -3,7 +3,8 @@
 //! flies itself until the pointer or the arrows steer it.
 //!
 //! Hold the pointer or space to go faster. 1, 2 and 3 are how many pixels there are, which it
-//! then keeps to. Otherwise there are fewer where they do not get done in time.
+//! then keeps to. Otherwise there are as many as the canvas shows, and fewer where they do not
+//! get done in time.
 
 mod air;
 #[path = "../kit/mod.rs"]
@@ -12,13 +13,16 @@ mod land;
 mod show;
 mod view;
 
-use std::f32::consts::{PI, TAU};
+use std::{
+    f32::consts::{PI, TAU},
+    ops::RangeInclusive,
+};
 
 use dotlottie_script::*;
 
 use self::{
     air::Air,
-    kit::{Color, Label, Random, Vec2},
+    kit::{seen_width, Color, Label, Random, Vec2},
     land::{Land, Making},
     show::Show,
     view::{Camera, View},
@@ -26,6 +30,8 @@ use self::{
 
 /// How many pixels wide the picture is.
 const WIDTHS: [usize; 3] = [640, 960, 1280];
+/// As many as the canvas shows, of these.
+const SEEN: RangeInclusive<usize> = WIDTHS[0]..=WIDTHS[2];
 /// Where there are too many to draw in time, one after the other.
 const LESS: [usize; 2] = [640, 480];
 const RINGS: usize = 7;
@@ -53,6 +59,8 @@ struct Glide {
     idle: f32,
     /// Seconds of frames that came late, less those that did not.
     late: f32,
+    /// How many pixels wide the canvas has it.
+    seen: usize,
 
     at: Vec2,
     high: f32,
@@ -219,10 +227,11 @@ impl Glide {
         let picture = Picture::new();
         picture.set_size(stage.width, stage.height);
         root().add(&picture);
+        let seen = seen_width(stage, SEEN);
 
         Self {
             land,
-            view: View::new(WIDTHS[2]),
+            view: View::new(seen),
             camera: Camera {
                 at,
                 high: high + 8.0,
@@ -234,6 +243,7 @@ impl Glide {
             time: 0.0,
             idle: 99.0,
             late: 0.0,
+            seen,
             at,
             high,
             heading: 0.2,
@@ -278,6 +288,15 @@ impl Glide {
             if key_pressed(key) && self.view.width() != width {
                 self.view = View::new(width);
                 self.late = -1e9;
+            }
+        }
+        // The canvas has another size.
+        let seen = seen_width(self.stage, SEEN);
+        if seen != self.seen {
+            self.seen = seen;
+            if self.late > -1e8 {
+                self.view = View::new(seen);
+                self.late = 0.0;
             }
         }
         // Fewer pixels where there are too many to draw in time.

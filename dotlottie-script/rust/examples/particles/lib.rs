@@ -1,7 +1,7 @@
 //! Up to two million particles, every one worked out every frame. Hold the
 //! pointer to pull them, 1 to 3 change how many there are, space has them take
 //! the next shape. There are fewer where the machine cannot do 60 frames a second
-//! with all of them.
+//! with all of them, and the picture has as many pixels as the canvas shows.
 //!
 //! Every frame, as jobs on every core: the particles move, four at once
 //! (`motion`), are counted on every pixel, and the counts are made light
@@ -16,11 +16,13 @@ mod motion;
 mod pad;
 mod shapes;
 
+use std::ops::RangeInclusive;
+
 use dotlottie_script::*;
 
 use self::{
-    kit::{math::middle, Random, Vec2},
-    light::Light,
+    kit::{math::middle, seen_width, Random, Vec2},
+    light::{Light, WIDTH},
     motion::{move_all, Block, Well},
     pad::Pad,
     shapes::{Finder, Shape},
@@ -28,6 +30,8 @@ use self::{
 
 /// How many particles 1, 2 and 3 are, in blocks.
 const SIZES: [usize; 3] = [1 << 10, 1 << 12, 1 << 13];
+/// How many pixels wide the picture may be: as many as the canvas shows, of these.
+const SEEN: RangeInclusive<usize> = 480..=WIDTH;
 /// How long they are free and how long they hold a shape, in seconds.
 const FREE: f32 = 7.0;
 const HELD: f32 = 5.5;
@@ -133,7 +137,7 @@ impl Script for Particles {
 
         let mut particles = Self {
             blocks: Vec::with_capacity(SIZES[2]),
-            light: Light::new(),
+            light: Light::new(seen_width(stage, SEEN)),
             homes: Vec::new(),
             finder: Worker::new(),
             asked: 0,
@@ -190,6 +194,7 @@ impl Script for Particles {
         let wells = self.wells(&pointer);
         let speed = move_all(&mut self.blocks, &wells, &self.homes, delta);
         self.pad.update(speed);
+        self.light.fit(seen_width(self.stage, SEEN));
         self.light.shine(&self.blocks, delta, &self.picture);
     }
 }

@@ -2,22 +2,28 @@
 //! (`bells`), and so does what you draw. It plays by itself until you do.
 //!
 //! The pointer draws, and space is a burst. 1, 2 and 3 are how fine the color is, which it
-//! then keeps to. Otherwise it is coarser where it does not get done in time.
+//! then keeps to. Otherwise it is as fine as the canvas shows it, and coarser where it does
+//! not get done in time.
 
 mod bells;
 mod fluid;
 #[path = "../kit/mod.rs"]
 mod kit;
 
+use std::ops::RangeInclusive;
+
 use dotlottie_script::*;
 
 use self::{
     bells::Bells,
     fluid::{between, Fluid, ACROSS},
-    kit::{math::middle, Color, F32x4, Random, Vec2},
+    kit::{math::middle, seen_width, Color, F32x4, Random, Vec2},
 };
 
 const WIDTHS: [usize; 3] = [480, 960, 1280];
+/// As fine as the canvas shows it, of these: with fewer pixels the color runs out of its lines
+/// as it is carried, which is seen on a small canvas too.
+const SEEN: RangeInclusive<usize> = WIDTHS[1]..=WIDTHS[2];
 const COLORS: [u32; 6] = [0xff2e63, 0xff9a1f, 0x18d6b0, 0x2d7dff, 0xa63dff, 0xffd43d];
 /// Seconds between the drops that come by themselves.
 const BEAT: f32 = 60.0 / 92.0 / 2.0;
@@ -53,6 +59,17 @@ impl Dye {
             next: empty,
             pixels: vec![[0; 4]; width * height],
         }
+    }
+
+    /// The same color, with so many pixels across.
+    fn at_width(&self, width: usize) -> Self {
+        let mut dye = Self::new(width);
+        let place = |at: usize| at * self.width / width;
+        for (nth, color) in dye.now.iter_mut().enumerate() {
+            *color = self.now[place(nth / width) * self.width + place(nth % width)];
+        }
+
+        dye
     }
 
     /// Adds a drop; the point and the reach are parts of the width.
@@ -153,6 +170,8 @@ struct Ink {
     time: f32,
     idle: f32,
     late: f32,
+    /// How many pixels wide the canvas has it.
+    seen: usize,
     next: f32,
     beat: u32,
     color: usize,
@@ -199,14 +218,16 @@ impl Script for Ink {
         let picture = Picture::new();
         picture.set_size(stage.width, stage.height);
         root().add(&picture);
+        let seen = seen_width(stage, SEEN);
 
         Self {
             fluid: Fluid::new(),
-            dye: Dye::new(WIDTHS[2]),
+            dye: Dye::new(seen),
             random: Random::new(21),
             time: 0.0,
             idle: 99.0,
             late: 0.0,
+            seen,
             next: 0.0,
             beat: 0,
             color: 0,
@@ -229,8 +250,17 @@ impl Script for Ink {
             .zip(WIDTHS)
         {
             if key_pressed(key) && self.dye.width != width {
-                self.dye = Dye::new(width);
+                self.dye = self.dye.at_width(width);
                 self.late = f32::NEG_INFINITY;
+            }
+        }
+        // The canvas has another size.
+        let seen = seen_width(self.stage, SEEN);
+        if seen != self.seen {
+            self.seen = seen;
+            if self.late.is_finite() {
+                self.dye = self.dye.at_width(seen);
+                self.late = 0.0;
             }
         }
         // Coarser where it does not come in time.
@@ -242,7 +272,7 @@ impl Script for Ink {
                 f32::NEG_INFINITY
             });
         if self.late > 0.8 && self.dye.width > WIDTHS[0] {
-            self.dye = Dye::new(WIDTHS[0]);
+            self.dye = self.dye.at_width(WIDTHS[0]);
             self.fluid.rounds = 14;
         }
 

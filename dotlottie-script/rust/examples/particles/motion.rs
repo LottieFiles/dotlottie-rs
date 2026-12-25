@@ -53,7 +53,7 @@ impl Block {
     }
 
     fn step(&mut self, wells: &[Well], homes: Option<&[[f32; 2]; LANE]>, delta: f32) {
-        // A pixel less, for every place to be one of the picture's.
+        // One less, for every place to be on a pixel of the picture.
         let right = F32x4::splat(WIDTH as f32 - 1.0);
         let bottom = F32x4::splat(HEIGHT as f32 - 1.0);
         let (zero, one) = (F32x4::splat(0.0), F32x4::splat(1.0));

@@ -701,6 +701,26 @@ fewer pixels of their own where they were late.
 
 One run each, so a few frames more or less say nothing.
 
+### As many pixels as the canvas shows
+
+`device.canvas-size` tells a script how many pixels there are. `ink`, `glide` and `particles` made
+1280 x 720 on any canvas before, and make no more than it shows now. Whole frames in milliseconds,
+before and after in turns, 2026-12-25, on a canvas of 1104 x 621: the most that the demo page has
+on a screen with one pixel to a point. The bench draws on the CPU in Chromium 148, the page with
+WebGL, on 8 threads.
+
+|                      | bench, 8 threads | bench, 1 thread | page       |
+| -------------------- | ---------------- | --------------- | ---------- |
+| ink                  | 15.3 → 10.1      | 48.7 → 34.4     | 9.6 → 7.3  |
+| glide                | 12.9 → 7.9       | 40.9 → 29.3     | 7.4 → 5.8  |
+| particles, 262,144   | 7.7 → 3.8        | 11.7 → 6.8      | 2.8 → 2.4  |
+| particles, 2,097,152 | 11.3 → 7.3       | 25.4 → 20.8     | 5.8 → 4.9  |
+
+- The CPU gains more, as it does not have to stretch the picture any more.
+- On a canvas of 1280 x 720 and more there is nothing to gain: all took as long as before, within
+  5%. The demo page is 2208 wide on a screen with two pixels to a point.
+- `ink` makes 960 x 540 at least. With fewer its color blurs, on a small canvas too.
+
 ### The limit of a frame
 
 There is none since 2026-12-24, so a script that does not return holds its thread for ever.

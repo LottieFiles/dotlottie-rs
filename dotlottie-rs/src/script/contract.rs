@@ -318,6 +318,9 @@ contract! {
         SlotsSetPoint Tape "set-point"(I32, I32, F32, F32);
         SlotsReset Tape "reset"(I32, I32);
     }
+    "device" {
+        DeviceCanvasSize Peek "canvas-size"(ToTwo);
+    }
 }
 
 /// The function a module imports as `name` of `module`, whichever version of

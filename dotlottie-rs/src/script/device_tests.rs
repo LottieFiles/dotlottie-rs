@@ -1,12 +1,13 @@
 //! What a script is told of the device, by one that reads it.
 
-use super::{link, mailbox, InputEvent, Script, ScriptError};
+use super::{link, mailbox, Given, InputEvent, Script, ScriptError};
 use crate::assets::Assets;
 use crate::{ColorSpace, Fit, Layout, Player};
 
 const IMPORTS: &str = r#"
     (import "dotlottie:script/device@0.1.0" "event-at" (func $event (param i32 i32)))
-    (import "dotlottie:script/device@0.1.0" "viewport" (func $viewport (param i32)))"#;
+    (import "dotlottie:script/device@0.1.0" "viewport" (func $viewport (param i32)))
+    (import "dotlottie:script/device@0.1.0" "canvas-size" (func $canvas (param i32)))"#;
 const PLAIN: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
 /// Where the script below has what it read: how many events, the viewport as `init` and
@@ -106,6 +107,60 @@ fn a_script_reads_what_happened_since_the_last_update() {
     assert_eq!(update(&many).0, mailbox::MAX_EVENTS);
 }
 
+/// It is that of the canvas and not of the stage, in `init` too, and the new one once the
+/// canvas has another. A script that asks for nothing else is told it.
+#[test]
+fn a_script_reads_how_many_pixels_the_canvas_has() {
+    const LAST: u32 = (1 << 16) - 8;
+
+    let _player = player();
+    let import = r#"(import "dotlottie:script/device@0.1.0" "canvas-size"
+        (func $canvas (param i32)))"#;
+    let update = format!(
+        "(i32.store (i32.const {VIEWPORT}) (i32.const 7))
+         (call $canvas (i32.const {})) (call $canvas (i32.const {LAST}))",
+        VIEWPORT - 8
+    );
+    let init = format!("(call $canvas (i32.const {AT_INIT}))");
+    let wasm = script(import, "", &init, &update);
+    let twice = [2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0];
+    let given = Given::new(Assets::default());
+    let mut script = Script::load_on(&wasm, [64.0, 32.0], given, &twice, [128.0, 100.0]).unwrap();
+    assert_eq!(floats(&script, AT_INIT), [128.0, 100.0]);
+
+    for canvas in [[128.0, 100.0], [1920.0, 1080.0], [1.0, 1.0]] {
+        script.tell(&twice, canvas).unwrap();
+        script.update(0.0).unwrap();
+        assert_eq!(floats(&script, VIEWPORT - 8), canvas);
+        assert_eq!(floats(&script, LAST), canvas);
+        // No more than two numbers.
+        assert_eq!(script.vm.read(VIEWPORT), 7);
+    }
+}
+
+/// Every job is told the same, on any thread.
+#[test]
+fn a_job_reads_how_many_pixels_the_canvas_has() {
+    const JOBS: u32 = 64;
+
+    let _player = player();
+    let imports = format!(
+        r#"{IMPORTS} (import "dotlottie:script/jobs@0.1.0" "run" (func $run (param i32)))"#
+    );
+    let job = format!(
+        r#"(func (export "dotlottie:script/work@0.1.0#job") (param $n i32)
+            (call $canvas (i32.add (i32.const {EVENTS}) (i32.mul (local.get $n) (i32.const 8)))))"#
+    );
+    let run = format!("(call $run (i32.const {JOBS}))");
+    let wasm = script(&imports, &job, "", &run);
+    let mut script = Script::load(&wasm, [64.0, 32.0], Assets::default()).unwrap();
+    script.tell(&PLAIN, [640.0, 320.0]).unwrap();
+    script.update(0.0).unwrap();
+    for nth in 0..JOBS {
+        assert_eq!(floats(&script, EVENTS + 8 * nth), [640.0, 320.0], "{nth}");
+    }
+}
+
 /// The record as the Component Model lays it out is what the mailbox has.
 #[test]
 fn an_event_is_laid_out_as_the_wit_has_it() {
@@ -191,6 +246,9 @@ fn a_script_reads_only_events_and_writes_only_its_memory() {
         ("$viewport", (1 << 16) - 12),
         ("$viewport", -16),
         ("$viewport", i32::MIN),
+        ("$canvas", (1 << 16) - 4),
+        ("$canvas", -8),
+        ("$canvas", i32::MIN),
     ] {
         let ran = run(&format!("(call {function} (i32.const {to}))"));
         assert!(
@@ -304,4 +362,47 @@ fn a_player_hands_input_to_its_script() {
         .is_err());
     player.unload_script();
     player.script_device_event(&EVENT).unwrap();
+}
+
+/// By the player, it is what is drawn on, whatever the stage and the layout, from the first
+/// frame of a canvas on.
+#[test]
+fn a_player_tells_its_script_how_many_pixels_there_are() {
+    let mut player = player();
+    let draws = format!(
+        r#"{IMPORTS}
+        (import "dotlottie:script/scene@0.1.0" "[constructor]node" (func $new (param i32) (result i32)))
+        (import "dotlottie:script/scene@0.1.0" "[method]node.add" (func $add (param i32 i32)))
+        (import "dotlottie:script/scene@0.1.0" "root" (func $root (result i32)))
+        (import "dotlottie:script/shape@0.1.0" "clear" (func $clear (param i32)))
+        (import "dotlottie:script/shape@0.1.0" "rect" (func $rect (param i32 f32 f32 f32 f32 f32)))
+        (import "dotlottie:script/shape@0.1.0" "fill" (func $fill (param i32 i32)))
+        (global $node (mut i32) (i32.const 0))"#
+    );
+    let init =
+        "(global.set $node (call $new (i32.const 1))) (call $add (call $root) (global.get $node))
+        (call $fill (global.get $node) (i32.const 0xFF0000FF))";
+    // An eighth of the pixels, as units of the stage.
+    let update = "(call $canvas (i32.const 64))
+        (call $clear (global.get $node))
+        (call $rect (global.get $node) (f32.const 0) (f32.const 0)
+            (f32.div (f32.load (i32.const 64)) (f32.const 8))
+            (f32.div (f32.load (i32.const 68)) (f32.const 8)) (f32.const 0))";
+    let wasm = script(&draws, "", init, update);
+
+    player
+        .set_layout(Layout::new(Fit::Contain, [0.0, 0.0]))
+        .unwrap();
+    player.load_script_data(&wasm, 32.0, 32.0).unwrap();
+    // How large the canvas is, and the square: 8 by 8 units and 2 pixels to each, and so on.
+    for (width, height, drawn) in [(64, 64, 16 * 16), (128, 64, 32 * 16), (32, 32, 4 * 4)] {
+        player
+            .set_sw_target(width, height, ColorSpace::ABGR8888)
+            .unwrap();
+        player.tick(16.0).unwrap();
+        assert_eq!(player.script_error(), None);
+        let pixels = &player.pixels()[..(width * height) as usize];
+        let reds = pixels.iter().filter(|pixel| **pixel == 0xFF00_00FF);
+        assert_eq!(reds.count(), drawn, "{width} by {height}");
+    }
 }

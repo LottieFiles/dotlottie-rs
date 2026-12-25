@@ -42,9 +42,9 @@ mod sound;
 mod workers;
 
 pub use device::{
-    key_down, key_pressed, key_released, pointer, pointers, viewport, Event, Key, Modifiers,
-    Pointer, BLUR, KEY_DOWN, KEY_UP, POINTER_CANCEL, POINTER_DOWN, POINTER_LEAVE, POINTER_MOVE,
-    POINTER_UP, TEXT, WHEEL,
+    canvas_size, key_down, key_pressed, key_released, pointer, pointers, viewport, Event, Key,
+    Modifiers, Pointer, BLUR, KEY_DOWN, KEY_UP, POINTER_CANCEL, POINTER_DOWN, POINTER_LEAVE,
+    POINTER_MOVE, POINTER_UP, TEXT, WHEEL,
 };
 pub use inputs::{
     BooleanInput, ChoiceInput, ColorInput, NumberInput, NumbersInput, TextInput, TriggerInput,

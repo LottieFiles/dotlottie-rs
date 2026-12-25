@@ -131,8 +131,9 @@ for event in device::events() {
 
 `pointer()` is the mouse, or the first finger that is down; `pointers()` are all of them.
 Every place is on the stage, whatever the size of the canvas and wherever the stage is on
-it; `viewport()` says which part of the stage the canvas shows. `key_pressed` and
-`pressed` are true for one `update`, and also if the key went up again before it.
+it; `viewport()` says which part of the stage the canvas shows, and `canvas_size()` how many
+pixels that is, for pictures that a script makes. `key_pressed` and `pressed` are true for one
+`update`, and also if the key went up again before it.
 
 Events are there for one `update`, and up to 254 of them. If there are more, moves are
 added up, and presses are kept. If even those are too many, all is let go: the script is

@@ -28,7 +28,7 @@ mod message;
 mod path;
 #[path = "../../../dotlottie-script/rust/src/random.rs"]
 mod random;
-pub use device::{key_down, key_pressed, pointer, Key, Pointer};
+pub use device::{canvas_size, key_down, key_pressed, pointer, viewport, Key, Pointer};
 pub use message::Message;
 pub use path::Path;
 pub use random::Random;
@@ -91,7 +91,9 @@ impl GradientStop {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Rect;
+pub struct Rect {
+    pub width: f32,
+}
 
 pub trait Script: Sized + 'static {
     fn init(stage: Size) -> Self;
@@ -420,8 +422,16 @@ pub mod raw {
                     EVENTS.with_borrow(|events| events.get(nth as usize).copied())
                 }
 
+                // The stage of every demo, and a pixel for each of its units.
                 pub fn viewport() -> crate::Rect {
-                    crate::Rect
+                    crate::Rect { width: 1280.0 }
+                }
+
+                pub fn canvas_size() -> crate::Size {
+                    crate::Size {
+                        width: 1280.0,
+                        height: 720.0,
+                    }
                 }
             }
         }

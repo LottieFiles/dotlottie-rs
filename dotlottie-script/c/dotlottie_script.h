@@ -123,6 +123,7 @@ enum { DL_CLOSE, DL_MOVE, DL_LINE, DL_CUBIC };
  *   for (uint32_t nth = 0; dl_device_event_at(nth, &it), it.is_some; nth++) ... */
 DL_IMPORT("device", "event-at") void dl_device_event_at(uint32_t index, dl_maybe_event *to);
 DL_IMPORT("device", "viewport") void dl_device_viewport(dl_rect *to);
+DL_IMPORT("device", "canvas-size") void dl_device_canvas_size(dl_size *to);
 
 /* inputs. What the app and the script share, as the manifest lists it: both read it and
  * both set it. Look them up in `init`. */

@@ -632,6 +632,7 @@ impl Host {
                 | Call::AnimationIsComplete
                 | Call::DeviceEventAt
                 | Call::DeviceViewport
+                | Call::DeviceCanvasSize
                 | Call::InputsFind
                 | Call::InputsChanged
                 | Call::InputsNumber

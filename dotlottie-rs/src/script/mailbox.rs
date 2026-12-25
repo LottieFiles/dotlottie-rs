@@ -20,6 +20,8 @@ pub(crate) const ANSWERED: u32 = 28;
 pub(crate) const DEVICE: u32 = 32;
 /// The part of the stage that the canvas shows: four `f32`.
 pub(crate) const VIEWPORT: u32 = DEVICE + 4;
+/// The size of the canvas in pixels: two `f32`.
+pub(crate) const CANVAS_SIZE: u32 = VIEWPORT + 16;
 pub(crate) const EVENTS: u32 = DEVICE + EVENT_LEN;
 /// Bytes of an event, as the Component Model lays the record out.
 pub(crate) const EVENT_LEN: u32 = 1 << EVENT_SHIFT;

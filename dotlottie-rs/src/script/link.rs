@@ -632,7 +632,7 @@ impl Body<'_> {
             }
             How::Peek => {
                 let is_there = self.local(I32, after + 1);
-                self.peek(&args, [end, is_there]);
+                self.peek(index, &args, [end, is_there]);
             }
             How::Get => {
                 let is_float = function.result == Some(Num::F32);
@@ -787,16 +787,22 @@ impl Body<'_> {
     }
 
     /// Copies what the script was told of the device to where it wants that, which is the
-    /// last of `args`: an event, if the first is its index, or else the viewport.
-    fn peek(&mut self, args: &[(u8, u32)], [from, is_there]: [u32; 2]) {
+    /// last of `args`: an event, if the first is its index, or else what of the canvas
+    /// `index` of the contract asks for.
+    fn peek(&mut self, index: usize, args: &[(u8, u32)], [from, is_there]: [u32; 2]) {
         match *args {
             [(_, to)] => {
+                let (at, len) = if index == contract::Call::DeviceCanvasSize as usize {
+                    (mailbox::CANVAS_SIZE, 8)
+                } else {
+                    (mailbox::VIEWPORT, 16)
+                };
                 self.op(op::LOCAL_GET, to);
-                self.check_access(mailbox::SIZE, 16, None);
+                self.check_access(mailbox::SIZE, len, None);
                 self.op(op::LOCAL_SET, to);
                 self.constant(0);
                 self.op(op::LOCAL_SET, from);
-                self.copy([from, mailbox::VIEWPORT], [to, mailbox::SIZE], 16);
+                self.copy([from, at], [to, mailbox::SIZE], len);
             }
             [(_, nth), (_, to)] => {
                 self.op(op::LOCAL_GET, nth);

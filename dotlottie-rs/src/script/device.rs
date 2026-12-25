@@ -247,6 +247,7 @@ impl Device {
             self.back = inverse(fitted);
             let viewport = self.viewport().map(f32::to_bits);
             self.rows[0][1..5].copy_from_slice(&viewport);
+            self.rows[0][5..7].copy_from_slice(&canvas.map(f32::to_bits));
         }
 
         let back = self.back;
@@ -446,6 +447,7 @@ mod tests {
         device.tell(&turned, [100.0, 50.0], |words| {
             let floats: Vec<_> = words.iter().map(|word| f32::from_bits(*word)).collect();
             assert_eq!(floats[1..5], [0.0, -45.0, 25.0, 50.0]);
+            assert_eq!(floats[5..7], [100.0, 50.0]);
             assert_eq!(floats[10..14], [3.0, -10.0, 2.0, -0.5]);
         });
         // A stage of no size on the canvas is not divided by.

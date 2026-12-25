@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use crate::raw::dotlottie::script::device;
-use crate::{Point, Rect};
+use crate::{Point, Rect, Size};
 
 pub use device::{Event, Modifiers};
 
@@ -31,6 +31,12 @@ pub fn events() -> impl Iterator<Item = Event> {
 /// The part of the stage that the canvas shows, which can be more than all of it.
 pub fn viewport() -> Rect {
     device::viewport()
+}
+
+/// The size of the canvas in pixels. Over that of [`viewport`], it is how many pixels a unit
+/// of the stage has.
+pub fn canvas_size() -> Size {
+    device::canvas_size()
 }
 
 /// A key, by where it is on a US keyboard. Its number is what an [`Event`] has as `code`,

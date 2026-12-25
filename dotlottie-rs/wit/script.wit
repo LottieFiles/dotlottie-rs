@@ -504,7 +504,7 @@ interface effects {
 /// presses are not lost. If presses alone are too many, those before are dropped, and a `blur`
 /// is there in their place.
 interface device {
-  use types.{point, rect};
+  use types.{point, size, rect};
 
   flags modifiers {
     shift,
@@ -554,8 +554,15 @@ interface device {
 
   /// The event of that number, from 0 on. None after the last.
   event-at: func(index: u32) -> option<event>;
-  /// The part of the stage that the canvas shows, which can be more than all of it.
+  /// The part of the stage that the canvas shows, which can be more than all of it. Use it to
+  /// place things at the edges, or to fill all that is seen. What is outside is not drawn
+  /// anyway, but a script can save its own time by not moving it.
   viewport: func() -> rect;
+  /// The size of the canvas in pixels, which can change while the script runs. `viewport` is
+  /// the part of the stage that is on it, so `canvas-size` over `viewport` is how many pixels a
+  /// unit of the stage has. Use it to make pictures as fine as they are seen, and not to place
+  /// things.
+  canvas-size: func() -> size;
 }
 
 /// What the app and the script share: the `inputs` that the manifest lists for the script, up
@@ -667,8 +674,9 @@ interface audio {
 interface lifecycle {
   use types.{size};
 
-  /// Called once, before all else. The size of the stage stays the same: see
-  /// `device.viewport` for what of it the canvas shows.
+  /// Called once, before all else. `stage` is the `width` and `height` of the manifest, which
+  /// is the space that nodes are placed in. It stays the same however large the canvas is: see
+  /// `device.viewport` for what of it is shown, and `device.canvas-size` for the pixels.
   init: func(stage: size);
   /// Called each frame, with the seconds since the last. That can be 0, and is not capped: it
   /// may be long after the app was in the background.
@@ -688,8 +696,9 @@ interface jobs {
   /// A job stops the script if it:
   /// - grows the memory;
   /// - needs more than its 64 KiB of stack;
-  /// - calls the player, but for these: `node.id`, `device.event-at`, `device.viewport`, and of
-  ///   `inputs` `changed`, `number`, `boolean`, `color`, `choice` and `fired`.
+  /// - calls the player, but for these: `node.id`, `device.event-at`, `device.viewport`,
+  ///   `device.canvas-size`, and of `inputs` `changed`, `number`, `boolean`, `color`, `choice` and
+  ///   `fired`.
   run: func(count: u32);
 }
 

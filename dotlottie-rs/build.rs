@@ -809,7 +809,9 @@ mod wamr {
         cfg!(feature = "script")
             && (has("CARGO_CFG_SCRIPT_WAMR")
                 || is("CARGO_CFG_TARGET_VENDOR", "apple") && !is("CARGO_CFG_TARGET_OS", "macos")
-                || is("CARGO_CFG_TARGET_OS", "android") && !has("CARGO_CFG_SCRIPT_WASMTIME"))
+                || is("CARGO_CFG_TARGET_OS", "android")
+                    && !has("CARGO_CFG_SCRIPT_WASMTIME")
+                    && !has("CARGO_CFG_SCRIPT_WALRUS"))
     }
 
     pub fn build() -> io::Result<()> {
@@ -874,6 +876,170 @@ mod wamr {
     }
 }
 
+/// The engine that `src/script/runtime/walrus.rs` runs scripts on, which compiles them. An
+/// experiment: `deps/walrus/update.sh` gets its sources.
+mod walrus {
+    use std::env;
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    const WABT: &[&str] = &[
+        "binary-reader-logging.cc",
+        "binary-reader.cc",
+        "binary.cc",
+        "binding-hash.cc",
+        "common.cc",
+        "component.cc",
+        "config.cc",
+        "expr-visitor.cc",
+        "feature.cc",
+        "leb128.cc",
+        "opcode.cc",
+        "shared-validator.cc",
+        "stream.cc",
+        "type-checker.cc",
+        "utf8.cc",
+        "walrus/binary-reader-walrus.cc",
+        // The validator prints types by it.
+        "binary-reader-ir.cc",
+        "ir.cc",
+        "token.cc",
+    ];
+    const DEFINES: &[(&str, &str)] = &[
+        ("NDEBUG", "1"),
+        ("WALRUS", "1"),
+        ("WALRUS_64", "1"),
+        ("WALRUS_ENABLE_JIT", "1"),
+        // A page is never written and run at the same time.
+        ("SLJIT_WX_EXECUTABLE_ALLOCATOR", "1"),
+        // Bytes of a thread's stack that starting a script may take, and those that it leaves
+        // for the player at the end of a small one, which is as much as on WAMR.
+        ("STACK_LIMIT_FROM_BASE", "(128 << 10)"),
+        ("STACK_LIMIT_FROM_END", "(64 << 10)"),
+    ];
+
+    fn sources(folder: &Path, into: &mut Vec<PathBuf>) -> io::Result<()> {
+        for entry in fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                sources(&path, into)?;
+            } else if path.extension().is_some_and(|is| is == "cpp") {
+                into.push(path);
+            }
+        }
+
+        Ok(())
+    }
+
+    pub fn build() -> io::Result<()> {
+        if !cfg!(feature = "script") || env::var("CARGO_CFG_SCRIPT_WALRUS").is_err() {
+            return Ok(());
+        }
+        let deps = Path::new("deps/walrus");
+        println!("cargo:rerun-if-changed={}", deps.display());
+        let root = deps.join("walrus");
+        if !root.join(".is").exists() {
+            panic!("Walrus is not there: run dotlottie-rs/deps/walrus/update.sh");
+        }
+
+        let mut core = Vec::new();
+        for folder in ["interpreter", "jit", "runtime", "util"] {
+            sources(&root.join("src").join(folder), &mut core)?;
+        }
+        core.push(root.join("src/parser/WASMParser.cpp"));
+        core.push(deps.join("dotlottie.cpp"));
+        core.sort();
+
+        let wabt = root.join("third_party/wabt");
+        let out = PathBuf::from(env::var("OUT_DIR").unwrap_or_default());
+        write_config(&wabt, &out.join("wabt"))?;
+
+        let mut build = cc::Build::new();
+        build
+            .cpp(true)
+            .files(core)
+            .files(WABT.iter().map(|file| wabt.join("src").join(file)))
+            .include(deps)
+            .include(root.join("src"))
+            .include(root.join("third_party/sljit/sljit_src"))
+            .include(wabt.join("include"))
+            .include(wabt.join("include/string-view-lite"))
+            .include(&out)
+            // For size it is 0.26 MB less, and takes twice as long for paths.
+            .opt_level(2)
+            .warnings(false)
+            .flag("-std=c++14")
+            .flag("-fno-rtti")
+            .flag("-fexceptions")
+            .flag_if_supported("-w")
+            .flag_if_supported("-fno-math-errno")
+            .flag_if_supported("-ffp-contract=off")
+            .flag_if_supported("-fno-lto")
+            .flag_if_supported("-ffunction-sections")
+            .flag_if_supported("-fdata-sections")
+            .flag_if_supported("-fvisibility=hidden");
+        if build.get_compiler().is_like_clang() {
+            build.flag("-fdenormal-fp-math=ieee");
+        } else {
+            build.flag("-frounding-math").flag("-fsignaling-nans");
+        }
+        for (name, value) in DEFINES {
+            build.define(name, *value);
+        }
+        if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "android") {
+            build.define("WALRUS_ANDROID", "1");
+        }
+        build.compile("dotlottie_walrus");
+        // It is no C++, and what is above calls it.
+        cc::Build::new()
+            .file(wabt.join("src/opcode-code-table.c"))
+            .include(wabt.join("include"))
+            .include(&out)
+            .opt_level(2)
+            .warnings(false)
+            .flag_if_supported("-fvisibility=hidden")
+            .compile("dotlottie_walrus_codes");
+
+        bindgen::Builder::default()
+            .header(deps.join("dotlottie.h").display().to_string())
+            .allowlist_function("dotlottie_walrus_.*")
+            // The player has it.
+            .blocklist_function("dotlottie_walrus_flush")
+            .generate()
+            .map_err(io::Error::other)?
+            .write_to_file(out.join("walrus.rs"))
+    }
+
+    /// What CMake would make of `config.h.in`, for clang or GCC on what has POSIX.
+    fn write_config(wabt: &Path, into: &Path) -> io::Result<()> {
+        const YES: &[&str] = &[
+            "HAVE_ALLOCA_H",
+            "HAVE_UNISTD_H",
+            "HAVE_SNPRINTF",
+            "HAVE_SSIZE_T",
+            "HAVE_STRCASECMP",
+            "COMPILER_IS_CLANG",
+            "WITH_EXCEPTIONS",
+        ];
+
+        let template = fs::read_to_string(wabt.join("src/config.h.in"))?;
+        let mut config = String::new();
+        for line in template.lines() {
+            if let Some(name) = line.strip_prefix("#cmakedefine01 ") {
+                let is = u8::from(YES.contains(&name.trim()));
+                config += &format!("#define {} {is}\n", name.trim());
+            } else if !line.starts_with("#cmakedefine ") {
+                config += &line.replace("@SIZEOF_SIZE_T@", "__SIZEOF_SIZE_T__");
+                config.push('\n');
+            }
+        }
+        fs::create_dir_all(into)?;
+
+        fs::write(into.join("config.h"), config)
+    }
+}
+
 /// Scripts were never run where a pointer has 32 bits, but in a browser. wasmtime would
 /// build there, and interpret them with all its size.
 fn refuse_scripts_on_32_bits() {
@@ -893,6 +1059,7 @@ fn main() -> std::io::Result<()> {
         thorvg::build()?;
     }
     wamr::build()?;
+    walrus::build()?;
 
     Ok(())
 }

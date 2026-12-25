@@ -1,6 +1,6 @@
 BINDINGS_DIR ?= dotlottie-rs/build
 
-.PHONY: all help list-platforms setup clean test test-script bench-script bench-demos script-examples clippy fmt native native-opengl native-webgpu native-clean
+.PHONY: all help list-platforms setup clean test test-script test-script-walrus bench-script bench-demos script-examples clippy fmt native native-opengl native-webgpu native-clean
 
 # Must come before the includes so that it is the default target.
 all: help
@@ -38,7 +38,7 @@ help:
 	@echo "  make android-x86_64             x86_64"
 	@echo "  make android-x86                x86"
 	@echo "  make android-armv7              ARMv7"
-	@echo "    ANDROID_SCRIPT_ENGINE=wamr|wasmtime, with FEATURES=script,... (default: wamr)"
+	@echo "    ANDROID_SCRIPT_ENGINE=wamr|wasmtime|walrus, with FEATURES=script,... (default: wamr)"
 	@echo ""
 	@echo "Apple targets:"
 	@echo "  make apple-macos                All macOS architectures"
@@ -128,6 +128,11 @@ test:
 test-script:
 	cargo test --manifest-path dotlottie-rs/Cargo.toml --features script-bench --lib --test script -- --test-threads=1
 	RUSTFLAGS="--cfg script_wamr" cargo test --manifest-path dotlottie-rs/Cargo.toml --target-dir dotlottie-rs/target/wamr --features script-bench --lib --test script -- --test-threads=1
+
+# The same on Walrus, which Android can have.
+test-script-walrus:
+	dotlottie-rs/deps/walrus/update.sh
+	RUSTFLAGS="--cfg script_walrus" cargo test --manifest-path dotlottie-rs/Cargo.toml --target-dir dotlottie-rs/target/walrus --features script-bench --lib --test script -- --test-threads=1
 
 bench-script:
 	cargo bench --manifest-path dotlottie-rs/Cargo.toml --features script-bench --bench script

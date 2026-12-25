@@ -21,9 +21,10 @@ ifdef FEATURES
 endif
 
 # What runs scripts, where FEATURES has `script`: `wamr` interprets them, `wasmtime` compiles
-# them and is 8 MB. See BUILD_SYSTEM.md for which to take.
+# them and is 8 MB. `walrus` compiles them too and is smaller, and is an experiment. See
+# BUILD_SYSTEM.md for which to take.
 ANDROID_SCRIPT_ENGINE ?= wamr
-ANDROID_SCRIPT_FLAGS = $(if $(filter wasmtime,$(ANDROID_SCRIPT_ENGINE)),RUSTFLAGS="$(strip $(RUSTFLAGS) --cfg script_wasmtime)")
+ANDROID_SCRIPT_FLAGS = $(if $(filter wasmtime walrus,$(ANDROID_SCRIPT_ENGINE)),RUSTFLAGS="$(strip $(RUSTFLAGS) --cfg script_$(ANDROID_SCRIPT_ENGINE))")
 
 RELEASE_DIR ?= release
 ANDROID_RELEASE_DIR ?= $(RELEASE_DIR)/android
@@ -32,7 +33,7 @@ LIBCPP_SHARED_LIB ?= libc++_shared.so
 define check_android_platform_support
 $(if $(ANDROID_NDK_HOME),,$(error "Please set ANDROID_NDK_HOME to your Android NDK installation path."))
 $(if $(filter Darwin Linux,$(UNAME_S)),,$(error "Android builds not supported on $(UNAME_S). Requires macOS or Linux with Android NDK."))
-$(if $(filter wasmtime wamr,$(ANDROID_SCRIPT_ENGINE)),,$(error "ANDROID_SCRIPT_ENGINE is wamr or wasmtime, not '$(ANDROID_SCRIPT_ENGINE)'"))
+$(if $(filter wasmtime wamr walrus,$(ANDROID_SCRIPT_ENGINE)),,$(error "ANDROID_SCRIPT_ENGINE is wamr, wasmtime or walrus, not '$(ANDROID_SCRIPT_ENGINE)'"))
 endef
 
 ifeq ($(UNAME_S),Darwin)
@@ -78,7 +79,11 @@ ANDROID_CXX_armv7 = $(ANDROID_TOOLCHAIN)/bin/armv7a-linux-androideabi$(API_LEVEL
 CRATE_VERSION = $(shell grep -m 1 'version =' dotlottie-rs/Cargo.toml | grep -o '[0-9][0-9.]*')
 COMMIT_HASH := $(shell git rev-parse --short HEAD)
 
-.PHONY: android android-aarch64 android-x86_64 android-x86 android-armv7 android-package android-setup android-clean
+.PHONY: android android-script-engine android-aarch64 android-x86_64 android-x86 android-armv7 android-package android-setup android-clean
+
+# Walrus is not kept here.
+android-script-engine:
+	@if [ "$(ANDROID_SCRIPT_ENGINE)" = walrus ]; then dotlottie-rs/deps/walrus/update.sh; fi
 
 android-check-ndk:
 	@if [ ! -d "$(ANDROID_NDK_HOME)" ]; then \
@@ -122,7 +127,7 @@ ANDROID_LIB_NAME = libdotlottie_rs.so
 android: $(addprefix android-,aarch64 x86_64 x86 armv7) android-package
 	@echo "✓ All Android builds complete"
 
-android-aarch64: android-check-ndk
+android-aarch64: android-check-ndk android-script-engine
 	$(call check_android_platform_support)
 	@echo "→ Building Android aarch64..."
 	@ANDROID_NDK_HOME="$(ANDROID_NDK_HOME)" \
@@ -152,7 +157,7 @@ android-aarch64: android-check-ndk
 	fi
 	@echo "✓ Android aarch64 build complete"
 
-android-x86_64: android-check-ndk
+android-x86_64: android-check-ndk android-script-engine
 	$(call check_android_platform_support)
 	@echo "→ Building Android x86_64..."
 	@ANDROID_NDK_HOME="$(ANDROID_NDK_HOME)" \
@@ -182,7 +187,7 @@ android-x86_64: android-check-ndk
 	fi
 	@echo "✓ Android x86_64 build complete"
 
-android-x86: android-check-ndk
+android-x86: android-check-ndk android-script-engine
 	$(call check_android_platform_support)
 	@echo "→ Building Android x86..."
 	@ANDROID_NDK_HOME="$(ANDROID_NDK_HOME)" \
@@ -212,7 +217,7 @@ android-x86: android-check-ndk
 	fi
 	@echo "✓ Android x86 build complete"
 
-android-armv7: android-check-ndk
+android-armv7: android-check-ndk android-script-engine
 	$(call check_android_platform_support)
 	@echo "→ Building Android ARMv7..."
 	@ANDROID_NDK_HOME="$(ANDROID_NDK_HOME)" \

@@ -1,0 +1,229 @@
+diff --git a/src/jit/Backend.cpp b/src/jit/Backend.cpp
+index 95392c8..0829f0b 100644
+--- a/src/jit/Backend.cpp
++++ b/src/jit/Backend.cpp
+@@ -18,7 +18,6 @@
+ 
+ #include "Walrus.h"
+ 
+-#include "GCUtil.h"
+ #include "runtime/GCArray.h"
+ #include "runtime/GCStruct.h"
+ #include "runtime/GCException.h"
+diff --git a/src/jit/MemoryInl.h b/src/jit/MemoryInl.h
+index 2762580..3873c6f 100644
+--- a/src/jit/MemoryInl.h
++++ b/src/jit/MemoryInl.h
+@@ -154,7 +154,9 @@ void MemAddress::check(sljit_compiler* compiler, Operand* offsetOperand, uint64_
+     sljit_uw offset = static_cast<sljit_uw>(offset64);
+ 
+     if (SLJIT_IS_IMM(offsetArg.arg)) {
+-        offset += static_cast<sljit_uw>(offsetArg.argw);
++        // An address of 32 bits is never below 0, but the constant is here as if it could be.
++        offset += (info & Instruction::kMemory64) ? static_cast<sljit_uw>(offsetArg.argw)
++                                                  : static_cast<sljit_uw>(static_cast<sljit_u32>(offsetArg.argw));
+ 
+         if (UNLIKELY(offset > maximumMemorySize - size)) {
+             // This memory load is never successful.
+diff --git a/src/runtime/ExecutionState.cpp b/src/runtime/ExecutionState.cpp
+index e4f1500..5f7f497 100644
+--- a/src/runtime/ExecutionState.cpp
++++ b/src/runtime/ExecutionState.cpp
+@@ -23,6 +23,7 @@
+ #endif
+ 
+ namespace Walrus {
++thread_local size_t ExecutionState::s_stackLimitFromBase = STACK_LIMIT_FROM_BASE;
+ thread_local ExecutionState* ExecutionState::s_ownedFrames;
+ 
+ MAY_THREAD_LOCAL ExecutionState::ThreadStackBound ExecutionState::s_threadStackBound;
+diff --git a/src/runtime/ExecutionState.h b/src/runtime/ExecutionState.h
+index b1f6303..3f647cc 100644
+--- a/src/runtime/ExecutionState.h
++++ b/src/runtime/ExecutionState.h
+@@ -97,6 +97,9 @@ public:
+         return m_capacity;
+     }
+ 
++    // Bytes of its stack that what a thread calls from now on may have.
++    static thread_local size_t s_stackLimitFromBase;
++
+     size_t stackLimit() const
+     {
+         return m_stackLimit;
+@@ -144,9 +147,9 @@ private:
+         // Keep the limit at least STACK_LIMIT_FROM_END inside the current
+         // thread's stack so that the check fires on small-stacked threads.
+ #ifdef STACK_GROWS_DOWN
+-        m_stackLimit = std::max(m_stackLimit - STACK_LIMIT_FROM_BASE, threadStackBound());
++        m_stackLimit = std::max(m_stackLimit - s_stackLimitFromBase, threadStackBound());
+ #else
+-        m_stackLimit = std::min(m_stackLimit + STACK_LIMIT_FROM_BASE, threadStackBound());
++        m_stackLimit = std::min(m_stackLimit + s_stackLimitFromBase, threadStackBound());
+ #endif
+     }
+ 
+diff --git a/src/runtime/Function.cpp b/src/runtime/Function.cpp
+index 0e40b5a..72e1914 100644
+--- a/src/runtime/Function.cpp
++++ b/src/runtime/Function.cpp
+@@ -102,8 +102,8 @@ ImportedFunction* ImportedFunction::createImportedFunction(Store* store,
+ 
+ void ImportedFunction::call(ExecutionState& state, Value* argv, Value* result)
+ {
++    // The limit is that of the script. What it calls has what is left after that.
+     ExecutionState newState(state, this);
+-    CHECK_STACK_LIMIT(newState);
+     m_callback(newState, argv, result, m_data);
+ }
+ 
+diff --git a/src/runtime/JITExec.cpp b/src/runtime/JITExec.cpp
+index ed17845..86ff975 100644
+--- a/src/runtime/JITExec.cpp
++++ b/src/runtime/JITExec.cpp
+@@ -16,7 +16,6 @@
+ 
+ #include "Walrus.h"
+ 
+-#include "GCUtil.h"
+ #include "runtime/JITExec.h"
+ #include "runtime/Instance.h"
+ #include "runtime/Module.h"
+diff --git a/src/runtime/Memory.cpp b/src/runtime/Memory.cpp
+index 7f96687..b1077ea 100644
+--- a/src/runtime/Memory.cpp
++++ b/src/runtime/Memory.cpp
+@@ -87,6 +87,14 @@ Memory::Memory(uint64_t initialSizeInByte, uint64_t maximumSizeInByte, bool isSh
+ 
+ Memory::~Memory()
+ {
++    freeBuffer();
++}
++
++void Memory::freeBuffer()
++{
++    if (m_isBorrowed) {
++        return;
++    }
+ #if defined(WALRUS_USE_MMAP)
+     if (m_buffer) {
+         munmap(m_buffer, m_reservedSizeInByte);
+@@ -97,6 +105,37 @@ Memory::~Memory()
+ #endif
+ }
+ 
++void Memory::borrow(const Memory& other)
++{
++    if (m_isBorrowed && m_buffer == other.m_buffer && m_sizeInByte == other.m_sizeInByte) {
++        return;
++    }
++    freeBuffer();
++    m_isBorrowed = true;
++    m_buffer = other.m_buffer;
++    m_sizeInByte = m_reservedSizeInByte = m_maximumSizeInByte = other.m_sizeInByte;
++    updateTargetBuffers();
++}
++
++void Memory::updateTargetBuffers()
++{
++    TargetBuffer* targetBuffer = m_targetBuffers;
++    size_t sizeInByteM1 = sizeInByte() > 0 ? sizeInByte() - 1 : 0;
++    size_t sizeInByteM3 = sizeInByte() > 0 ? sizeInByte() - 3 : 0;
++    size_t sizeInByteM7 = sizeInByte() > 0 ? sizeInByte() - 7 : 0;
++    size_t sizeInByteM15 = sizeInByte() > 0 ? sizeInByte() - 15 : 0;
++
++    while (targetBuffer != nullptr) {
++        targetBuffer->sizeInByte = sizeInByte();
++        targetBuffer->sizeInByteM1 = sizeInByteM1;
++        targetBuffer->sizeInByteM3 = sizeInByteM3;
++        targetBuffer->sizeInByteM7 = sizeInByteM7;
++        targetBuffer->sizeInByteM15 = sizeInByteM15;
++        targetBuffer->buffer = buffer();
++        targetBuffer = targetBuffer->next;
++    }
++}
++
+ bool Memory::grow(uint64_t growSizeInByte)
+ {
+     uint64_t newSizeInByte = growSizeInByte + m_sizeInByte;
+@@ -169,21 +208,7 @@ bool Memory::grow(uint64_t growSizeInByte)
+         m_sizeInByte = newSizeInByte;
+ #endif
+ 
+-        TargetBuffer* targetBuffer = m_targetBuffers;
+-        size_t sizeInByteM1 = sizeInByte() > 0 ? sizeInByte() - 1 : 0;
+-        size_t sizeInByteM3 = sizeInByte() > 0 ? sizeInByte() - 3 : 0;
+-        size_t sizeInByteM7 = sizeInByte() > 0 ? sizeInByte() - 7 : 0;
+-        size_t sizeInByteM15 = sizeInByte() > 0 ? sizeInByte() - 15 : 0;
+-
+-        while (targetBuffer != nullptr) {
+-            targetBuffer->sizeInByte = sizeInByte();
+-            targetBuffer->sizeInByteM1 = sizeInByteM1;
+-            targetBuffer->sizeInByteM3 = sizeInByteM3;
+-            targetBuffer->sizeInByteM7 = sizeInByteM7;
+-            targetBuffer->sizeInByteM15 = sizeInByteM15;
+-            targetBuffer->buffer = buffer();
+-            targetBuffer = targetBuffer->next;
+-        }
++        updateTargetBuffers();
+         return true;
+     } else if (newSizeInByte == m_sizeInByte) {
+         return true;
+diff --git a/src/runtime/Memory.h b/src/runtime/Memory.h
+index 431f662..3e85b0a 100644
+--- a/src/runtime/Memory.h
++++ b/src/runtime/Memory.h
+@@ -102,6 +102,9 @@ public:
+     }
+ 
+     bool grow(uint64_t growSizeInByte);
++    // Has this one be the bytes of `other`, which outlives it or lends it others. Its own are
++    // freed. It cannot grow then.
++    void borrow(const Memory& other);
+ 
+     template <typename T>
+     void load(ExecutionState& state, uint32_t offset, uint32_t addend, T* out) const
+@@ -434,6 +437,8 @@ public:
+ private:
+     Memory(uint64_t initialSizeInByte, uint64_t maximumSizeInByte, bool isShared, bool is64);
+ 
++    void freeBuffer();
++    void updateTargetBuffers();
+     void throwRangeException(ExecutionState& state, uint32_t offset, uint32_t addend, uint32_t size) const;
+ 
+     inline void checkAccess(ExecutionState& state, uint32_t offset, uint32_t size, uint32_t addend = 0) const
+@@ -486,6 +491,7 @@ private:
+     TargetBuffer* m_targetBuffers;
+     bool m_isShared;
+     bool m_is64;
++    bool m_isBorrowed = false;
+ };
+ 
+ } // namespace Walrus
+diff --git a/src/runtime/Module.h b/src/runtime/Module.h
+index 69b28b9..a742f6e 100644
+--- a/src/runtime/Module.h
++++ b/src/runtime/Module.h
+@@ -459,6 +459,8 @@ public:
+ #if defined(WALRUS_ENABLE_JIT)
+     /* Passing 0 as functionsLength compiles all functions. */
+     void jitCompile(ModuleFunction** functions, size_t functionsLength, uint32_t JITFlags);
++    // False if there was no memory for the code. No function may be called then.
++    bool isCompiled() const { return m_jitModule != nullptr; }
+ #endif
+ 
+ private:
+diff --git a/src/runtime/Store.h b/src/runtime/Store.h
+index 84e6b0b..847527c 100644
+--- a/src/runtime/Store.h
++++ b/src/runtime/Store.h
+@@ -233,6 +233,9 @@ public:
+         return m_typeStore;
+     }
+ 
++    // Frees what nothing uses any more. All of it must be of this store.
++    void release(std::vector<StoreObject*>& objects) { freeObjects(objects); }
++
+     Waiter* getWaiter(void* address);
+ 
+     ComponentContext* context() const

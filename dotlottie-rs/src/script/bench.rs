@@ -244,6 +244,14 @@ pub fn engine_allocations() -> u32 {
     super::runtime::counts::allocations()
 }
 
+/// Whether the engine here compiled a script, and did not fall back to interpreting it.
+#[cfg(script_walrus)]
+pub fn is_compiled(wasm: &[u8]) -> Result<bool, ScriptError> {
+    let script = Script::load(wasm, [1.0, 1.0], Assets::default())?;
+
+    Ok(script.vm.is_compiled())
+}
+
 /// The module as it is given to the engine.
 pub fn linked(wasm: &[u8]) -> Result<Vec<u8>, ScriptError> {
     super::check::check(wasm)?;

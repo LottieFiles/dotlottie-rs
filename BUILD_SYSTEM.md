@@ -142,19 +142,19 @@ It defaults to `/opt/homebrew/share/android-ndk` on macOS and `/opt/android-ndk`
 `API_LEVEL` sets the Android API level and defaults to `21`.
 `ANDROID_SCRIPT_ENGINE` picks what runs scripts, if `FEATURES` has `script`:
 
-| | `wamr` (default) | `wasmtime` |
-| --- | --- | --- |
-| How | interprets | compiles as the script loads |
-| Added to the arm64 library, with scripts | 0.4 MB (0.2 MB zipped) | 8.1 MB (3.0 MB zipped) |
-| Time to load a script of 50 KB, Galaxy S23 | 2 ms | 128 ms |
-| Moving 2,000 nodes | 53 µs | 36 µs |
-| Maths on 10,000 particles, SIMD | 153 µs | 17 µs |
-| Rust | as the crate | 1.97 |
+|                                            | `wamr` (default)       | `walrus`                     | `wasmtime`                   |
+| ------------------------------------------ | ---------------------- | ---------------------------- | ---------------------------- |
+| How                                        | interprets             | compiles as the script loads | compiles as the script loads |
+| The arm64 library of dotlottie-android     | 4.4 MB (1.9 MB zipped) | 6.3 MB (2.2 MB zipped)       | 10.3 MB (4.3 MB zipped)      |
+| Time to load a script of 50 KB, Galaxy S23 | 5 ms                   | 36 ms                        | 248 ms                       |
+| Moving 2,000 nodes                         | 68 µs                  | 36 µs                        | 38 µs                        |
+| Maths on 10,000 particles, SIMD            | 190 µs                 | 32 µs                        | 21 µs                        |
+| Rust                                       | as the crate           | as the crate                 | 1.97                         |
 
 For example: `make android-aarch64 FEATURES=script,tvg-png,tvg-ttf ANDROID_SCRIPT_ENGINE=wasmtime`.
 With cargo alone, `RUSTFLAGS="--cfg script_wasmtime"` does the same.
-wasmtime needs memory that is made executable while the app runs. Google Play's policy does not say whether that is allowed for a script that was downloaded.
-`walrus` compiles them too, and is an experiment: it was not run on a phone yet. It is expected to add some 2 MB, and `dotlottie-rs/deps/walrus/README.md` has what is known of it. The first build gets its sources from GitHub.
+wasmtime and Walrus need memory that is made executable while the app runs. Google Play's policy does not say whether that is allowed for a script that was downloaded.
+`walrus` is an experiment: `dotlottie-rs/deps/walrus/README.md` has what is known of it, and which of its bugs we fixed. The first build gets its sources from GitHub.
 Scripts have no engine on 32-bit Android yet, so with `script` build `android-aarch64` and `android-x86_64`, not `android`.
 
 Apple reads `XCODE_PATH`, which defaults to the output of `xcode-select -p`.

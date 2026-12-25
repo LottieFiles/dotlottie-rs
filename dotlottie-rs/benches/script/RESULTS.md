@@ -436,13 +436,13 @@ A script can split work into jobs, which run on every core over its own memory (
 `jobs::run` in Rust). The times are of the same maths on dots that move, 4 steps each, all
 of it in 32 jobs: microseconds a frame, one after another and on 8 threads, back to back.
 
-| Dots    | wasmtime        | WAMR                    | Chromium    | Firefox     | WebKit      |
-| ------- | --------------- | ----------------------- | ----------- | ----------- | ----------- |
-| 2,000   | 8 → 11–12       | 98 → 20–21              | 9 → 17      | 20 → 35     | 12 → 52     |
-| 8,000   | 33 → 12         | 398 → 65–79             | 34 → 18     | 63 → 64     | 63 → 72     |
-| 32,000  | 130 → 35        | 1,577 → 312–325         | 135 → 50    | 248 → 137   | 250 → 87    |
-| 128,000 | 522 → 136–145   | 6,330 → 1,112–1,146     | 539 → 165   | 740 → 240   | 730 → 270   |
-| 512,000 | 2,100 → 441–532 | 25,320 → 4,246–4,466    | 2,153 → 471 | 2,115 → 530 | 2,090 → 545 |
+| Dots    | wasmtime        | WAMR                 | Chromium    | Firefox     | WebKit      |
+| ------- | --------------- | -------------------- | ----------- | ----------- | ----------- |
+| 2,000   | 8 → 11–12       | 98 → 20–21           | 9 → 17      | 20 → 35     | 12 → 52     |
+| 8,000   | 33 → 12         | 398 → 65–79          | 34 → 18     | 63 → 64     | 63 → 72     |
+| 32,000  | 130 → 35        | 1,577 → 312–325      | 135 → 50    | 248 → 137   | 250 → 87    |
+| 128,000 | 522 → 136–145   | 6,330 → 1,112–1,146  | 539 → 165   | 740 → 240   | 730 → 270   |
+| 512,000 | 2,100 → 441–532 | 25,320 → 4,246–4,466 | 2,153 → 471 | 2,115 → 530 | 2,090 → 545 |
 
 - In an app threads sleep from one frame to the next. With 60 frames a second, of which each
   draws for 5 ms, work of 0.07 ms is slower with jobs on wasmtime (0.8x), of 0.25 ms 1.3 to
@@ -483,14 +483,15 @@ the linker adds a check, and a job that goes lower stops the script before it wr
 
 - The same scripts in one binary, with the check and without, in turn for 4 seconds each:
 
-| µs a frame                                   | wasmtime    | WAMR          |
-| -------------------------------------------- | ----------- | ------------- |
-| `lava`                                       | 826 and 831 | 9,113 and 9,104 |
-| 32 jobs of 4,000 calls that do next to nothing | 73 and 73 | 369 and 292   |
-| 32,000 such calls, outside of jobs           | 85 and 85   | 628 and 491   |
+| µs a frame                                     | wasmtime    | WAMR            |
+| ---------------------------------------------- | ----------- | --------------- |
+| `lava`                                         | 826 and 831 | 9,113 and 9,104 |
+| 32 jobs of 4,000 calls that do next to nothing | 73 and 73   | 369 and 292     |
+| 32,000 such calls, outside of jobs             | 85 and 85   | 628 and 491     |
 
-  So on WAMR it is some 5 ns for a call of a function that has variables in memory. On wasmtime,
-  and in `lava`, it is too little to measure. Scripts without jobs have no check.
+So on WAMR it is some 5 ns for a call of a function that has variables in memory. On wasmtime,
+and in `lava`, it is too little to measure. Scripts without jobs have no check.
+
 - The stack pointer is found by how functions make room on it, so nothing is to be exported.
   Tried: `clang` 21 with `-O0`, `-O1`, `-O2`, `-O3` and `-Oz`, each also after `wasm-opt -O3`,
   and `rustc` 1.98.1 with 0 and 3, all stripped. Not optimized, `lava` is linked, but computes
@@ -574,14 +575,14 @@ On one thread, where only the code differs:
 
 |                      | Script | Native | Times | Computes | Natively | Calls | Draws |
 | -------------------- | ------ | ------ | ----- | -------- | -------- | ----- | ----- |
-| marbles, 640 x 360   | 57.0   | 41.1   | 1.39  | 54.4     | 39.4     | 0.12   | 2.2   |
-| marbles, 1280 x 720  | 201.7  | 144.5  | 1.40  | 199.9    | 143.7    | 0.16   | 1.1   |
-| ink, 480 x 270       | 10.4   | 6.5    | 1.61  | 8.9      | 5.0      | 0.02   | 1.4   |
-| ink, 1280 x 720      | 49.1   | 29.3   | 1.68  | 48.2     | 28.5     | 0.12   | 0.7   |
-| particles, 262,144   | 7.6    | 4.6    | 1.64  | 6.8      | 3.9      | 0.13   | 0.7   |
-| particles, 2,097,152 | 22.0   | 16.4   | 1.35  | 21.2     | 15.6     | 0.13   | 0.8   |
-| glide, 640 x 360     | 17.1   | 9.8    | 1.75  | 15.5     | 7.7      | 0.04   | 2.2   |
-| glide, 1280 x 720    | 46.4   | 25.9   | 1.79  | 45.1     | 24.7     | 0.12   | 1.0   |
+| marbles, 640 x 360   | 57.0   | 41.1   | 1.39  | 54.4     | 39.4     | 0.12  | 2.2   |
+| marbles, 1280 x 720  | 201.7  | 144.5  | 1.40  | 199.9    | 143.7    | 0.16  | 1.1   |
+| ink, 480 x 270       | 10.4   | 6.5    | 1.61  | 8.9      | 5.0      | 0.02  | 1.4   |
+| ink, 1280 x 720      | 49.1   | 29.3   | 1.68  | 48.2     | 28.5     | 0.12  | 0.7   |
+| particles, 262,144   | 7.6    | 4.6    | 1.64  | 6.8      | 3.9      | 0.13  | 0.7   |
+| particles, 2,097,152 | 22.0   | 16.4   | 1.35  | 21.2     | 15.6     | 0.13  | 0.8   |
+| glide, 640 x 360     | 17.1   | 9.8    | 1.75  | 15.5     | 7.7      | 0.04  | 2.2   |
+| glide, 1280 x 720    | 46.4   | 25.9   | 1.79  | 45.1     | 24.7     | 0.12  | 1.0   |
 
 On eight, as an app has them. The effects draw shapes, and compute next to nothing; they are
 from before, with ThorVG 0624c3561 and 120 frames:
@@ -710,12 +711,12 @@ instructions a frame, and a loop pays for 32 each time round, however short it i
 1280 x 720 does 56 to 58% of that, so at 1920 x 1080 it would be stopped. With the limit, this is
 how long a script without an end holds a frame:
 
-|                    | wasmtime | WAMR   | Chromium | Firefox | WebKit |
-| ------------------ | -------- | ------ | -------- | ------- | ------ |
-| `runaway/endless`  | 718 ms   | 945 ms | 228 ms   | 737 ms  | 260 ms |
-| first limit        | 40 ms    | 52 ms  | 13 ms    | 41 ms   | 36 ms  |
-| `runaway/flood`    | 77 ms    | 77 ms  | 110 ms   | 400 ms  | 112 ms |
-| first limit        | 39 ms    | 39 ms  | 56 ms    | 63 ms   | 56 ms  |
+|                   | wasmtime | WAMR   | Chromium | Firefox | WebKit |
+| ----------------- | -------- | ------ | -------- | ------- | ------ |
+| `runaway/endless` | 718 ms   | 945 ms | 228 ms   | 737 ms  | 260 ms |
+| first limit       | 40 ms    | 52 ms  | 13 ms    | 41 ms   | 36 ms  |
+| `runaway/flood`   | 77 ms    | 77 ms  | 110 ms   | 400 ms  | 112 ms |
+| first limit       | 39 ms    | 39 ms  | 56 ms    | 63 ms   | 56 ms  |
 
 It does so once, and is stopped then. These are loops that do next to nothing. One that only
 divides takes 5.0 s on wasmtime and 11.0 on WAMR, and one of only square roots 10.6 and 20.0.
@@ -755,16 +756,16 @@ What happened since the last frame is put in the script's memory at once, as row
 and reading a row is no call to the player. Nanoseconds a frame, with as many moves of the
 pointer in it, from handing them to the player to the end of `update`:
 
-|                                         | macOS | Chromium | Firefox | WebKit | wasmtime | WAMR  |
-| --------------------------------------- | ----- | -------- | ------- | ------ | -------- | ----- |
-| none, in a script that asks for input   | 201   | 163      | 93      | 86     | 57       | 224   |
-| 1, read, and a node put there           | 438   | 579      | 458     | 435    | 91       | 281   |
-| 8                                       | 503   | 671      | 595     | 519    | 174      | 488   |
-| 64                                      | 1,051 | 1,373    | 1,648   | 1,251  | 812      | 2,080 |
-| 1, for `pointer()` and `key_down()`     | 411   | 371      | 278     | 252    | 91       | 321   |
-| 64, for the same                        | 1,885 | 1,486    | 1,770   | 1,312  | 1,431    | 4,572 |
-| one `event-at`                          | 2.4   | 2.6      | 3.4     | 2.0    | 4.2      | 24    |
-| one `viewport`                          | 1.5   | 1.6      | 2.9     | 1.4    | 3.0      | 14    |
+|                                       | macOS | Chromium | Firefox | WebKit | wasmtime | WAMR  |
+| ------------------------------------- | ----- | -------- | ------- | ------ | -------- | ----- |
+| none, in a script that asks for input | 201   | 163      | 93      | 86     | 57       | 224   |
+| 1, read, and a node put there         | 438   | 579      | 458     | 435    | 91       | 281   |
+| 8                                     | 503   | 671      | 595     | 519    | 174      | 488   |
+| 64                                    | 1,051 | 1,373    | 1,648   | 1,251  | 812      | 2,080 |
+| 1, for `pointer()` and `key_down()`   | 411   | 371      | 278     | 252    | 91       | 321   |
+| 64, for the same                      | 1,885 | 1,486    | 1,770   | 1,312  | 1,431    | 4,572 |
+| one `event-at`                        | 2.4   | 2.6      | 3.4     | 2.0    | 4.2      | 24    |
+| one `viewport`                        | 1.5   | 1.6      | 2.9     | 1.4    | 3.0      | 14    |
 
 - Neither handing events over nor reading them allocates, also when there are more than fit.
 - What a page itself does with an event before it calls `script_device_event` is not in this.
@@ -815,11 +816,11 @@ Microseconds a frame of a script that shows an animation, at 512 x 512 on the CP
 Each is the median of 250 frames, and of three runs. The balls are `bouncy_ball.json` so many
 times in one animation, each with a slot of its own.
 
-| Balls             | Another frame | One color, the same frame | Another frame and one color | And 50 colors | The same color |
-| ----------------- | ------------- | ------------------------- | --------------------------- | ------------- | -------------- |
-| 1, of 3 KB        | 30.8          | 29.8                      | 32.0                        |               | 0.5            |
-| 50, of 171 KB     | 603           | 582                       | 605                         | 661           | 0.5            |
-| 300, of 1,032 KB  | 3,553         | 3,451                     | 3,505                       | 3,550         | 0.5            |
+| Balls            | Another frame | One color, the same frame | Another frame and one color | And 50 colors | The same color |
+| ---------------- | ------------- | ------------------------- | --------------------------- | ------------- | -------------- |
+| 1, of 3 KB       | 30.8          | 29.8                      | 32.0                        |               | 0.5            |
+| 50, of 171 KB    | 603           | 582                       | 605                         | 661           | 0.5            |
+| 300, of 1,032 KB | 3,553         | 3,451                     | 3,505                       | 3,550         | 0.5            |
 
 - ThorVG makes all of an animation anew for a slot, so what it takes is by how large the
   animation is, and not by how many slots are filled. So it is told of them once a frame, right
@@ -834,12 +835,12 @@ times in one animation, each with a slot of its own.
 The player's own work for sound, on wasmtime and in browsers. On web that is without what a
 page does then: nothing is heard there.
 
-| `sound/`   | What                                                  | macOS   | Chromium | Firefox | WebKit |
-| ---------- | ----------------------------------------------------- | ------- | -------- | ------- | ------ |
-| `sounding` | A frame of a script in which 32 sounds play on        | 162 ns  | 380 ns   | 300 ns  | 290 ns |
-| `volume`   | One `set-volume`                                      | 7.8 ns  | 7.4 ns   | 9.4 ns  | 8.1 ns |
-| `play`     | One `play`, which ends the oldest of 32, and its drop | 48 ns   | 51 ns    | 55 ns   | 53 ns  |
-| `position` | One `position`, which the script waits for            | 28 ns   | 815 ns   | 797 ns  | 750 ns |
+| `sound/`   | What                                                  | macOS  | Chromium | Firefox | WebKit |
+| ---------- | ----------------------------------------------------- | ------ | -------- | ------- | ------ |
+| `sounding` | A frame of a script in which 32 sounds play on        | 162 ns | 380 ns   | 300 ns  | 290 ns |
+| `volume`   | One `set-volume`                                      | 7.8 ns | 7.4 ns   | 9.4 ns  | 8.1 ns |
+| `play`     | One `play`, which ends the oldest of 32, and its drop | 48 ns  | 51 ns    | 55 ns   | 53 ns  |
+| `position` | One `position`, which the script waits for            | 28 ns  | 815 ns   | 797 ns  | 750 ns |
 
 What the thread of the audio device does, for each 128 frames of 48,000 in a second, which
 are 2.67 ms:
@@ -888,12 +889,12 @@ are 2.67 ms:
 Microseconds to load a small animation and to start a script of 52 KB that does nothing. The
 best of three runs on macOS and of two on WAMR, which differ by up to a tenth:
 
-| `file/`     | What                                               | macOS | WAMR  |
-| ----------- | -------------------------------------------------- | ----- | ----- |
-| `animation` | The `.lottie`, with no script to start             | 347   | 349   |
-| `parts`     | The same, and then the script from bytes           | 3,357 | 3,761 |
-| `whole`     | Both from the `.lottie`, not compressed            | 3,409 | 3,728 |
-| `whole`     | Both from the `.lottie`, compressed                | 3,916 | 3,967 |
+| `file/`     | What                                     | macOS | WAMR  |
+| ----------- | ---------------------------------------- | ----- | ----- |
+| `animation` | The `.lottie`, with no script to start   | 347   | 349   |
+| `parts`     | The same, and then the script from bytes | 3,357 | 3,761 |
+| `whole`     | Both from the `.lottie`, not compressed  | 3,409 | 3,728 |
+| `whole`     | Both from the `.lottie`, compressed      | 3,916 | 3,967 |
 
 - A script that is not compressed is read where it is in the file, and not copied: that it is
   of a file makes three small allocations, for its id twice and its path. To inflate one
@@ -966,67 +967,83 @@ microseconds, the middle of three runs of the benchmark, the two by turns:
 
 ## Android
 
-A Galaxy S23 (Snapdragon 8 Gen 2), on its fastest core, by Wi-Fi and not charging. The
-better of two runs, which differ by up to 1.6 times: the phone was warm and changes its
-clock. So these are to compare the engines by, and not to a few percent.
+A Galaxy S23 (Snapdragon 8 Gen 2) with Android 17, on its fastest core, by USB and charging,
+2026-12-25. Each benchmark ran on the three engines back to back, in another order each time, and
+this is the median of three rounds. The phone was warm, so its clock is lower than it can be: the
+engines can be compared to some 5 percent, and with other tables only roughly.
 
-| Microseconds, 2,000 nodes | WAMR   | wasmtime |
-| ------------------------- | ------ | -------- |
-| `idle`                    | 0.18   | 0.08     |
-| `move`                    | 53.0   | 35.5     |
-| `transform`               | 62.8   | 51.9     |
-| `still`                   | 49.9   | 17.6     |
-| `rect`                    | 61.2   | 57.4     |
-| `path`                    | 98.0   | 85.3     |
-| `native-move`             | 15.2   | 19.8     |
-| `outline`                 | 199    | 171      |
-| `fill-gradient`           | 89.9   | 60.1     |
-| `opacity`                 | 51.4   | 19.5     |
-| `contains`                | 209    | 168      |
-| `frame/script`, drawn     | 354    | 288      |
-| `frame/native`, drawn     | 271    | 276      |
-| 10,000 particles, scalar  | 501    | 67.8     |
-| 10,000 particles, SIMD    | 153    | 17.2     |
-| `load`                    | 2,330  | 127,840  |
-| `runaway/endless`         | 57,056 | 39,808   |
+| Microseconds, 2,000 nodes | WAMR  | Walrus | wasmtime |
+| ------------------------- | ----- | ------ | -------- |
+| `idle`                    | 0.39  | 0.28   | 0.21     |
+| `move`                    | 67.6  | 36.4   | 37.7     |
+| `transform`               | 79.6  | 48.8   | 51.1     |
+| `still`                   | 51.0  | 16.8   | 18.1     |
+| `rect`                    | 87.7  | 64.0   | 59.5     |
+| `path`                    | 218   | 102    | 96.6     |
+| `native-move`             | 21.3  | 21.3   | 25.4     |
+| `outline`                 | 278   | 191    | 169      |
+| `fill-gradient`           | 125   | 68.7   | 72.2     |
+| `opacity`                 | 80.2  | 22.9   | 26.5     |
+| `contains`                | 605   | 583    | 551      |
+| `frame/script`, drawn     | 397   | 354    | 365      |
+| `frame/native`, drawn     | 349   | 342    | 346      |
+| 10,000 particles, scalar  | 638   | 122    | 83.1     |
+| 10,000 particles, SIMD    | 190   | 31.6   | 20.5     |
+| `load`                    | 5,081 | 35,577 | 247,630  |
 
-- wasmtime is 1.1 to 2.8 times as fast at calls and 7 to 9 times at maths. It takes 0.13 s
-  to load a script of 50 KB, against 2 ms. It compiles,
-  so it needs memory that is made executable while the app runs, which Google Play's
-  policy does not speak of for a script that was downloaded.
-- A whole frame, script and drawing, is 1.31x of native on WAMR and **misses** 1.2x, and
-  1.04x on wasmtime.
-- The arm64 library as `make android-aarch64` builds it, stripped, is 2.1 MB without
-  scripts. With them it is 2.5 MB on WAMR (0.2 MB more when zipped) and 10.2 MB on wasmtime
-  (3.0 MB more). Built whole for size, with LTO, that is still 6.6 MB. So Android has WAMR,
-  and wasmtime for who asks for it: `ANDROID_SCRIPT_ENGINE=wasmtime`.
+- Walrus is as fast as wasmtime at calls, from 0.87 to 1.13 of its time, and takes 1.5 times as
+  long at maths. It loads a script of 50 KB in 36 ms, against 248 ms and WAMR's 5 ms.
+- Either is 1.4 to 3.5 times as fast as WAMR at most calls. At maths Walrus is 5 to 6 times as
+  fast as WAMR, and wasmtime 8 to 9 times.
+- A whole frame, script and drawing, is 1.14x of native on WAMR, 1.04x on Walrus and 1.06x on
+  wasmtime: most of it is drawing.
+- Both compile, so they need memory that is made executable while the app runs, which Google
+  Play's policy does not speak of for a script that was downloaded.
+- The arm64 library of dotlottie-android is 4.4 MB on WAMR (1.9 MB zipped), 6.3 MB on Walrus
+  (2.2 MB) and 10.3 MB on wasmtime (4.3 MB). So Android has WAMR, and another for who asks for
+  it, with `ANDROID_SCRIPT_ENGINE`.
+- The JIT of Walrus had two bugs that gave wrong results, which `deps/walrus/dotlottie.patch`
+  fixes. The one on arm64 was found by KickSHIFT, and not by a test: there is one now.
 - On 32 bits there is no engine, and the build says so. wasmtime would build there, and
   interpret, at the same size.
 - On a middle core WAMR takes 126 µs for `move`, and wasmtime 58.
-- Measured before the last four interfaces and the effects were there. Those are to be run
-  with the phone awake: asleep, it turns its fastest core off and halves the clock.
+- To run them again, keep the phone awake: asleep, it turns its fastest core off and halves the
+  clock.
 
 ### The demos
 
 The five files of the demo page, in the app `sample-scripts` of dotlottie-android on the same
-phone, drawn with OpenGL ES at 1080 by 608 and with sound. Frames a second, as the median of the
-last 5 of 9 seconds from the start of the app. One run each, on battery at 35 %, not throttled,
-and the display does 120. So these are to tell what can be used, and no more.
+phone, drawn with OpenGL ES and with sound. Frames a second, as the median of the last 5 of 9
+seconds from the start of the app. One run each, the engines in turn. The phone was at 40 °C, where
+it often holds the display at 60 and not 120: **60 is as fast as that lets it be**. So these are to
+tell what can be used, and no more.
 
-|                             | WAMR       | wasmtime |
-| --------------------------- | ---------- | -------- |
-| Emberline, a level as well  | 120        | 120      |
-| KickSHIFT, its title        | 60         | 117      |
-| Ink                         | 28         | 115      |
-| Particles                   | 15         | 56       |
-| Glide, once its land is made | 4–8       | 60       |
-| The library for arm64       | 4.5 MB     | 10.3 MB  |
+|                              | WAMR | Walrus | wasmtime |
+| ---------------------------- | ---- | ------ | -------- |
+| Emberline, a level as well   | 103  | 120    | 83       |
+| KickSHIFT, its title         | 60   | 119    | 60       |
+| Ink                          | 24   | 60     | 60       |
+| Particles                    | 14   | 49     | 53       |
+| Glide, once its land is made | 29   | 55     | 60       |
 
-- Emberline drew nothing for 3 s on wasmtime, which compiled it by then. On WAMR it is there
-  within the first second.
-- Glide makes its land for some 5 s on WAMR first, so its number is from the 3 s after that.
+- With the phone cooler and on battery, wasmtime had 115 to 120 in the first three, and Walrus
+  alone on a phone at 39 °C 120.
+- Emberline draws nothing for 3 s on wasmtime, which compiles it by then, and for 1 s on Walrus.
+  On WAMR it is there within the first second.
+- Glide makes its land for some 5 s on WAMR first, and has 7 to 17 while it does.
 - Ink, particles and Glide compute every pixel or every particle, and scale down by themselves:
   what they show is coarser on WAMR as well as slower.
+
+`make bench-demos` has whole frames against native code, in three sizes, with the same pixels:
+
+|                     | WAMR    | Walrus   | wasmtime |
+| ------------------- | ------- | -------- | -------- |
+| Ink, 1 thread       |         | 2.0–2.2x | 1.4–1.5x |
+| Particles, 1 thread |         | 1.3–1.9x | 1.2–1.5x |
+| Marbles, 6 threads  | 6.0–10x | 1.2–2.0x | 1.0–1.5x |
+
+With 6 threads the two that compile are too close to tell apart in ink and particles, and WAMR takes
+2.8 to 4.8 times as long as native code.
 
 ## Of ThorVG
 
@@ -1038,4 +1055,4 @@ and the display does 120. So these are to tell what can be used, and no more.
 
 ## Not measured yet
 
-iOS, the effects on Android, Rive on web, and the frame times of the large examples on WAMR.
+iOS, most effects on Android, and Rive on web.

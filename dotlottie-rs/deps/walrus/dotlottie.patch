@@ -25,6 +25,44 @@ index 2762580..3873c6f 100644
  
          if (UNLIKELY(offset > maximumMemorySize - size)) {
              // This memory load is never successful.
+diff --git a/src/jit/RegisterAlloc.cpp b/src/jit/RegisterAlloc.cpp
+--- a/src/jit/RegisterAlloc.cpp
++++ b/src/jit/RegisterAlloc.cpp
+@@ -248,8 +248,23 @@
+     return savedBase - (reg - m_savedStartIndex);
+ }
+ 
++// What is called on arm64 keeps only the lower half of v8 to v15, so what has 128 bits is in memory
++// while something is called.
++static bool isLostByCallback(uint16_t constraints)
++{
++#if (defined SLJIT_CONFIG_ARM_64 && SLJIT_CONFIG_ARM_64)
++    return (constraints & VariableList::kIsCallback) && (constraints & Instruction::TypeMask) == Instruction::V128Operand;
++#else /* !SLJIT_CONFIG_ARM_64 */
++    return false;
++#endif /* SLJIT_CONFIG_ARM_64 */
++}
++
+ bool RegisterSet::check(uint8_t reg, uint16_t constraints)
+ {
++    if (isLostByCallback(constraints)) {
++        return false;
++    }
++
+     if (constraints & VariableList::kIsCallback) {
+         return reg >= m_savedStartIndex;
+     }
+@@ -292,6 +307,10 @@
+     size_t size = m_registers.size();
+     size_t i = 0;
+ 
++    if (isLostByCallback(constraints)) {
++        return VariableList::kUnusedReg;
++    }
++
+ #if (defined SLJIT_32BIT_ARCHITECTURE && SLJIT_32BIT_ARCHITECTURE)
+     if (m_regStatus & kDestroysR0R1) {
+         constraints = VariableList::kDestroysR0R1;
 diff --git a/src/runtime/ExecutionState.cpp b/src/runtime/ExecutionState.cpp
 index e4f1500..5f7f497 100644
 --- a/src/runtime/ExecutionState.cpp

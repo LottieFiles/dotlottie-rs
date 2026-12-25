@@ -615,6 +615,27 @@ fn a_call_without_its_arguments_is_refused() {
     }
 }
 
+/// A function of arm64 keeps only the lower half of a register that it uses, so an engine that
+/// compiles has to see to the other half of what the one that calls it has there.
+#[test]
+fn all_of_a_vector_is_there_after_a_call() {
+    let each = |what: fn(usize) -> String| (0..10).map(what).collect::<String>();
+    let locals = each(|nth| format!("(local $v{nth} v128)"));
+    let set = each(|nth| {
+        let value = format!("(i32.add (local.get $n) (i32.const {}))", 100 * nth);
+        format!("(local.set $v{nth} (i32x4.splat {value}))")
+    });
+    let add = each(|nth| format!("(i32x4.extract_lane 3 (local.get $v{nth})) (i32.add)"));
+    let more = format!(
+        "(func $sum (param $n i32) (result i32) {locals} {set}
+            (if (result i32) (local.get $n)
+                (then (call $sum (i32.sub (local.get $n) (i32.const 1))))
+                (else (i32.const 0)))
+            {add})"
+    );
+    assert_eq!(run(&more, "(call $sum (i32.const 3))"), Ok(4 * 4500 + 60));
+}
+
 /// More than any compiler leaves there. WAMR is patched to refuse more than
 /// 4,096, which would take it long to load.
 #[test]

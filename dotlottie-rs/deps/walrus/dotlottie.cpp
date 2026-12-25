@@ -248,3 +248,32 @@ void dotlottie_walrus_put_back(dotlottie_walrus_instance* instance, const uint8_
         kept += sizeof(Value);
     }
 }
+
+#if defined(__ANDROID__) && defined(__aarch64__)
+// What sljit calls once it has written code, so that no core runs what was there before. It is in
+// the compiler's own library, which Rust does not link on Android: without this an app would only
+// find out as it loads the player. If that library is there too, its own is taken.
+extern "C" __attribute__((weak, visibility("hidden"))) void __clear_cache(void* start, void* end)
+{
+    const uintptr_t from = reinterpret_cast<uintptr_t>(start);
+    const uintptr_t to = reinterpret_cast<uintptr_t>(end);
+    // How long the lines of both caches are, and whether either has to be told at all.
+    uint64_t caches;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(caches));
+    if (!(caches >> 28 & 1)) {
+        const uintptr_t line = static_cast<uintptr_t>(4) << (caches >> 16 & 15);
+        for (uintptr_t at = from & ~(line - 1); at < to; at += line) {
+            __asm__ volatile("dc cvau, %0" ::"r"(at));
+        }
+    }
+    __asm__ volatile("dsb ish");
+    if (!(caches >> 29 & 1)) {
+        const uintptr_t line = static_cast<uintptr_t>(4) << (caches & 15);
+        for (uintptr_t at = from & ~(line - 1); at < to; at += line) {
+            __asm__ volatile("ic ivau, %0" ::"r"(at));
+        }
+        __asm__ volatile("dsb ish");
+    }
+    __asm__ volatile("isb sy");
+}
+#endif

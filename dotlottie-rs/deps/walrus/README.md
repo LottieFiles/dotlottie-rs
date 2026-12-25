@@ -1,7 +1,7 @@
 # Walrus
 
-An engine for scripts that compiles them as they are loaded, as wasmtime does, in a quarter of its
-size. It is an **experiment**, to find out whether Android can have it in place of WAMR's
+An engine for scripts that compiles them as they are loaded, as wasmtime does, and adds a third of
+what that adds to the player. It is an **experiment**, to find out whether Android can have it in place of WAMR's
 interpreter: [Walrus](https://github.com/Samsung/walrus) of Samsung, with the JIT of
 [sljit](https://github.com/zherczeg/sljit).
 
@@ -24,11 +24,20 @@ git ignores, and `make android-aarch64 ANDROID_SCRIPT_ENGINE=walrus` runs that. 
      called is not counted.
   4. It says whether it compiled a module. If the system gives no memory for code, all functions
      have none, and to call one is a crash. `dotlottie.cpp` has the interpreter run it then.
+  5. **A vector outlives a call.** The JIT left a `v128` that is used after a call in one of `v8`
+     to `v15`. What is called on arm64 keeps only the lower half of those, so the upper half could
+     be another function's: KickSHIFT stopped on its first frame, and Emberline drew other pixels.
+     Such a value is in memory now. This is a bug of Walrus's too, on arm64 alone.
+- Rust links no `__clear_cache` on Android, which sljit calls once it has written code, so
+  `dotlottie.cpp` has one. An app could not load the player without it.
 
 ## What it costs
 
-An x86-64 server (Xeon, 2.1 GHz), Linux, 2026-12-25, `make bench-script`. **Not measured on a phone
-yet.** Each script draws the same pixels on it as on wasmtime.
+On a phone: "Android" in `benches/script/RESULTS.md`. In short, on a Galaxy S23 calls to the player
+take as long as on wasmtime, maths 1.5 times as long, and to load a script a seventh.
+
+An x86-64 server (Xeon, 2.1 GHz), Linux, 2026-12-25, `make bench-script`. Each script draws the
+same pixels on it as on wasmtime.
 
 |                                          | WAMR   | Walrus | wasmtime |
 | ---------------------------------------- | ------ | ------ | -------- |

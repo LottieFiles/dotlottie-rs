@@ -123,13 +123,25 @@ pub const PARTICLES_HASH: u32 = 1_837_230_663;
 /// The same of `EVERY`.
 pub const EVERY_HASH: u32 = 1_301_709_513;
 
+/// The script, once it is sure that Walrus compiles it. Where it gets no memory for code it
+/// interprets one without a word, and what is measured would not be what it is there for.
+fn compiled(wasm: Vec<u8>) -> Vec<u8> {
+    #[cfg(script_walrus)]
+    {
+        let _engine = dotlottie_rs::Player::new();
+        assert_eq!(dotlottie_rs::script_bench::is_compiled(&wasm), Ok(true));
+    }
+
+    wasm
+}
+
 /// The guest, with or without SIMD. Where there is no cargo, as on a phone, it is
 /// taken from the folder `SCRIPT_GUESTS` names, as `simd.wasm` or `scalar.wasm`.
 pub fn build(has_simd: bool) -> Vec<u8> {
     let name = if has_simd { "simd" } else { "scalar" };
     if let Some(folder) = std::env::var_os("SCRIPT_GUESTS") {
-        return std::fs::read(PathBuf::from(folder).join(name).with_extension("wasm"))
-            .expect("the guest is in SCRIPT_GUESTS");
+        let guest = std::fs::read(PathBuf::from(folder).join(name).with_extension("wasm"));
+        return compiled(guest.expect("the guest is in SCRIPT_GUESTS"));
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -151,16 +163,17 @@ pub fn build(has_simd: bool) -> Vec<u8> {
         .expect("cargo runs");
     assert!(status.success(), "the guest builds");
 
-    std::fs::read(target.join("wasm32-unknown-unknown/release/script_guest.wasm"))
-        .expect("the guest is where it was built")
+    let guest = std::fs::read(target.join("wasm32-unknown-unknown/release/script_guest.wasm"));
+
+    compiled(guest.expect("the guest is where it was built"))
 }
 
 /// An effect of the Rust SDK, by the name of its example. On a phone they are where the
 /// guests are.
 pub fn effect(name: &str) -> Vec<u8> {
     if let Some(folder) = std::env::var_os("SCRIPT_GUESTS") {
-        return std::fs::read(PathBuf::from(folder).join(name).with_extension("wasm"))
-            .expect("the effect is in SCRIPT_GUESTS");
+        let effect = std::fs::read(PathBuf::from(folder).join(name).with_extension("wasm"));
+        return compiled(effect.expect("the effect is in SCRIPT_GUESTS"));
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("effects");
@@ -176,6 +189,7 @@ pub fn effect(name: &str) -> Vec<u8> {
     assert!(status.success(), "the effect builds");
 
     let built = target.join("wasm32-unknown-unknown/release/examples");
-    std::fs::read(built.join(name).with_extension("wasm"))
-        .expect("the effect is where it was built")
+    let effect = std::fs::read(built.join(name).with_extension("wasm"));
+
+    compiled(effect.expect("the effect is where it was built"))
 }

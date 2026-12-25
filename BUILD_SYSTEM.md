@@ -154,6 +154,7 @@ It defaults to `/opt/homebrew/share/android-ndk` on macOS and `/opt/android-ndk`
 For example: `make android-aarch64 FEATURES=script,tvg-png,tvg-ttf ANDROID_SCRIPT_ENGINE=wasmtime`.
 With cargo alone, `RUSTFLAGS="--cfg script_wasmtime"` does the same.
 wasmtime needs memory that is made executable while the app runs. Google Play's policy does not say whether that is allowed for a script that was downloaded.
+`walrus` compiles them too, and is an experiment: it was not run on a phone yet. It is expected to add some 2 MB, and `dotlottie-rs/deps/walrus/README.md` has what is known of it. The first build gets its sources from GitHub.
 Scripts have no engine on 32-bit Android yet, so with `script` build `android-aarch64` and `android-x86_64`, not `android`.
 
 Apple reads `XCODE_PATH`, which defaults to the output of `xcode-select -p`.

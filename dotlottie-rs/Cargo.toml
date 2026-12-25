@@ -1,6 +1,6 @@
 [package]
 name = "dotlottie-rs"
-version = "0.1.62"
+version = "0.1.63"
 edition = "2021"
 rust-version = "1.89"
 description = "A high-performance Lottie and dotLottie player built with Rust"
@@ -79,7 +79,7 @@ rodio = { version = "0.23", optional = true, default-features = false, features 
 libc = { version = "0.2", optional = true }
 
 # As `src/script/runtime/mod.rs` picks it.
-[target.'cfg(all(not(any(target_arch = "wasm32", script_wamr)), any(not(any(target_vendor = "apple", target_os = "android")), all(target_os = "macos", not(script_jsc)), all(target_os = "android", script_wasmtime))))'.dependencies]
+[target.'cfg(all(not(any(target_arch = "wasm32", script_wamr, script_walrus)), any(not(any(target_vendor = "apple", target_os = "android")), all(target_os = "macos", not(script_jsc)), all(target_os = "android", script_wasmtime))))'.dependencies]
 wasmtime = { version = "50.0.4", optional = true, default-features = false, features = ["cranelift", "runtime", "std", "threads"] }
 
 [target.wasm32-unknown-unknown.dependencies]
@@ -158,7 +158,7 @@ name = "script"
 required-features = ["script-bench"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(script_jsc)", "cfg(script_wamr)", "cfg(script_wasmtime)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(script_jsc)", "cfg(script_walrus)", "cfg(script_wamr)", "cfg(script_wasmtime)"] }
 
 # For speed. Binaries may be larger for it.
 [profile.release]

@@ -9,6 +9,9 @@
 //!   must to be notarized, needs the entitlement
 //!   `com.apple.security.cs.allow-unsigned-executable-memory`, or macOS ends it.
 //!
+//! Android can have Walrus too, with `--cfg script_walrus`, and so can Linux and macOS, to
+//! test it. It compiles, and is a quarter of wasmtime's size. It is an experiment.
+//!
 //! macOS can have WAMR with `RUSTFLAGS="--cfg script_wamr"`, to test and measure it, and
 //! JavaScriptCore, which is a part of it, with `--cfg script_jsc`. That one is not tested
 //! for now.
@@ -19,20 +22,27 @@ use std::sync::atomic::AtomicU32;
 #[path = "web.rs"]
 mod engine;
 
-#[cfg(all(target_os = "macos", script_jsc, not(script_wamr)))]
+#[cfg(all(target_os = "macos", script_jsc, not(any(script_wamr, script_walrus))))]
 #[path = "jsc.rs"]
 mod engine;
 
-#[cfg(any(
-    script_wamr,
-    all(target_vendor = "apple", not(target_os = "macos")),
-    all(target_os = "android", not(script_wasmtime))
+#[cfg(all(script_walrus, not(target_arch = "wasm32")))]
+#[path = "walrus.rs"]
+mod engine;
+
+#[cfg(all(
+    not(script_walrus),
+    any(
+        script_wamr,
+        all(target_vendor = "apple", not(target_os = "macos")),
+        all(target_os = "android", not(script_wasmtime))
+    )
 ))]
 #[path = "wamr.rs"]
 mod engine;
 
 #[cfg(all(
-    not(any(target_arch = "wasm32", script_wamr)),
+    not(any(target_arch = "wasm32", script_wamr, script_walrus)),
     any(
         not(any(target_vendor = "apple", target_os = "android")),
         all(target_os = "macos", not(script_jsc)),

@@ -1034,16 +1034,21 @@ tell what can be used, and no more.
 - Ink, particles and Glide compute every pixel or every particle, and scale down by themselves:
   what they show is coarser on WAMR as well as slower.
 
-`make bench-demos` has whole frames against native code, in three sizes, with the same pixels:
+`make bench-demos` has whole frames against native code, with the same pixels. On the fastest core
+alone, 16 frames, the phone at 35 °C:
 
-|                     | WAMR    | Walrus   | wasmtime |
-| ------------------- | ------- | -------- | -------- |
-| Ink, 1 thread       |         | 2.0–2.2x | 1.4–1.5x |
-| Particles, 1 thread |         | 1.3–1.9x | 1.2–1.5x |
-| Marbles, 6 threads  | 6.0–10x | 1.2–2.0x | 1.0–1.5x |
+| Milliseconds a frame  | Native | Walrus       | wasmtime     |
+| --------------------- | ------ | ------------ | ------------ |
+| Ink, 480 x 270        | 7.1    | 15.3 (2.16x) | 10.5 (1.48x) |
+| Ink, 960 x 540        | 21.5   | 48.1 (2.23x) | 31.8 (1.48x) |
+| Ink, 1280 x 720       | 34.4   | 80.1 (2.33x) | 51.8 (1.50x) |
+| 262,144 particles     | 5.9    | 12.1 (2.03x) | 8.3 (1.44x)  |
+| 1,048,576 particles   | 12.8   | 24.8 (1.96x) | 16.5 (1.28x) |
+| 2,097,152 particles   | 21.8   | 41.8 (1.92x) | 27.2 (1.25x) |
 
-With 6 threads the two that compile are too close to tell apart in ink and particles, and WAMR takes
-2.8 to 4.8 times as long as native code.
+So where a script computes for the whole frame, Walrus takes 1.5 times as long as wasmtime. With 6
+threads the two were too close to tell apart, but for `marbles`: 1.0 to 2.0x of native on Walrus and
+0.6 to 1.6x on wasmtime. WAMR takes 2.8 to 10x there.
 
 ## Of ThorVG
 

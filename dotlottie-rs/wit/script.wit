@@ -177,8 +177,8 @@ interface scene {
     /// text, a picture and an animation are all of their box.
     bounds: func() -> option<rect>;
     /// Whether a fill or stroke that has a color is at this point of the stage, seen or not.
-    /// Clips count. Masks, dashes, trims and effects do not. A text, a picture and an
-    /// animation are all of their box.
+    /// Clips count, also those of the groups it is in. Masks, dashes, trims and effects do not. A
+    /// text, a picture and an animation are all of their box.
     contains: func(at: point) -> bool;
   }
 
@@ -264,11 +264,12 @@ interface shape {
   set-stroke-first: func(n: borrow<node>, first: bool);
   /// The lengths of a dash, a gap and so on, or an empty list for a whole line.
   ///
-  /// More than 65,536 dashes on a shape stop the script. If the stroke is wider than 16,
+  /// More than 65,536 dashes and gaps on a shape stop the script. If the stroke is wider than 16,
   /// each counts as many times as the width is 16.
   set-dash: func(n: borrow<node>, pattern: list<f32>, offset: f32);
   /// Draws only from `begin` to `end` of the path, where 1 is its whole length. It goes
-  /// round: 0.75 to 1.25 is the last quarter and then the first.
+  /// round: 0.75 to 1.25 is the last quarter and then the first. If `end` is less than `begin`
+  /// they are taken the other way round, so 0.75 to 0.25 is the half in the middle.
   ///
   /// With `together` each part of the path is trimmed by itself, and without it they are
   /// trimmed as one line, one after the other. 0, 1 and true to start with.
@@ -286,7 +287,7 @@ interface text {
   /// three dots there.
   enum wrap { none, character, word, smart, ellipsis }
 
-  /// Up to 65,536 bytes.
+  /// Up to 65,536 bytes. A line of it may be 100,000 wide.
   set-text: func(n: borrow<node>, text: string);
   /// A font by its name in the .lottie, with or without .ttf or .otf, or one that the app
   /// loaded. If there is none, or the name is empty, it is the font built into the player.
@@ -363,7 +364,7 @@ interface picture {
   set-filter: func(n: borrow<node>, filter: filter);
 }
 
-/// What an animation node is: one of the animations of the .lottie.
+/// What an animation node is: one of the animations of the .lottie, or one that the app has.
 ///
 /// One that plays goes on before each `update`, by the time since the last.
 interface animation {
@@ -372,7 +373,8 @@ interface animation {
   /// How long the animation is, and its size.
   record info { frames: f32, seconds: f32, width: f32, height: f32 }
 
-  /// Shows an animation by its id. It is at frame 0 and paused, and its segment is all of it.
+  /// Shows an animation by its id: one of the .lottie, or else a Lottie that the app gives for
+  /// that id. It is at frame 0 and paused, and its segment is all of it.
   /// Speed and looping stay as they were set. If there is none the node stays as it was, and
   /// the answer is none.
   load: func(n: borrow<node>, id: string) -> option<info>;
@@ -390,8 +392,7 @@ interface animation {
   /// The frames that it plays, from `begin` to `end`. Those it does not have are left out. If
   /// it is at a frame outside of them, it goes to the nearest end at once.
   set-segment: func(n: borrow<node>, begin: f32, end: f32);
-  /// Whether it played to its end, and was not played or set to a frame since. One that
-  /// loops is never complete.
+  /// Whether it played to its end, and was not played, set to a frame or set to loop since.
   is-complete: func(n: borrow<node>) -> bool;
 
   record frames { begin: f32, end: f32 }
@@ -631,8 +632,9 @@ interface inputs {
 interface audio {
   /// Dropping a sound does not stop what plays it. A script may have 1,024 of them.
   resource sound {
-    /// An MP3 or a WAV of the .lottie, by its name. None if there is none, or if it is
-    /// another kind of file. All that a script loads may come to twelve minutes.
+    /// An MP3 or a WAV by its name: one of the .lottie, or else one that the app gives for that
+    /// name. None if there is none, or if it is another kind of file. All that a script loads may
+    /// come to twelve minutes.
     load: static func(asset: string) -> option<sound>;
     /// A sound that the script made, of samples from -1 to 1. Values outside are clamped.
     /// If it is stereo they are left, right, left and so on.

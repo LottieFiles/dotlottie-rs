@@ -9,7 +9,7 @@ use std::collections::btree_map::{BTreeMap, Entry};
 use std::ffi::{c_char, c_ulong, CStr};
 
 use super::{channels, sizes, tvg};
-use super::{Refused, Scene};
+use super::{Refused, Scene, TOO_MUCH};
 use crate::json::{write_f32, write_seq, write_str, ObjWriter, Value};
 use crate::renderer::slots::{slot_to_json_string, text_slot_from_json, SlotType, TextSlot};
 
@@ -598,10 +598,15 @@ impl Scene {
         let Fill::Text(text, len) = self.slot_of(id, slot)?.2 else {
             return Err(ANOTHER_KIND);
         };
-        let work = to.len().saturating_mul(text.keyframes.len());
-        let work = work.saturating_add(*len).saturating_mul(TEXT_WORK);
-        self.spend(work)?;
-        self.fill_slot(id, slot, work, |fill, out| {
+        let bytes = to.len().saturating_mul(text.keyframes.len());
+        let bytes = bytes.saturating_add(*len);
+        let work = bytes.saturating_mul(TEXT_WORK);
+        // To find that it says that already is cheap, but takes as much memory as another.
+        self.spend(bytes)?;
+        if work > self.work {
+            return Err(TOO_MUCH);
+        }
+        let is_other = self.fill_slot(id, slot, work, |fill, out| {
             let Fill::Text(text, _) = fill else {
                 return false;
             };
@@ -615,6 +620,9 @@ impl Scene {
             out.push_str(&slot_to_json_string(&SlotType::Text(text)));
             true
         })?;
+        if is_other {
+            self.spend(work)?;
+        }
 
         Ok(())
     }

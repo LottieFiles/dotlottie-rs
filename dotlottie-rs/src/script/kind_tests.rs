@@ -840,6 +840,28 @@ fn an_animation_is_that_of_thorvg() {
     );
 }
 
+/// One that was at its end is no longer there for good once it is to loop.
+#[test]
+fn an_animation_that_loops_is_never_complete() {
+    let _player = player();
+    let mut scene = Scene::new(assets()).unwrap();
+    let id = made(&mut scene, Scene::create_animation);
+    scene.load_animation(id, b"walk").unwrap().unwrap();
+    scene.play(id).unwrap();
+    scene.go_on(5.0);
+    assert_eq!(scene.is_complete(id), Ok(true));
+    scene.set_looping(id, false).unwrap();
+    assert_eq!(scene.is_complete(id), Ok(true));
+    scene.set_looping(id, true).unwrap();
+    assert_eq!(scene.is_complete(id), Ok(false));
+    // It stays where it is until it is played.
+    scene.go_on(0.1);
+    assert_eq!(scene.frame(id), Ok(10.0));
+    scene.play(id).unwrap();
+    scene.go_on(5.0);
+    assert_eq!(scene.is_complete(id), Ok(false));
+}
+
 /// How far each is after some frames of a tenth of a second, which is one of its own.
 #[test]
 fn an_animation_goes_on_with_the_player() {

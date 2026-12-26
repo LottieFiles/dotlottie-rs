@@ -9,7 +9,7 @@ use std::{ptr, slice};
 use super::{finite, tvg};
 use super::{Kind, Look, Refused, Scene};
 use super::{BOXED, CLIP, COVERED, EVEN_ODD, FILLED, FORMED, HELD, HIDDEN, MASK};
-use super::{NONE, ROOT, STROKED, TOO_MUCH};
+use super::{MAX_DEPTH, NONE, ROOT, STROKED, TOO_MUCH};
 
 type Point = [f32; 2];
 /// The lowest x and y, and the highest.
@@ -534,17 +534,24 @@ impl Scene {
     fn place_around(&self, slot: usize) -> Place {
         let mut place = Place::HERE;
         let mut at = slot;
-        loop {
-            // A clip and a mask are in what their node is in.
-            while self.nodes[at].flags & (CLIP | MASK) != 0 {
-                at = self.links[at].parent as usize;
-            }
-            at = self.links[at].parent as usize;
-            if at == NONE as usize {
-                return place;
-            }
-            place = self.place(at).after(place);
+        while let Some(group) = self.group_around(at) {
+            place = self.place(group).after(place);
+            at = group;
         }
+
+        place
+    }
+
+    /// The group that a node is in, if it is in any.
+    fn group_around(&self, slot: usize) -> Option<usize> {
+        let mut at = slot;
+        // A clip and a mask are in what their node is in.
+        while self.nodes[at].flags & (CLIP | MASK) != 0 {
+            at = self.links[at].parent as usize;
+        }
+        let group = self.links[at].parent;
+
+        (group != NONE).then_some(group as usize)
     }
 
     /// The node after `at` of those drawn from `top` down, from the last drawn on.
@@ -639,11 +646,30 @@ impl Scene {
         let at = finite(at)?;
         let top = self.slot(id)?;
         let spot = Spot { at, unit: 1.0 };
-        let Some(spot) = spot.into(self.place_around(top)) else {
+        let Some(within) = spot.into(self.place_around(top)) else {
             return Ok(false);
         };
 
-        Ok(self.find(top, spot, false)?.is_some())
+        Ok(self.find(top, within, false)?.is_some() && self.is_in_clips_around(top, spot)?)
+    }
+
+    /// Whether the clips of all the groups that a node is in leave a place on the stage.
+    fn is_in_clips_around(&mut self, slot: usize, spot: Spot) -> Result<bool, Refused> {
+        let mut at = slot;
+        while let Some(group) = self.group_around(at) {
+            at = group;
+            if self.cover_of(group, CLIP) == NONE {
+                continue;
+            }
+            // Where that is, is found by going up from it.
+            self.spend(MAX_DEPTH)?;
+            let within = spot.into(self.place_around(group));
+            if !within.map_or(Ok(false), |within| self.is_in_clip(group, within))? {
+                return Ok(false);
+            }
+        }
+
+        Ok(true)
     }
 
     /// The node seen at a place on the stage: the last drawn there, or the first
@@ -854,7 +880,7 @@ mod tests {
         for seed in 1..=400 {
             let mut dice = Dice(0x9E37_79B1_u32.wrapping_mul(seed));
             let mut scene = Scene::new(Assets::default()).unwrap();
-            let mut parent = ROOT;
+            let (mut parent, mut shapes) = (ROOT, vec![]);
             for nth in 0..1 + dice.roll(3) {
                 if dice.roll(2) == 0 {
                     let group = made(&mut scene, Kind::Group);
@@ -883,6 +909,7 @@ mod tests {
                     scene.fill(id, 0xFF00_00FF).unwrap();
                 }
                 scene.add(parent, id).unwrap();
+                shapes.push(id);
                 if dice.roll(3) == 0 {
                     let clip = shape(&mut scene, &mut dice);
                     put(
@@ -927,6 +954,12 @@ mod tests {
                 let is_found = scene.pick(at).unwrap().is_some();
                 if is_found != (alpha == 255) {
                     wrong.push((seed, at));
+                }
+                // What all of it has a place in, one of it has, whichever is asked.
+                if nth % 7 == 0 {
+                    let mut has = |id: u32| scene.contains(id, at).unwrap();
+                    let any = shapes.iter().any(|id| has(*id));
+                    assert_eq!(any, has(ROOT), "of seed {seed}: {at:?}");
                 }
             }
         }
@@ -1041,6 +1074,23 @@ mod tests {
         assert_eq!(scene.contains(last, at), Ok(true));
         scene.set_clip(last, Some(cover)).unwrap();
         assert_eq!(scene.contains(last, at), Ok(false));
+        // Nor does one of a group that it is in, however far above and wherever that is.
+        let [outer, inner] = [ROOT, group].map(|_| made(&mut scene, Kind::Group));
+        scene.add(ROOT, outer).unwrap();
+        scene.set_position(outer, [200.0, 0.0]).unwrap();
+        scene.add(outer, inner).unwrap();
+        scene.set_scale(inner, [2.0, 2.0]).unwrap();
+        let within = square(&mut scene, inner);
+        let (left, right) = ([210.0, 10.0], [230.0, 10.0]);
+        let clip = square(&mut scene, ROOT);
+        scene.set_position(clip, [220.0, 0.0]).unwrap();
+        for id in [within, inner, outer] {
+            assert_eq!(scene.contains(id, left), Ok(true));
+            scene.set_clip(outer, Some(clip)).unwrap();
+            assert_eq!(scene.contains(id, left), Ok(false));
+            assert_eq!(scene.contains(id, right), Ok(true));
+            scene.set_clip(outer, None).unwrap();
+        }
         // It is where what it covers is, wherever that was moved in there.
         scene.set_position(last, [50.0, 50.0]).unwrap();
         assert_eq!(scene.bounds(cover), Ok(Some([100.0, 0.0, 20.0, 20.0])));

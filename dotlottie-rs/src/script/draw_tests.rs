@@ -856,7 +856,7 @@ fn a_wrong_call_to_a_shape_is_refused() {
             "more dashes",
         ),
         (
-            "rect n 0 0 9 9 0\n set-dash n [0.001,0.0001] 0",
+            "rect n 0 0 9 9 0\n set-dash n [0.001,0.00001] 0",
             "more dashes",
         ),
         // A thousand, but as wide as a stroke may be.
@@ -873,6 +873,27 @@ fn a_wrong_call_to_a_shape_is_refused() {
             Err(ScriptError::Refused(is)) => assert!(is.contains(why), "{call}: {is}"),
             ran => panic!("{call}: {ran:?}"),
         }
+    }
+}
+
+/// As many as the `.wit` says there may be: dashes and gaps, wherever the path starts.
+#[test]
+fn a_stroke_has_as_many_dashes_as_it_is_said() {
+    let _player = player();
+    // Of a wider stroke each counts as more.
+    for (width, len, is_drawn) in [
+        (1, 32_700, true),
+        (1, 32_800, false),
+        (32, 16_300, true),
+        (32, 16_500, false),
+    ] {
+        let line = format!(
+            "move-to n -9e4 9e4\n line-to n {} 9e4\n set-dash n [0.25,0.75] 0\n stroke n {width} 0",
+            len - 90_000
+        );
+        let mut script = Script::load(&script(&[&line]), [1.0, 1.0], Assets::default()).unwrap();
+        let ran = script.update(0.0);
+        assert_eq!(ran.is_ok(), is_drawn, "{width} {len}: {ran:?}");
     }
 }
 

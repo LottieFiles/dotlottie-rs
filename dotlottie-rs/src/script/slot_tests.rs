@@ -354,6 +354,13 @@ fn what_it_takes_to_fill_slots_is_counted() {
     scene.set_slot_text(once, text, &long).unwrap();
     scene.set_slot_text(often, texts, b"short").unwrap();
     assert!(scene.set_slot_text(often, texts, &long).is_err());
+    // What it says already it need not read again, and only the text itself is counted.
+    for _ in 0..100 {
+        scene.set_slot_text(once, text, &long).unwrap();
+        scene.set_slot_text(often, texts, b"short").unwrap();
+    }
+    let others = |nth: &u8| scene.set_slot_text(once, text, &[*nth; 1 << 16]).is_ok();
+    assert!((b'A'..b'z').take_while(others).count() < 40);
 
     // As often as it is copied, which needs no other call.
     let copies = |scene: &mut Scene, id| {

@@ -526,7 +526,7 @@ impl Scene {
     }
 }
 
-/// How many dashes ThorVG would make of a shape's stroke, or more: no curve is
+/// How many dashes and gaps ThorVG would make of a shape's stroke, or more: no curve is
 /// longer than the lines between its points.
 ///
 /// # Safety
@@ -562,25 +562,27 @@ unsafe fn dashes(paint: tvg::Tvg_Paint) -> f64 {
 
     let mut points = points.iter().map(|at| [f64::from(at.x), f64::from(at.y)]);
     let (mut start, mut at, mut len) = ([0.0; 2], [0.0; 2], 0.0);
-    let mut to = |next: [f64; 2]| {
-        let [x, y] = [next[0] - at[0], next[1] - at[1]];
-        len += (x * x + y * y).sqrt();
-        at = next;
+    let far = |from: [f64; 2], to: [f64; 2]| {
+        let [x, y] = [to[0] - from[0], to[1] - from[1]];
+        (x * x + y * y).sqrt()
     };
     for &verb in verbs {
         if verb == tvg::TVG_PATH_COMMAND_CLOSE as u8 {
-            to(start);
+            len += far(at, start);
+            at = start;
         } else if verb == tvg::TVG_PATH_COMMAND_MOVE_TO as u8 {
             start = points.next().unwrap_or(start);
-            // Counted with the rest: it is more, if anything.
-            to(start);
+            at = start;
         } else {
             let takes = if verb == tvg::TVG_PATH_COMMAND_CUBIC_TO as u8 {
                 3
             } else {
                 1
             };
-            points.by_ref().take(takes).for_each(&mut to);
+            for next in points.by_ref().take(takes) {
+                len += far(at, next);
+                at = next;
+            }
         }
     }
 

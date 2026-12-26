@@ -310,7 +310,10 @@ impl Scene {
     }
 
     pub(crate) fn set_looping(&mut self, id: u32, is_looping: bool) -> Result<(), Refused> {
-        self.sprite(id)?.is_looping = is_looping;
+        let sprite = self.sprite(id)?;
+        sprite.is_looping = is_looping;
+        sprite.is_complete &= !is_looping;
+
         Ok(())
     }
 

@@ -14,10 +14,31 @@ use crate::theme::Theme;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+/// Which folders the files of an archive are in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Folders {
+    /// Those of version 1: `animations/`, `images/`.
+    Long,
+    /// Those of version 2, and of any after it: `a/`, `i/`.
+    Short,
+}
+
+impl Folders {
+    /// The one of the version a manifest names. Only the number before the first dot counts,
+    /// and none, or what is no number, is version 1.
+    fn of(version: Option<&str>) -> Self {
+        let major = version.and_then(|version| version.split('.').next()?.parse().ok());
+        match major {
+            Some(2_u32..) => Self::Short,
+            _ => Self::Long,
+        }
+    }
+}
+
 pub struct DotLottieManager {
     active_animation_id: Option<Box<str>>,
     manifest: Manifest,
-    version: u8,
+    folders: Folders,
     archive: Arc<Archive>,
 }
 
@@ -31,16 +52,10 @@ impl DotLottieManager {
 
         let id = Self::initial_animation(&manifest)?.map(Box::from);
 
-        let version = manifest
-            .version
-            .as_deref()
-            .map(|v| if v == "2" { 2 } else { 1 })
-            .unwrap_or(1);
-
         Ok(DotLottieManager {
             active_animation_id: id,
+            folders: Folders::of(manifest.version.as_deref()),
             manifest,
-            version,
             archive,
         })
     }
@@ -74,17 +89,20 @@ impl DotLottieManager {
     }
 
     pub fn get_animation(&self, animation_id: &str) -> Result<String, Error> {
-        let file_data = Self::read_animation(&self.archive, self.version, animation_id)?;
+        let file_data = Self::read_animation(&self.archive, self.folders, animation_id)?;
 
         String::from_utf8(file_data.into_owned()).map_err(|_| Error::ReadContentError)
     }
 
     fn read_animation<'a>(
         archive: &'a Archive,
-        version: u8,
+        folders: Folders,
         animation_id: &str,
     ) -> Result<Cow<'a, [u8]>, Error> {
-        let folder = if version == 2 { "a" } else { "animations" };
+        let folder = match folders {
+            Folders::Short => "a",
+            Folders::Long => "animations",
+        };
 
         Self::read_file(archive, &format!("{folder}/{animation_id}.json"))
             .or_else(|_| Self::read_file(archive, &format!("{folder}/{animation_id}.lot")))
@@ -113,7 +131,7 @@ impl DotLottieManager {
     pub fn assets(&self) -> AssetStore {
         AssetStore {
             archive: Arc::clone(&self.archive),
-            version: self.version,
+            folders: self.folders,
         }
     }
 
@@ -141,14 +159,14 @@ impl DotLottieManager {
 #[derive(Clone)]
 pub struct AssetStore {
     archive: Arc<Archive>,
-    version: u8,
+    folders: Folders,
 }
 
 impl AssetStore {
     /// An animation of the container, by its id.
     #[cfg(feature = "script")]
     pub(crate) fn animation(&self, id: &str) -> Option<Vec<u8>> {
-        DotLottieManager::read_animation(&self.archive, self.version, id)
+        DotLottieManager::read_animation(&self.archive, self.folders, id)
             .ok()
             .map(Cow::into_owned)
     }
@@ -171,7 +189,7 @@ impl AssetStore {
             return Some(content.into_owned());
         }
         // v2 containers spec images, fonts, and audio; v1 specs images only.
-        let prefixes: &[&str] = if self.version == 2 {
+        let prefixes: &[&str] = if self.folders == Folders::Short {
             &["i/", "f/", "u/"]
         } else {
             &["images/"]
@@ -270,6 +288,39 @@ mod tests {
 
         assert!(Arc::ptr_eq(&first.archive, &second.archive));
         assert!(!Arc::ptr_eq(&first.archive, &other.archive));
+    }
+
+    #[test]
+    fn a_later_version_has_the_folders_of_version_2() {
+        let file = |version: &str| {
+            let manifest = format!(r#"{{{version}"animations":[{{"id":"x"}}]}}"#);
+            build_zip(&[
+                ("manifest.json", manifest.as_bytes(), false),
+                ("a/x.json", b"short", false),
+                ("animations/x.json", b"long", false),
+                ("i/p.png", b"short", false),
+                ("images/p.png", b"long", false),
+            ])
+        };
+        for (version, wanted) in [
+            (r#""version":"2","#, "short"),
+            (r#""version":"2.0","#, "short"),
+            (r#""version":"2.1.3","#, "short"),
+            (r#""version":"3","#, "short"),
+            (r#""version":2,"#, "short"),
+            (r#""version":2.1,"#, "short"),
+            (r#""version":"1","#, "long"),
+            (r#""version":"1.0.0","#, "long"),
+            (r#""version":1,"#, "long"),
+            (r#""version":null,"#, "long"),
+            (r#""version":"beta","#, "long"),
+            ("", "long"),
+        ] {
+            let manager = DotLottieManager::new(&file(version)).expect(version);
+            assert_eq!(manager.get_active_animation().unwrap(), wanted, "{version}");
+            let image = manager.assets().get("p.png").expect(version);
+            assert_eq!(image, wanted.as_bytes(), "{version}");
+        }
     }
 
     #[test]

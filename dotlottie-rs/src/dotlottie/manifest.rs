@@ -324,7 +324,11 @@ impl Manifest {
         })?;
 
         Some(Manifest {
-            version: root.opt_str_field("version")?,
+            // Some write it as a number.
+            version: opt(root.get("version"), |v| {
+                let number = || v.as_f64().map(|number| number.to_string());
+                v.as_str().map(str::to_owned).or_else(number)
+            })?,
             generator: root.opt_str_field("generator")?,
             initial,
             animations,

@@ -24,7 +24,7 @@ has, measured here with `RUSTFLAGS="--cfg script_wamr"`.
 | Endless loop, stopped after                  | 73 ms     | 463 ms        | 13 ms    | 41 ms    | 36 ms    | stopped        |
 | Endless long paths, stopped after            | 53 ms     |               | 56 ms    | 63 ms    | 56 ms    | stopped        |
 | The three effects against native Rust        | ≤ 1.06x   |               |          |          |          | ≤ 1.2x         |
-| Added to the player                          | no engine | no engine     | 232 KB   | 232 KB   | 232 KB   | web ≤ 400 KB   |
+| Added to the player                          | no engine | no engine     | 240 KB   | 240 KB   | 240 KB   | web ≤ 400 KB   |
 
 Those in bold miss. 25 ns on web is for now.
 
@@ -955,7 +955,8 @@ What its users download, before scripts and with them, by brotli at its highest:
 `index.js` is the player's own JavaScript with what `wasm-bindgen` makes, which is in it twice:
 for the page and for the worker.
 
-All together 232 KB, and 400 are allowed. Without sound it was 203 KB (60 with brotli). An
+All together 240 KB, and 400 are allowed: 8 of it for what of a script is checked, for input ids
+that have their kind, and for `system.has`. Without sound it was 203 KB (60 with brotli). An
 animation without a script takes as long as it did:
 0.233 ms a frame before and after for `test.json` at 512 by 512 in Chromium, and 0.252 for
 `test.lottie`. A second run had both 0.7% faster. Both players were on one page and took turns.

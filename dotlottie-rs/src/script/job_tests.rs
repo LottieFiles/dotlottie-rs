@@ -9,12 +9,17 @@ const AT: u32 = 60_000;
 
 /// A script whose `update` is `body`, and each of its jobs `job` with its number in `$n`.
 fn script(more: &str, job: &str, body: &str) -> Vec<u8> {
+    script_in([5, 20], more, job, body)
+}
+
+/// One whose memory has at least and at most so many pages.
+fn script_in([least, most]: [u32; 2], more: &str, job: &str, body: &str) -> Vec<u8> {
     let text = format!(
         r#"(module
         (import "dotlottie:script/jobs@0.1.0" "run" (func $run (param i32)))
         (import "dotlottie:script/scene@0.1.0" "[constructor]node" (func $new (param i32) (result i32)))
         (import "dotlottie:script/scene@0.1.0" "[method]node.set-position" (func $move (param i32 f32 f32)))
-        (memory (export "memory") 5 20) {more}
+        (memory (export "memory") {least} {most}) {more}
         (global $node (mut i32) (i32.const 0))
         (global $stack (export "__stack_pointer") (mut i32) (i32.const 50000))
         (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32)
@@ -545,6 +550,37 @@ fn a_script_is_not_told_of_the_stacks() {
             look("(i32.const 327680)", 0),
         );
         assert_eq!(run("", JOB, &grows, 1), Ok(5 + more), "{more}");
+    }
+}
+
+/// The stacks take nothing of what a script may have: not of a memory that never grows, and
+/// not of the 256 MiB that are the most.
+#[test]
+fn a_script_with_jobs_has_all_the_memory_it_asks_for() {
+    let _player = player();
+    for (least, most) in [(5, 5), (5, 4096), (4096, 4096)] {
+        // Writes to the last word of its memory, which is to be there after the jobs.
+        let body = format!(
+            "(if (i32.lt_u (memory.size) (i32.const {most})) (then
+                (drop (memory.grow (i32.sub (i32.const {most}) (memory.size))))))
+             (if (i32.ne (memory.grow (i32.const 1)) (i32.const -1)) (then (unreachable)))
+             (local.set $a (i32.sub (i32.shl (memory.size) (i32.const 16)) (i32.const 4)))
+             (i32.store (local.get $a) (i32.const 7))
+             (call $run (i32.const 200))
+             (if (i32.ne (i32.load (local.get $a)) (i32.const 7)) (then (unreachable)))
+             (i32.store (i32.const {AT}) (memory.size))"
+        );
+        let job = "(i32.store offset=65536 (i32.mul (local.get $n) (i32.const 4)) (i32.const 1))";
+        let mut script = load(&script_in([least, most], "", job, &body)).unwrap();
+        for _ in 0..2 {
+            script.update(0.0).unwrap();
+        }
+        assert_eq!(script.vm.read(AT), most, "{least} {most}");
+
+        // Only the stacks are after it.
+        let past = format!("{body} (i32.store offset=524292 (local.get $a) (i32.const 1))");
+        let mut script = load(&script_in([least, most], "", job, &past)).unwrap();
+        assert!(script.update(0.0).is_err(), "{least} {most}");
     }
 }
 

@@ -14,6 +14,7 @@
 //! is refused, and so is the index of anything the linker adds. Whether the
 //! rest is valid is for the engine that compiles the result.
 
+use std::ops::Range;
 use std::sync::atomic::Ordering;
 
 use rustc_hash::FxHashMap;
@@ -59,7 +60,8 @@ const STACK_PAGES: u32 = 1;
 /// The pages of all of those, which are the last of the memory of a script that has jobs.
 ///
 /// The script is not told of them: an allocator takes all that `memory.size` says for its
-/// own. As the memory grows they are at its new end, and where they were is zeros again.
+/// own. As the memory grows they are at its new end, and where they were is zeros again. One
+/// that goes past the end of its memory is there, and is stopped only after them.
 const STACKS_PAGES: u32 = MAX_LANES * STACK_PAGES;
 /// The bytes of it a job may set its stack pointer to. LLVM has a function that calls no
 /// other use up to 128 more below that, and not say so.
@@ -350,6 +352,11 @@ impl Module {
     /// adds: [`REFUEL`], [`UPDATE`], what [`Body::refuse`] calls, [`PLACE`] and [`JOB`].
     const fn functions(&self) -> u32 {
         (self.imports.len() + self.params.len()) as u32
+    }
+
+    /// The functions that are its own.
+    const fn own(&self) -> Range<u32> {
+        self.imports.len() as u32..self.functions()
     }
 
     /// The pages of its memory that a script is not told of.
@@ -1270,11 +1277,21 @@ impl<'m> Body<'m> {
 
     /// What the linker adds, the script has no name for.
     fn own_function(&self, function: u32) -> Linked<()> {
-        if function >= self.module.functions() {
-            return refused("a function it does not have");
-        }
-        Ok(())
+        own_function(function, &self.module.own())
     }
+}
+
+/// Checks that a function is one of the script's `own`. What it imports it may only call: there
+/// is nothing for a table to have, as the linker puts the call itself in its place.
+fn own_function(function: u32, own: &Range<u32>) -> Linked<()> {
+    if function < own.start {
+        return refused("an imported function that is not only called");
+    }
+    if function >= own.end {
+        return refused("a function it does not have");
+    }
+
+    Ok(())
 }
 
 /// How many bytes a load or a store is of, and the type of what it stores.
@@ -1612,19 +1629,19 @@ fn data(mut section: Reader<'_>, is_called: bool) -> Linked<(Vec<u8>, Vec<u8>)> 
     Ok((out, place))
 }
 
-/// Reads what a global or an element starts as: one number, or one function below
-/// `functions`. Not all engines have those that are computed.
-fn constant(code: &mut Reader<'_>, functions: u32) -> Linked<()> {
+/// Reads what a global or an element starts as: one number, or one function of the script's
+/// `own`. Not all engines have those that are computed.
+fn constant(code: &mut Reader<'_>, own: &Range<u32>) -> Linked<()> {
     let instruction = code.byte()?;
     let mut immediates = Reader(code.0);
     skip(code, instruction)?;
     let is_plain = match instruction {
         op::I32_CONST | op::I64_CONST | op::F32_CONST | op::F64_CONST | op::REF_NULL => true,
         op::SIMD => immediates.u32()? == V128_CONST,
-        op::REF_FUNC if immediates.u32()? >= functions => {
-            return refused("a function it does not have");
+        op::REF_FUNC => {
+            own_function(immediates.u32()?, own)?;
+            true
         }
-        op::REF_FUNC => true,
         _ => false,
     };
     if !is_plain || code.byte()? != op::END {
@@ -1634,9 +1651,9 @@ fn constant(code: &mut Reader<'_>, functions: u32) -> Linked<()> {
     Ok(())
 }
 
-/// Reads the elements of tables, which may name only functions below
-/// `functions`: through a table the script could call what the linker adds.
-fn check_elements(mut section: Reader<'_>, functions: u32) -> Linked<()> {
+/// Reads the elements of tables, which may name only functions of the script's `own`: through
+/// a table it could call what the linker adds.
+fn check_elements(mut section: Reader<'_>, own: &Range<u32>) -> Linked<()> {
     for _ in 0..section.u32()? {
         let kind = section.u32()?;
         if kind > 7 {
@@ -1648,7 +1665,7 @@ fn check_elements(mut section: Reader<'_>, functions: u32) -> Linked<()> {
             if names_more {
                 section.u32()?;
             }
-            constant(&mut section, functions)?;
+            constant(&mut section, own)?;
         }
         // A type, or that they are functions, which is 0.
         if kind & 3 != 0 && section.byte()? != if has_expressions { FUNCREF } else { 0 } {
@@ -1656,9 +1673,9 @@ fn check_elements(mut section: Reader<'_>, functions: u32) -> Linked<()> {
         }
         for _ in 0..section.u32()? {
             if has_expressions {
-                constant(&mut section, functions)?;
-            } else if section.u32()? >= functions {
-                return refused("a function it does not have");
+                constant(&mut section, own)?;
+            } else {
+                own_function(section.u32()?, own)?;
             }
         }
     }
@@ -1675,13 +1692,13 @@ struct Changing {
 }
 
 /// Reads the script's globals, which may start as a function. Answers those that change.
-fn check_globals(mut section: Reader<'_>, functions: u32) -> Linked<Vec<Changing>> {
+fn check_globals(mut section: Reader<'_>, own: &Range<u32>) -> Linked<Vec<Changing>> {
     let mut changing = Vec::new();
     for index in 0..section.u32()? {
         let ty = types(&mut section, 1)?[0];
         let changes = section.byte()? != 0;
         let mut start = Reader(section.0);
-        constant(&mut section, functions)?;
+        constant(&mut section, own)?;
         if changes {
             let number = match start.byte()? {
                 op::I32_CONST => Some(start.i32()?),
@@ -2016,8 +2033,8 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
             return Err(ScriptError::MissingExport(REALLOC));
         }
     }
-    let functions = (imports.len() + params.len()) as u32;
-    let changing = check_globals(body(section::GLOBAL), functions)?;
+    let own = imports.len() as u32..(imports.len() + params.len()) as u32;
+    let changing = check_globals(body(section::GLOBAL), &own)?;
     let stack = if has_jobs {
         let mut memory = body(section::MEMORY);
         let pages = match memory.u32()? {
@@ -2061,7 +2078,7 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
     if start.is_some_and(|start| !is(start, &[], None)) {
         return refused("a start function that takes or answers something");
     }
-    check_elements(body(section::ELEMENT), functions)?;
+    check_elements(body(section::ELEMENT), &own)?;
     // The types the linker adds are after the script's.
     let flush = signatures.len() as u32;
     let [refuel, updating] = [flush + 1, flush + 2];

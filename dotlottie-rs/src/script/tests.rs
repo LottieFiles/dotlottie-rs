@@ -764,6 +764,42 @@ fn what_not_every_engine_has_is_refused() {
     }
 }
 
+/// Each says so as it is loaded, however the function gets to where it is called from.
+#[test]
+fn what_is_imported_is_only_called() {
+    const NOW: &str =
+        r#"(import "dotlottie:script/system@0.1.0" "seed" (func $seed (result i32)))"#;
+    let _player = player();
+    let load = |more: &str, body: &str| {
+        let wasm = script(NOW, more, body);
+        Script::load(&wasm, [1.0, 1.0], Assets::default()).err()
+    };
+    for (more, body) in [
+        (
+            "(table 1 funcref) (elem (i32.const 0) $seed)",
+            "(i32.const 0)",
+        ),
+        (
+            "(table 1 funcref) (elem (i32.const 0) funcref (ref.func $seed))",
+            "(i32.const 0)",
+        ),
+        (
+            "(elem declare func $seed)",
+            "(ref.is_null (ref.func $seed))",
+        ),
+        ("(global funcref (ref.func $seed))", "(i32.const 0)"),
+    ] {
+        let refused = ScriptError::Unsupported("an imported function that is not only called");
+        assert_eq!(load(more, body), Some(refused), "{more}");
+    }
+    let wrapped =
+        "(func $own (result i32) (call $seed)) (table 1 funcref) (elem (i32.const 0) $own)";
+    assert_eq!(
+        load(wrapped, "(call_indirect (result i32) (i32.const 0))"),
+        None
+    );
+}
+
 /// More than any compiler leaves there. WAMR is patched to refuse more than
 /// 4,096, which would take it long to load.
 #[test]

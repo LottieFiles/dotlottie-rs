@@ -92,6 +92,7 @@
 ///   version of WebAssembly has, it may use SIMD, bulk memory, more than one result, sign
 ///   extension, conversions that saturate, and references to functions. A device without SIMD
 ///   refuses a module that has it.
+/// - A function that it imports it may only call. In the table goes one that calls it.
 /// - It may not use anything else: no threads, relaxed SIMD, tail calls, exceptions, garbage
 ///   collection, `externref`, memories of 64 bits or constants that are computed.
 ///

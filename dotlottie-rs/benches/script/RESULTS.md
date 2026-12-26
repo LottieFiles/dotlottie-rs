@@ -304,9 +304,10 @@ on ThorVG, with neither.
 ## ThorVG's own bugs
 
 Found while this was built, and left as they are. Each happens with ThorVG alone, on
-the CPU renderer, and with no script. Those that ThorVG 929f9e401 fixes are gone from here:
+the CPU renderer, and with no script. Those that ThorVG f8a463497 fixes are gone from here:
 stretching pictures, looking through all children for one, and through all pictures for the
-pixels of one, which was not measured here since.
+pixels of one, which was not measured here since, and a count of who has a font that ended at
+65,535.
 
 - **Players on several threads can crash as one is made or goes.** `ScopedLock` in
   `tvgLock.h` locks only if ThorVG has threads of its own, and the player starts it with
@@ -356,10 +357,6 @@ pixels of one, which was not measured here since.
   null data as the header says, answers that it did, but the font is still found:
   looking for it counts as a use, and that is all that is then taken back. A font of a
   .lottie so stays until the last player is gone.
-- **65,536 texts end the font of all of them.** `sharing` in `tvgLoader.h` counts who uses a
-  font or a picture's file in 16 bits. With as many it is 0 again, and the next that goes takes
-  the font with it, for every player there is. To see it: make 65,537 texts and end them all,
-  which ends in a crash. A script may have 65,536. It takes one line: a count of 32 bits.
 - **An outlined text that is aligned far away for its size may never end.** It is when
   its box is some ten thousands of times as wide as its font is large, and it is
   aligned to other than the start: `tvg_canvas_update` does not return. Seen with a font

@@ -384,6 +384,27 @@ fn a_text_can_be_in_a_font_of_the_app() {
     assert!(player.pixels() == expected);
 }
 
+/// ThorVG counts who has a font. Once it counted to 65,535 and no further, so that the font
+/// ended with the first text that did, for all players there were.
+#[test]
+fn a_font_outlives_as_many_texts_as_there_may_be() {
+    let hey = |root| unsafe {
+        tvg_scene_add(root, text(c"default", 12.0, c"Hey you", [0; 3]));
+    };
+    let expected = direct_scene(hey);
+    let _player = player();
+    // SAFETY: a player is alive, and each of these is ended once and not used after.
+    unsafe {
+        let texts: Vec<_> = (0..=1 << 16)
+            .map(|_| text(c"default", 12.0, c"a", [0; 3]))
+            .collect();
+        for text in texts {
+            tvg_paint_unref(text, true);
+        }
+    }
+    assert!(direct_scene(hey) == expected);
+}
+
 #[test]
 fn a_text_has_the_lines_of_thorvg() {
     draws_the_same(

@@ -1,6 +1,6 @@
 use std::{
     cell::RefCell,
-    ffi::{c_char, CStr, CString},
+    ffi::{c_char, c_int, c_void, CStr, CString},
     ptr,
     result::Result,
 };
@@ -9,10 +9,12 @@ use rustc_hash::FxHashMap;
 
 #[cfg(feature = "tvg-ttf")]
 use crate::renderer::fallback_font;
+#[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+use crate::webgpu::window::Screen;
 
 use super::{
     Animation, AssetResolver, ColorSpace, Drawable, GlContext, GlDisplay, GlSurface, Marker, Point,
-    Renderer, Rgba, Segment, Shape, WgpuDevice, WgpuInstance, WgpuTarget, WgpuTargetType,
+    Renderer, Rgba, Segment, Shape, WgTarget,
 };
 #[cfg(feature = "audio")]
 use super::{AudioEvent, AudioResolver, AudioSource};
@@ -21,7 +23,7 @@ use super::{AudioEvent, AudioResolver, AudioSource};
 #[allow(non_snake_case)]
 #[expect(non_camel_case_types)]
 #[expect(dead_code)]
-mod tvg {
+pub(crate) mod tvg {
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 }
 
@@ -72,12 +74,6 @@ impl From<ColorSpace> for tvg::Tvg_Colorspace {
     }
 }
 
-impl From<WgpuTargetType> for std::ffi::c_int {
-    fn from(target_type: WgpuTargetType) -> Self {
-        target_type as std::ffi::c_int
-    }
-}
-
 #[non_exhaustive]
 enum TvgEngineOption {
     Default,
@@ -100,8 +96,22 @@ static ENGINE: std::sync::Mutex<Engine> = std::sync::Mutex::new(Engine {
     threads: 0,
 });
 
+/// What a canvas draws with, for good: ThorVG takes any that it is given for one of the call's kind.
+#[derive(Clone, Copy, PartialEq)]
+enum CanvasKind {
+    Sw,
+    Gl,
+    Wg,
+}
+
 pub struct TvgRenderer {
     raw_canvas: Option<tvg::Tvg_Canvas>,
+    kind: Option<CanvasKind>,
+    /// The `WGPUDevice` that the canvas draws with, or null.
+    wg_device: *mut c_void,
+    /// The window it draws on, if that is what it was given.
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    screen: Option<Screen>,
 }
 
 impl TvgRenderer {
@@ -138,7 +148,13 @@ impl TvgRenderer {
 
         engine.renderers += 1;
 
-        TvgRenderer { raw_canvas: None }
+        TvgRenderer {
+            raw_canvas: None,
+            kind: None,
+            wg_device: ptr::null_mut(),
+            #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+            screen: None,
+        }
     }
 
     pub fn create_sw_canvas(&mut self) -> Result<(), TvgError> {
@@ -149,6 +165,7 @@ impl TvgRenderer {
         }
 
         self.raw_canvas = Some(canvas);
+        self.kind = Some(CanvasKind::Sw);
 
         Ok(())
     }
@@ -162,6 +179,7 @@ impl TvgRenderer {
             }
 
             self.raw_canvas = Some(canvas);
+            self.kind = Some(CanvasKind::Gl);
 
             Ok(())
         }
@@ -176,8 +194,80 @@ impl TvgRenderer {
             }
 
             self.raw_canvas = Some(canvas);
+            self.kind = Some(CanvasKind::Wg);
             Ok(())
         }
+    }
+
+    fn draw_on(
+        &mut self,
+        device: *mut c_void,
+        target: *mut c_void,
+        [width, height]: [u32; 2],
+        kind: c_int,
+    ) -> Result<(), TvgError> {
+        if self.raw_canvas.is_none() {
+            self.create_wg_canvas()?;
+        }
+        let canvas = self.canvas_of(CanvasKind::Wg);
+        let canvas = canvas.ok_or(TvgError::InvalidArgument)?;
+        // It only tells one instance from another, and to every device here there is one.
+        let instance = device;
+        let colors = tvg::Tvg_Colorspace_TVG_COLORSPACE_ABGR8888S;
+        // SAFETY: the canvas is alive, and whoever gave the target answers for that.
+        unsafe {
+            tvg::tvg_wgcanvas_set_target(
+                canvas, device, instance, target, width, height, colors, kind,
+            )
+            .into_result()?;
+            self.wg_device = device;
+            tvg::tvg_canvas_sync(canvas).into_result()
+        }
+    }
+
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    fn draw_on_window(
+        &mut self,
+        window: Option<super::Window>,
+        size: [u32; 2],
+    ) -> Result<(), TvgError> {
+        if self.raw_canvas.is_some() && self.canvas_of(CanvasKind::Wg).is_none() {
+            return Err(TvgError::InvalidArgument);
+        }
+        match (&mut self.screen, window) {
+            (None, None) => return Ok(()),
+            (None, Some(window)) => {
+                self.screen = Some(Screen::new(window).ok_or(TvgError::NotSupported)?);
+            }
+            (Some(screen), window) => {
+                if !screen.set_window(window) {
+                    return Err(TvgError::NotSupported);
+                }
+                if window.is_none() {
+                    return Ok(());
+                }
+            }
+        }
+        self.fit_screen(size)
+    }
+
+    /// Has the window take a size, and ThorVG draw on it.
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    fn fit_screen(&mut self, size: [u32; 2]) -> Result<(), TvgError> {
+        let screen = self.screen.as_ref().ok_or(TvgError::InvalidArgument)?;
+        let (device, surface) = (screen.device(), screen.raw());
+        self.draw_on(device, surface, size, 0)?;
+        let is_fit = |screen: &Screen| screen.is_ready() || screen.is_lost();
+
+        match &self.screen {
+            Some(screen) if is_fit(screen) => Ok(()),
+            _ => Err(TvgError::InvalidArgument),
+        }
+    }
+
+    /// The canvas, if it is of that kind.
+    fn canvas_of(&self, kind: CanvasKind) -> Option<tvg::Tvg_Canvas> {
+        self.raw_canvas.filter(|_| self.kind == Some(kind))
     }
 }
 
@@ -237,7 +327,7 @@ impl Renderer for TvgRenderer {
             self.create_sw_canvas()?;
         }
 
-        if let Some(raw_canvas) = self.raw_canvas {
+        if let Some(raw_canvas) = self.canvas_of(CanvasKind::Sw) {
             unsafe {
                 tvg::tvg_swcanvas_set_target(
                     raw_canvas,
@@ -267,7 +357,7 @@ impl Renderer for TvgRenderer {
             self.create_gl_canvas()?;
         }
 
-        if let Some(raw_canvas) = self.raw_canvas {
+        if let Some(raw_canvas) = self.canvas_of(CanvasKind::Gl) {
             unsafe {
                 tvg::tvg_glcanvas_set_target(
                     raw_canvas,
@@ -286,47 +376,63 @@ impl Renderer for TvgRenderer {
         }
     }
 
-    fn set_wg_target(
+    unsafe fn set_wg_target(
         &mut self,
-        device: &dyn WgpuDevice,
-        instance: &dyn WgpuInstance,
-        target: &dyn WgpuTarget,
+        target: WgTarget,
         width: u32,
         height: u32,
-        target_type: WgpuTargetType,
-    ) -> Result<(), Self::Error> {
-        if self.raw_canvas.is_none() {
-            self.create_wg_canvas()?;
+    ) -> Result<(), TvgError> {
+        let size = [width, height];
+        match target {
+            WgTarget::Surface { device, surface } => self.draw_on(device, surface, size, 0),
+            WgTarget::Texture { device, texture } => self.draw_on(device, texture, size, 1),
+            #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+            WgTarget::Window(window) => self.draw_on_window(window, size),
+            #[cfg(not(all(feature = "tvg-wg", not(target_arch = "wasm32"))))]
+            WgTarget::Window(_) => Err(TvgError::NotSupported),
         }
+    }
 
-        if let Some(raw_canvas) = self.raw_canvas {
-            let device_ptr = device.as_ptr();
-            let actual_device = if device_ptr.is_null() {
-                std::ptr::null_mut()
-            } else {
-                device_ptr
-            };
+    fn wg_device(&self) -> *mut c_void {
+        self.wg_device
+    }
 
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    fn acquire(&mut self) -> bool {
+        self.screen.as_mut().is_none_or(Screen::acquire)
+    }
+
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    fn present(&mut self) {
+        if let Some(screen) = &mut self.screen {
+            screen.present();
+        }
+    }
+
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    fn is_lost(&self) -> bool {
+        self.screen.as_ref().is_some_and(Screen::is_lost)
+    }
+
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    fn renew(&mut self, let_go: &mut dyn FnMut(), width: u32, height: u32) -> Result<(), TvgError> {
+        let screen = self.screen.as_mut().ok_or(TvgError::InvalidArgument)?;
+        // ThorVG uses the one before until its canvas ends.
+        let _before = screen.renew().ok_or(TvgError::NotSupported)?;
+        if let Some(canvas) = self.raw_canvas.take() {
+            // SAFETY: it is not used again, and nothing is in it that `let_go` drops.
             unsafe {
-                tvg::tvg_wgcanvas_set_target(
-                    raw_canvas,
-                    actual_device,
-                    instance.as_ptr(),
-                    target.as_ptr(),
-                    width,
-                    height,
-                    tvg::Tvg_Colorspace_TVG_COLORSPACE_ABGR8888S,
-                    target_type.into(),
-                )
+                tvg::tvg_canvas_remove(canvas, ptr::null_mut());
+                let_go();
+                tvg::tvg_canvas_destroy(canvas);
             }
-            .into_result()?;
-
-            unsafe { tvg::tvg_canvas_sync(raw_canvas).into_result() }?;
-
-            Ok(())
-        } else {
-            Err(TvgError::InvalidArgument)
         }
+        (self.kind, self.wg_device) = (None, ptr::null_mut());
+        let screen = self.screen.as_ref().ok_or(TvgError::InvalidArgument)?;
+        let (device, surface) = (screen.device(), screen.raw());
+
+        // Nothing is drawn while the window does not take the size, but all is there.
+        self.draw_on(device, surface, [width, height], 0)
     }
 
     fn clear(&self) -> Result<(), TvgError> {
@@ -342,6 +448,8 @@ impl Renderer for TvgRenderer {
             let raw_paint = match drawable {
                 Drawable::Animation(animation) => animation.raw_paint,
                 Drawable::Shape(shape) => shape.raw_shape,
+                #[cfg(feature = "script")]
+                Drawable::Overlay(overlay) => overlay.0.cast(),
             };
 
             unsafe { tvg::tvg_canvas_add(raw_canvas, raw_paint).into_result() }
@@ -350,15 +458,26 @@ impl Renderer for TvgRenderer {
         }
     }
 
+    #[cfg(feature = "script")]
+    fn remove(&mut self, overlay: super::Overlay) -> Result<(), TvgError> {
+        let raw_canvas = self.raw_canvas.ok_or(TvgError::InvalidArgument)?;
+
+        unsafe { tvg::tvg_canvas_remove(raw_canvas, overlay.0.cast()).into_result() }
+    }
+
     fn insert(&mut self, drawable: Drawable<Self>, at: Drawable<Self>) -> Result<(), TvgError> {
         if let Some(raw_canvas) = self.raw_canvas {
             let target = match drawable {
                 Drawable::Animation(animation) => animation.raw_paint,
                 Drawable::Shape(shape) => shape.raw_shape,
+                #[cfg(feature = "script")]
+                Drawable::Overlay(overlay) => overlay.0.cast(),
             };
             let at_paint = match at {
                 Drawable::Animation(animation) => animation.raw_paint,
                 Drawable::Shape(shape) => shape.raw_shape,
+                #[cfg(feature = "script")]
+                Drawable::Overlay(overlay) => overlay.0.cast(),
             };
 
             unsafe { tvg::tvg_canvas_insert(raw_canvas, target, at_paint).into_result() }
@@ -450,8 +569,8 @@ pub struct TvgAnimation {
     // Boxed for a stable address to pass as the callback's user data.
     #[cfg(feature = "audio")]
     audio_resolver: Option<Box<AudioResolver>>,
-    // Boxed for a stable address; installed pre-load and frozen by ThorVG.
-    asset_resolver: Option<Box<AssetResolverState>>,
+    /// Installed pre-load and frozen by ThorVG.
+    asset_resolver: Option<AssetHook>,
 }
 
 struct AssetResolverState {
@@ -459,6 +578,46 @@ struct AssetResolverState {
     /// `src` -> registered font name; ThorVG re-asks every frame.
     loaded_fonts: Vec<(String, CString)>,
     failed_fonts: Vec<String>,
+}
+
+/// An asset resolver as ThorVG asks it: at an address that stays, for as long as
+/// this is.
+pub(crate) struct AssetHook(ptr::NonNull<AssetResolverState>);
+
+impl AssetHook {
+    pub(crate) fn new(resolver: AssetResolver) -> Self {
+        let state = Box::new(AssetResolverState {
+            resolver,
+            loaded_fonts: Vec::new(),
+            failed_fonts: Vec::new(),
+        });
+        Self(ptr::NonNull::from(Box::leak(state)))
+    }
+
+    /// Has a picture that nothing was loaded into yet ask it for what is not there.
+    ///
+    /// # Safety
+    /// `picture` is one, is alive, and is gone before `self` is.
+    pub(crate) unsafe fn set_on(&self, picture: tvg::Tvg_Paint) -> Result<(), TvgError> {
+        let state = self.0.as_ptr().cast();
+        // SAFETY: the caller's, and the state is what the trampoline takes it for.
+        unsafe {
+            tvg::tvg_picture_set_asset_resolver(
+                picture,
+                Some(asset_resolver_trampoline),
+                state,
+                false,
+            )
+        }
+        .into_result()
+    }
+}
+
+impl Drop for AssetHook {
+    fn drop(&mut self) {
+        // SAFETY: it was leaked in `new`, and nothing asks it any more.
+        drop(unsafe { Box::from_raw(self.0.as_ptr()) });
+    }
 }
 
 /// ThorVG stretches the picture to the asset's declared width/height.
@@ -845,23 +1004,11 @@ impl Animation for TvgAnimation {
     }
 
     fn install_asset_resolver(&mut self, resolver: AssetResolver) -> Result<(), TvgError> {
-        let mut boxed = Box::new(AssetResolverState {
-            resolver,
-            loaded_fonts: Vec::new(),
-            failed_fonts: Vec::new(),
-        });
-        let data = (&mut *boxed) as *mut AssetResolverState as *mut std::ffi::c_void;
-        unsafe {
-            tvg::tvg_picture_set_asset_resolver(
-                self.raw_paint,
-                Some(asset_resolver_trampoline),
-                data,
-                false,
-            )
-        }
-        .into_result()?;
+        let hook = AssetHook::new(resolver);
+        // SAFETY: the picture is alive, and is dropped before what it asks.
+        unsafe { hook.set_on(self.raw_paint) }?;
         // Store only after success; a loaded picture keeps the old pointer.
-        self.asset_resolver = Some(boxed);
+        self.asset_resolver = Some(hook);
         Ok(())
     }
 
@@ -1250,6 +1397,42 @@ mod tests {
             assert!(renderer.set_sw_target(null, 4, 4, 4, cs).is_err());
             assert!(renderer.set_sw_target(pixels, 4, 4, 4, cs).is_ok());
         }
+    }
+
+    #[test]
+    fn a_canvas_stays_of_its_kind() {
+        struct Null;
+        macro_rules! null {
+            ($($of:ident)*) => {$(
+                impl $of for Null {
+                    unsafe fn from_ptr(_: *mut std::ffi::c_void) -> Self {
+                        Self
+                    }
+
+                    fn as_ptr(&self) -> *mut std::ffi::c_void {
+                        ptr::null_mut()
+                    }
+                }
+            )*};
+        }
+        null!(GlDisplay GlSurface GlContext);
+
+        let mut renderer = TvgRenderer::new();
+        let mut buffer = vec![0u32; 16];
+        let mut set_sw = |renderer: &mut TvgRenderer| unsafe {
+            renderer.set_sw_target(buffer.as_mut_slice(), 4, 4, 4, ColorSpace::ABGR8888)
+        };
+        assert!(set_sw(&mut renderer).is_ok());
+        let gl = renderer.set_gl_target(&Null, &Null, &Null, 0, 4, 4);
+        assert!(matches!(gl, Err(TvgError::InvalidArgument)));
+        let nothing = WgTarget::Surface {
+            device: ptr::null_mut(),
+            surface: ptr::null_mut(),
+        };
+        // SAFETY: null is none.
+        let wg = unsafe { renderer.set_wg_target(nothing, 4, 4) };
+        assert!(matches!(wg, Err(TvgError::InvalidArgument)));
+        assert!(set_sw(&mut renderer).is_ok());
     }
 
     #[test]

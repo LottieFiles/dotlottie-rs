@@ -19,6 +19,24 @@ include = [
     "/deps/thorvg/LICENSE",
     "/deps/thorvg/inc/**",
     "/deps/thorvg/src/**",
+    "/deps/wamr/LICENSE",
+    "/deps/wamr/core/*.h",
+    "/deps/wamr/core/iwasm/aot/aot_runtime.h",
+    "/deps/wamr/core/iwasm/common/*.[ch]",
+    "/deps/wamr/core/iwasm/common/arch/invokeNative_{aarch64,em64}_simd.s",
+    "/deps/wamr/core/iwasm/compilation/aot.h",
+    "/deps/wamr/core/iwasm/include/*.h",
+    "/deps/wamr/core/iwasm/interpreter/*.[ch]",
+    "/deps/wamr/core/shared/mem-alloc/**/*.[ch]",
+    "/deps/wamr/core/shared/platform/{android,darwin,include}/*.[ch]",
+    "/deps/wamr/core/shared/platform/common/memory/*.[ch]",
+    "/deps/wamr/core/shared/platform/common/posix/*.[ch]",
+    "/deps/wamr/core/shared/utils/*.[ch]",
+    "/deps/webgpu-headers/LICENSE",
+    "/deps/webgpu-headers/webgpu.h",
+    "/deps/simde/COPYING",
+    "/deps/simde/*.h",
+    "/deps/simde/wasm/simd128.h",
 ]
 
 [package.metadata.docs.rs]
@@ -34,7 +52,7 @@ c_api = ["dep:bitflags", "dep:cbindgen"]
 tvg = []
 tvg-log = []
 tvg-cpu = ["tvg"]
-tvg-wg = ["tvg"]
+tvg-wg = ["tvg", "dep:wgpu"]
 tvg-gl = ["tvg"]
 tvg-lottie-expressions = []
 tvg-jpg = []
@@ -47,11 +65,20 @@ tvg-threads = []
 tvg-simd = []
 tracking_allocator = []
 dotlottie = ["dep:miniz_oxide"]
+# Scripts: WebAssembly built against wit/script.wit. With wasmtime it needs Rust 1.97.
+script = ["tvg", "dep:wasmtime", "dep:libc"]
+# Scripts find shaders, which wgpu draws with. Without it they have the same functions and find
+# none. What it costs is in benches/script/GPU.md.
+script-gpu = ["script", "tvg-wg", "web-gpu", "web-sys/GpuError", "web-sys/GpuErrorFilter"]
+# What the script benches reach into. Not for apps.
+script-bench = ["script"]
 state-machines = ["dotlottie"]
 theming = ["dotlottie"]
 wasm-bindgen-api = ["dep:console_error_panic_hook"]
 webgl = ["wasm-bindgen-api", "web-sys/WebGl2RenderingContext", "web-sys/WebGlBuffer", "web-sys/WebGlFramebuffer", "web-sys/WebGlProgram", "web-sys/WebGlRenderbuffer", "web-sys/WebGlShader", "web-sys/WebGlTexture", "web-sys/WebGlUniformLocation", "web-sys/WebGlVertexArrayObject"]
-webgpu = ["wasm-bindgen-api", "web-sys/GpuAdapter", "web-sys/GpuAddressMode", "web-sys/GpuBindGroup", "web-sys/GpuBindGroupDescriptor", "web-sys/GpuBindGroupEntry", "web-sys/GpuBindGroupLayout", "web-sys/GpuBindGroupLayoutDescriptor", "web-sys/GpuBindGroupLayoutEntry", "web-sys/GpuBlendComponent", "web-sys/GpuBlendFactor", "web-sys/GpuBlendOperation", "web-sys/GpuBlendState", "web-sys/GpuBuffer", "web-sys/GpuBufferBinding", "web-sys/GpuBufferBindingLayout", "web-sys/GpuBufferBindingType", "web-sys/GpuBufferDescriptor", "web-sys/GpuCanvasAlphaMode", "web-sys/GpuCanvasContext", "web-sys/GpuCanvasConfiguration", "web-sys/GpuColorDict", "web-sys/GpuColorTargetState", "web-sys/GpuCommandBuffer", "web-sys/GpuCommandBufferDescriptor", "web-sys/GpuCommandEncoder", "web-sys/GpuCommandEncoderDescriptor", "web-sys/GpuCompareFunction", "web-sys/GpuComputePassDescriptor", "web-sys/GpuComputePassEncoder", "web-sys/GpuComputePassTimestampWrites", "web-sys/GpuComputePipeline", "web-sys/GpuComputePipelineDescriptor", "web-sys/GpuCullMode", "web-sys/GpuDepthStencilState", "web-sys/GpuDevice", "web-sys/GpuExtent3dDict", "web-sys/GpuFilterMode", "web-sys/GpuFragmentState", "web-sys/GpuFrontFace", "web-sys/GpuIndexFormat", "web-sys/GpuLoadOp", "web-sys/GpuMipmapFilterMode", "web-sys/GpuMultisampleState", "web-sys/GpuPrimitiveState", "web-sys/GpuPrimitiveTopology", "web-sys/GpuPipelineLayout", "web-sys/GpuPipelineLayoutDescriptor", "web-sys/GpuProgrammableStage", "web-sys/GpuQuerySet", "web-sys/GpuQueue", "web-sys/GpuRenderPassColorAttachment", "web-sys/GpuRenderPassDepthStencilAttachment", "web-sys/GpuRenderPassDescriptor", "web-sys/GpuRenderPassEncoder", "web-sys/GpuRenderPassTimestampWrites", "web-sys/GpuRenderPipeline", "web-sys/GpuRenderPipelineDescriptor", "web-sys/GpuSampler", "web-sys/GpuSamplerBindingLayout", "web-sys/GpuSamplerBindingType", "web-sys/GpuSamplerDescriptor", "web-sys/GpuShaderModule", "web-sys/GpuShaderModuleDescriptor", "web-sys/GpuStencilFaceState", "web-sys/GpuStencilOperation", "web-sys/GpuStorageTextureAccess", "web-sys/GpuStorageTextureBindingLayout", "web-sys/GpuStoreOp", "web-sys/GpuTexelCopyBufferLayout", "web-sys/GpuTexelCopyTextureInfo", "web-sys/GpuTexture", "web-sys/GpuTextureAspect", "web-sys/GpuTextureBindingLayout", "web-sys/GpuTextureDescriptor", "web-sys/GpuTextureDimension", "web-sys/GpuTextureFormat", "web-sys/GpuTextureSampleType", "web-sys/GpuTextureView", "web-sys/GpuTextureViewDescriptor", "web-sys/GpuTextureViewDimension", "web-sys/GpuVertexAttribute", "web-sys/GpuVertexBufferLayout", "web-sys/GpuVertexFormat", "web-sys/GpuVertexState", "web-sys/GpuVertexStepMode"]
+webgpu = ["wasm-bindgen-api", "web-gpu"]
+# The browser's WebGPU, for ThorVG or for scripts.
+web-gpu = ["web-sys/GpuAdapter", "web-sys/GpuAddressMode", "web-sys/GpuBindGroup", "web-sys/GpuBindGroupDescriptor", "web-sys/GpuBindGroupEntry", "web-sys/GpuBindGroupLayout", "web-sys/GpuBindGroupLayoutDescriptor", "web-sys/GpuBindGroupLayoutEntry", "web-sys/GpuBlendComponent", "web-sys/GpuBlendFactor", "web-sys/GpuBlendOperation", "web-sys/GpuBlendState", "web-sys/GpuBuffer", "web-sys/GpuBufferBinding", "web-sys/GpuBufferBindingLayout", "web-sys/GpuBufferBindingType", "web-sys/GpuBufferDescriptor", "web-sys/GpuCanvasAlphaMode", "web-sys/GpuCanvasContext", "web-sys/GpuCanvasConfiguration", "web-sys/GpuColorDict", "web-sys/GpuColorTargetState", "web-sys/GpuCommandBuffer", "web-sys/GpuCommandBufferDescriptor", "web-sys/GpuCommandEncoder", "web-sys/GpuCommandEncoderDescriptor", "web-sys/GpuCompareFunction", "web-sys/GpuComputePassDescriptor", "web-sys/GpuComputePassEncoder", "web-sys/GpuComputePassTimestampWrites", "web-sys/GpuComputePipeline", "web-sys/GpuComputePipelineDescriptor", "web-sys/GpuCullMode", "web-sys/GpuDepthStencilState", "web-sys/GpuDevice", "web-sys/GpuExtent3dDict", "web-sys/GpuFilterMode", "web-sys/GpuFragmentState", "web-sys/GpuFrontFace", "web-sys/GpuIndexFormat", "web-sys/GpuLoadOp", "web-sys/GpuMipmapFilterMode", "web-sys/GpuMultisampleState", "web-sys/GpuPrimitiveState", "web-sys/GpuPrimitiveTopology", "web-sys/GpuPipelineLayout", "web-sys/GpuPipelineLayoutDescriptor", "web-sys/GpuProgrammableStage", "web-sys/GpuQuerySet", "web-sys/GpuQueue", "web-sys/GpuRenderPassColorAttachment", "web-sys/GpuRenderPassDepthStencilAttachment", "web-sys/GpuRenderPassDescriptor", "web-sys/GpuRenderPassEncoder", "web-sys/GpuRenderPassTimestampWrites", "web-sys/GpuRenderPipeline", "web-sys/GpuRenderPipelineDescriptor", "web-sys/GpuSampler", "web-sys/GpuSamplerBindingLayout", "web-sys/GpuSamplerBindingType", "web-sys/GpuSamplerDescriptor", "web-sys/GpuShaderModule", "web-sys/GpuShaderModuleDescriptor", "web-sys/GpuStencilFaceState", "web-sys/GpuStencilOperation", "web-sys/GpuStorageTextureAccess", "web-sys/GpuStorageTextureBindingLayout", "web-sys/GpuStoreOp", "web-sys/GpuTexelCopyBufferLayout", "web-sys/GpuTexelCopyTextureInfo", "web-sys/GpuTexture", "web-sys/GpuTextureAspect", "web-sys/GpuTextureBindingLayout", "web-sys/GpuTextureDescriptor", "web-sys/GpuTextureDimension", "web-sys/GpuTextureFormat", "web-sys/GpuTextureSampleType", "web-sys/GpuTextureView", "web-sys/GpuTextureViewDescriptor", "web-sys/GpuTextureViewDimension", "web-sys/GpuVertexAttribute", "web-sys/GpuVertexBufferLayout", "web-sys/GpuVertexFormat", "web-sys/GpuVertexState", "web-sys/GpuVertexStepMode"]
 audio = ["dotlottie", "dep:rodio", "dep:ndk-context", "web-sys/HtmlAudioElement", "web-sys/HtmlMediaElement", "web-sys/Blob", "web-sys/BlobPropertyBag", "web-sys/Url"]
 audio-wav = ["audio", "rodio?/wav"]
 audio-flac = ["audio", "rodio?/flac"]
@@ -70,6 +97,14 @@ ndk-context = { version = "0.1", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rodio = { version = "0.23", optional = true, default-features = false, features = ["playback", "mp3"] }
+# For the time that the clock on the wall shows, which `std` does not have.
+libc = { version = "0.2", optional = true }
+# What `webgpu.h` calls. Without OpenGL, where a shader could reach past the end of an array.
+wgpu = { version = "29.0.4", optional = true, default-features = false, features = ["dx12", "metal", "parking_lot", "std", "vulkan", "wgsl"] }
+
+# As `src/script/runtime/mod.rs` picks it.
+[target.'cfg(all(not(script_wamr), any(target_os = "macos", target_os = "linux", target_os = "windows")))'.dependencies]
+wasmtime = { version = "50.0.4", optional = true, default-features = false, features = ["cranelift", "runtime", "std", "threads"] }
 
 [target.wasm32-unknown-unknown.dependencies]
 wasm-bindgen = "0.2.130"
@@ -104,6 +139,11 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 dotlottie-rs = { path = ".", features = ["dev"] }
+wat = "1"
+wit-parser = "0.264"
+
+# The windows of the examples. The tests are for phones too, where these do not build.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dev-dependencies]
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 winit = "0.30"
 glutin = "0.32"
@@ -129,3 +169,24 @@ required-features = ["state-machines"]
 [[bench]]
 name = "benchmarks"
 harness = false
+
+[[bench]]
+name = "script"
+harness = false
+required-features = ["script-bench"]
+
+[[bench]]
+name = "gpu"
+harness = false
+required-features = ["script-bench", "script-gpu"]
+
+[[test]]
+name = "script"
+required-features = ["script-bench"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(script_wamr)"] }
+
+# For speed. Binaries may be larger for it.
+[profile.release]
+opt-level = 3

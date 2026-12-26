@@ -86,14 +86,20 @@ impl Archive {
     }
 
     pub fn new(data: Vec<u8>) -> Result<Self, ArchiveError> {
-        let eocd = Self::find_eocd(&data).ok_or(ArchiveError::Invalid)?;
-        let disk_number = u16_at(&data, eocd + 4).ok_or(ArchiveError::Invalid)?;
-        let cdir_disk = u16_at(&data, eocd + 6).ok_or(ArchiveError::Invalid)?;
+        let entries = Self::entries(&data)?;
+
+        Ok(Archive { data, entries })
+    }
+
+    fn entries(data: &[u8]) -> Result<Vec<Entry>, ArchiveError> {
+        let eocd = Self::find_eocd(data).ok_or(ArchiveError::Invalid)?;
+        let disk_number = u16_at(data, eocd + 4).ok_or(ArchiveError::Invalid)?;
+        let cdir_disk = u16_at(data, eocd + 6).ok_or(ArchiveError::Invalid)?;
         if disk_number != 0 || cdir_disk != 0 {
             return Err(ArchiveError::Unsupported);
         }
-        let entry_count = u16_at(&data, eocd + 10).ok_or(ArchiveError::Invalid)? as usize;
-        let cdir_offset = u32_at(&data, eocd + 16).ok_or(ArchiveError::Invalid)? as usize;
+        let entry_count = u16_at(data, eocd + 10).ok_or(ArchiveError::Invalid)? as usize;
+        let cdir_offset = u32_at(data, eocd + 16).ok_or(ArchiveError::Invalid)? as usize;
         if entry_count == 0xFFFF || cdir_offset == 0xFFFF_FFFF {
             return Err(ArchiveError::Unsupported); // ZIP64
         }
@@ -104,24 +110,24 @@ impl Archive {
         let mut entries = Vec::with_capacity(entry_count);
         let mut at = cdir_offset;
         for _ in 0..entry_count {
-            if u32_at(&data, at) != Some(CDIR_SIG) {
+            if u32_at(data, at) != Some(CDIR_SIG) {
                 return Err(ArchiveError::Invalid);
             }
-            let flags = u16_at(&data, at + 8).ok_or(ArchiveError::Invalid)?;
-            let method = u16_at(&data, at + 10).ok_or(ArchiveError::Invalid)?;
-            let compressed_size = u32_at(&data, at + 20).ok_or(ArchiveError::Invalid)? as usize;
-            let uncompressed_size = u32_at(&data, at + 24).ok_or(ArchiveError::Invalid)? as usize;
-            let name_len = u16_at(&data, at + 28).ok_or(ArchiveError::Invalid)? as usize;
-            let extra_len = u16_at(&data, at + 30).ok_or(ArchiveError::Invalid)? as usize;
-            let comment_len = u16_at(&data, at + 32).ok_or(ArchiveError::Invalid)? as usize;
-            let local_offset = u32_at(&data, at + 42).ok_or(ArchiveError::Invalid)? as usize;
+            let flags = u16_at(data, at + 8).ok_or(ArchiveError::Invalid)?;
+            let method = u16_at(data, at + 10).ok_or(ArchiveError::Invalid)?;
+            let compressed_size = u32_at(data, at + 20).ok_or(ArchiveError::Invalid)? as usize;
+            let uncompressed_size = u32_at(data, at + 24).ok_or(ArchiveError::Invalid)? as usize;
+            let name_len = u16_at(data, at + 28).ok_or(ArchiveError::Invalid)? as usize;
+            let extra_len = u16_at(data, at + 30).ok_or(ArchiveError::Invalid)? as usize;
+            let comment_len = u16_at(data, at + 32).ok_or(ArchiveError::Invalid)? as usize;
+            let local_offset = u32_at(data, at + 42).ok_or(ArchiveError::Invalid)? as usize;
             if compressed_size == 0xFFFF_FFFF
                 || uncompressed_size == 0xFFFF_FFFF
                 || local_offset == 0xFFFF_FFFF
             {
                 return Err(ArchiveError::Unsupported); // ZIP64
             }
-            let name = range_at(&data, at + 46, name_len).ok_or(ArchiveError::Invalid)?;
+            let name = range_at(data, at + 46, name_len).ok_or(ArchiveError::Invalid)?;
             at = name
                 .end
                 .checked_add(extra_len)
@@ -145,19 +151,19 @@ impl Archive {
 
             // Name/extra lengths may differ from the central directory's copy;
             // the payload offset must come from the local header.
-            if u32_at(&data, local_offset) != Some(LOCAL_SIG) {
+            if u32_at(data, local_offset) != Some(LOCAL_SIG) {
                 return Err(ArchiveError::Invalid);
             }
             let local_name_len =
-                u16_at(&data, local_offset + 26).ok_or(ArchiveError::Invalid)? as usize;
+                u16_at(data, local_offset + 26).ok_or(ArchiveError::Invalid)? as usize;
             let local_extra_len =
-                u16_at(&data, local_offset + 28).ok_or(ArchiveError::Invalid)? as usize;
+                u16_at(data, local_offset + 28).ok_or(ArchiveError::Invalid)? as usize;
             let payload_start = local_offset
                 .checked_add(30 + local_name_len)
                 .and_then(|v| v.checked_add(local_extra_len))
                 .ok_or(ArchiveError::Invalid)?;
             let payload =
-                range_at(&data, payload_start, compressed_size).ok_or(ArchiveError::Invalid)?;
+                range_at(data, payload_start, compressed_size).ok_or(ArchiveError::Invalid)?;
 
             entries.push(Entry {
                 name,
@@ -167,7 +173,15 @@ impl Archive {
             });
         }
 
-        Ok(Archive { data, entries })
+        Ok(entries)
+    }
+
+    /// Whether an archive has any file in a folder, whose name ends with `/`.
+    #[cfg(feature = "script-gpu")]
+    pub fn has_any_in(data: &[u8], folder: &str) -> bool {
+        let is_in = |entry: &Entry| data[entry.name.clone()].starts_with(folder.as_bytes());
+
+        Self::entries(data).is_ok_and(|entries| entries.iter().any(is_in))
     }
 
     fn find_eocd(data: &[u8]) -> Option<usize> {
@@ -196,9 +210,9 @@ impl Archive {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "script-bench"))]
 pub(crate) mod test_util {
-    //! Tiny ZIP writer for tests; CRC fields are zeroed (the reader skips them).
+    //! Tiny ZIP writer for tests and benches; CRC fields are zeroed (the reader skips them).
 
     /// Entries are `(name, content, deflate?)`.
     pub fn build_zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {

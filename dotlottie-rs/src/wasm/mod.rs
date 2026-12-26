@@ -4,7 +4,7 @@
 //! (excluding emscripten, which has its own C runtime and GL/GPU loaders).
 //! It provides the glue that ThorVG needs to run in a browser environment
 //! where there is no system C runtime, no native OpenGL loader, and no
-//! wgpu-native library.
+//! wgpu.
 
 /// cbindgen:ignore
 ///
@@ -28,13 +28,14 @@ mod webgl_stubs;
 
 /// cbindgen:ignore
 ///
-/// WebGPU FFI stubs that bridge ThorVG's wgpu-native calls to the browser's WebGPU API.
+/// WebGPU FFI stubs that bridge ThorVG's `webgpu.h` calls to the browser's WebGPU API.
 ///
-/// ThorVG's WG engine calls wgpu-native C functions (`wgpuDeviceCreateBuffer`,
-/// `wgpuRenderPassEncoderDraw`, …). On `wasm32-unknown-unknown` wgpu-native is not
-/// available — these stubs forward each call to the browser's WebGPU API via `web-sys`.
-#[cfg(feature = "tvg-wg")]
-mod webgpu_stubs;
+/// ThorVG's WG engine calls the C functions of `webgpu.h` (`wgpuDeviceCreateBuffer`,
+/// `wgpuRenderPassEncoderDraw`, …). Elsewhere `webgpu/native.rs` has them; on
+/// `wasm32-unknown-unknown` these stubs forward each call to the browser's WebGPU API via
+/// `web-sys`.
+#[cfg(any(feature = "tvg-wg", feature = "script-gpu"))]
+pub(crate) mod webgpu_stubs;
 
 #[cfg(feature = "wasm-bindgen-api")]
 pub mod wasm_bindgen_api;

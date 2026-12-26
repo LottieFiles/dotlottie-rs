@@ -1,17 +1,30 @@
 use std::ffi::{CStr, CString};
 use std::{fs, mem};
 
+use crate::assets::{Assets, UserAssetResolver};
 #[cfg(feature = "audio")]
 use crate::audio::AudioManager;
 use crate::event_queue::EventQueue;
 use crate::pixels::Pixels;
 #[cfg(feature = "state-machines")]
 use crate::state_machine::{Error as StateMachineEngineError, StateMachineEngine};
+#[cfg(any(feature = "tvg-wg", all(feature = "webgpu", target_arch = "wasm32")))]
+use crate::WgTarget;
 use crate::{
     layout::Layout,
     renderer::{Error as LottieRendererError, LottieRenderer},
     tween::{TweenState, TweenStatus},
     Marker,
+};
+#[cfg(feature = "script")]
+use crate::{
+    renderer::{multiply_matrices, Overlay},
+    script::{Given, InputEvent, Inputs, Log, Script, ScriptError},
+};
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+use crate::{
+    script::{InputValue, Kept},
+    ManifestInputValue,
 };
 use crate::{ColorSpace, Renderer, Rgba};
 #[cfg(feature = "dotlottie")]
@@ -191,9 +204,6 @@ impl From<Resume> for State {
     }
 }
 
-/// User-provided resolver for assets outside the dotLottie container.
-type UserAssetResolver = Rc<dyn Fn(&str) -> Option<Vec<u8>>>;
-
 /// Events emitted by the player, drained via [`Player::poll_event`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlayerEvent {
@@ -215,7 +225,61 @@ pub enum CompletionEvent {
     LoopCompleted,
 }
 
+/// What a script was loaded from, to start it anew. On the web the package loads the file again.
+#[cfg(all(feature = "script-gpu", not(target_arch = "wasm32")))]
+enum ScriptFrom {
+    /// The .lottie that is loaded, by the id there.
+    #[cfg(feature = "dotlottie")]
+    File(String),
+    Data(Box<[u8]>, [f32; 2]),
+}
+
+/// How often the GPU may be gone before a script runs without one: it may be why.
+#[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+const MAX_GPUS_LOST: u32 = 3;
+/// After so many milliseconds with one it is not why.
+#[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+const GPU_IS_FINE: f32 = 60_000.0;
+/// How many go by before another is looked for, where there was none or it is gone so often.
+#[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+const GPU_REST: f32 = 1000.0;
+
+#[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+#[derive(Default)]
+struct Losses {
+    count: u32,
+    /// The milliseconds since the last, or since a GPU was last looked for.
+    since: f32,
+    /// Whether none was found.
+    is_away: bool,
+}
+
 pub struct Player {
+    /// First, to be dropped while the renderer still is.
+    #[cfg(feature = "script")]
+    script: Option<Script>,
+    #[cfg(all(feature = "script", target_arch = "wasm32"))]
+    script_audio: Option<crate::sound::ScriptAudio>,
+    #[cfg(feature = "script")]
+    script_error: Option<ScriptError>,
+    /// What scripts logged that was not polled yet, and the line that was polled last.
+    #[cfg(feature = "script")]
+    script_log: (Log, CString),
+    /// What the next script starts its random numbers from, if the app said.
+    #[cfg(feature = "script")]
+    script_seed: Option<u32>,
+    #[cfg(all(feature = "script-gpu", not(target_arch = "wasm32")))]
+    script_from: Option<ScriptFrom>,
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    losses: Losses,
+    /// Whether that script, or the one that failed, goes when the file does.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    is_script_of_file: bool,
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    autoplay_scripts: bool,
+    /// What inputs were set while no script ran.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    kept_inputs: Kept,
     pub(crate) renderer: Box<dyn LottieRenderer>,
     pixels: Option<Pixels>,
     retired_pixels: Vec<Pixels>,
@@ -227,6 +291,8 @@ pub struct Player {
     dotlottie_manager: Option<DotLottieManager>,
     #[cfg(feature = "audio")]
     audio: Option<Rc<RefCell<AudioManager>>>,
+    #[cfg(feature = "audio")]
+    volume: f32,
     asset_resolver: Option<UserAssetResolver>,
     direction: Direction,
     active_marker: Option<CString>,
@@ -289,31 +355,40 @@ impl Player {
     }
 
     fn build_asset_resolver(&self) -> Option<crate::renderer::AssetResolver> {
-        #[cfg(feature = "dotlottie")]
-        let store = self.dotlottie_manager.as_ref().map(|dm| dm.assets());
-        #[cfg(feature = "dotlottie")]
-        let has_container = store.is_some();
-        #[cfg(not(feature = "dotlottie"))]
-        let has_container = false;
+        self.assets().resolver()
+    }
 
-        let user = self.asset_resolver.clone();
-        if !has_container && user.is_none() {
-            return None;
-        }
-
-        Some(Box::new(move |src: &str| {
+    /// Where what an animation, or a script, asks for comes from.
+    fn assets(&self) -> Assets {
+        Assets {
             #[cfg(feature = "dotlottie")]
-            if let Some(store) = &store {
-                if let Some(bytes) = store.get(src) {
-                    return Some(bytes);
-                }
-            }
-            user.as_ref().and_then(|resolver| resolver(src))
-        }))
+            container: self.dotlottie_manager.as_ref().map(|dm| dm.assets()),
+            user: self.asset_resolver.clone(),
+        }
     }
 
     pub fn with_renderer<R: Renderer>(renderer: R) -> Self {
         Player {
+            #[cfg(feature = "script")]
+            script: None,
+            #[cfg(all(feature = "script", target_arch = "wasm32"))]
+            script_audio: None,
+            #[cfg(feature = "script")]
+            script_error: None,
+            #[cfg(feature = "script")]
+            script_log: Default::default(),
+            #[cfg(feature = "script")]
+            script_seed: None,
+            #[cfg(all(feature = "script-gpu", not(target_arch = "wasm32")))]
+            script_from: None,
+            #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+            losses: Losses::default(),
+            #[cfg(all(feature = "script", feature = "dotlottie"))]
+            is_script_of_file: false,
+            #[cfg(all(feature = "script", feature = "dotlottie"))]
+            autoplay_scripts: true,
+            #[cfg(all(feature = "script", feature = "dotlottie"))]
+            kept_inputs: Kept::default(),
             pixels: None,
             retired_pixels: Vec::new(),
             renderer: <dyn LottieRenderer>::new(renderer),
@@ -336,6 +411,8 @@ impl Player {
             dotlottie_manager: None,
             #[cfg(feature = "audio")]
             audio: None,
+            #[cfg(feature = "audio")]
+            volume: 1.0,
             asset_resolver: None,
             direction: Direction::Forward,
             active_marker: None,
@@ -354,20 +431,24 @@ impl Player {
     /// Applied on top of per-layer volume; takes effect immediately.
     #[cfg(feature = "audio")]
     pub fn set_audio_volume(&mut self, volume: f32) {
+        self.volume = if volume > 0.0 { volume.min(1.0) } else { 0.0 };
         if let Some(am) = &self.audio {
-            am.borrow_mut().set_volume(volume);
+            am.borrow_mut().set_volume(self.volume);
+        }
+        #[cfg(feature = "script")]
+        if let Some(script) = &mut self.script {
+            script.sounds(|sounds| sounds.output().set_volume(self.volume));
         }
     }
 
     #[cfg(feature = "audio")]
     pub fn audio_volume(&self) -> f32 {
-        self.audio.as_ref().map_or(1.0, |am| am.borrow().volume())
+        self.volume
     }
 
     /// Create the audio manager and attach the renderer's audio resolver.
     #[cfg(feature = "audio")]
     fn setup_audio(&mut self) {
-        let volume = self.audio_volume();
         let lookup = self.build_audio_lookup();
         self.audio = Some(Rc::new(RefCell::new(AudioManager::new(lookup))));
         self.attach_audio_resolver();
@@ -375,7 +456,7 @@ impl Player {
             let mut am = am.borrow_mut();
             am.set_rate(self.speed);
             am.set_direction(self.direction == Direction::Forward);
-            am.set_volume(volume);
+            am.set_volume(self.volume);
         }
         // Anchor at the loaded frame (end_frame for reverse modes), not 0.
         self.audio_set_playhead(self.current_frame());
@@ -881,12 +962,21 @@ impl Player {
         });
     }
 
+    /// Whether all that changed was drawn.
+    fn is_drawn(&self) -> bool {
+        !self.renderer.updated()
+    }
+
     pub fn render(&mut self) -> Result<()> {
+        #[cfg(feature = "script")]
+        self.fit_script();
         self.renderer.render()?;
 
-        let frame_no = self.current_frame();
-
-        self.event_queue.push(PlayerEvent::Render { frame_no });
+        // It is not where a window is hidden.
+        if self.is_drawn() {
+            let frame_no = self.current_frame();
+            self.event_queue.push(PlayerEvent::Render { frame_no });
+        }
 
         // Completion logic only applies during active playback — not when the
         // caller renders manually (e.g. scrubbing while paused/stopped).
@@ -1239,26 +1329,136 @@ impl Player {
         Ok(())
     }
 
-    /// Set WebGPU rendering target.
+    /// Draws on a window with WebGPU from now on, at this size in pixels. Set it again when the
+    /// size changes.
     ///
-    /// All WebGPU objects must remain valid while the player is using them.
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_wg_target<
-        D: crate::renderer::WgpuDevice,
-        I: crate::renderer::WgpuInstance,
-        T: crate::renderer::WgpuTarget,
-    >(
+    /// None lets go of the window before it ends, as when a phone puts the app away. All that is
+    /// loaded stays, and is drawn on the next one.
+    ///
+    /// The player finds the GPU itself, and all players share it. When that is lost, the next
+    /// [`Self::tick`] goes on with another, and a script starts anew with the inputs it had.
+    ///
+    /// Fails if no GPU can draw on it at that size, and if the player already draws in another way
+    /// than with WebGPU.
+    ///
+    /// # Safety
+    /// What the window points to stays alive until another is set, or none, or until the player is
+    /// dropped.
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    pub unsafe fn set_wg_target(
         &mut self,
-        device: &D,
-        instance: &I,
-        target: &T,
+        window: Option<crate::Window>,
         width: u32,
         height: u32,
-        target_type: crate::renderer::WgpuTargetType,
     ) -> Result<()> {
-        self.renderer
-            .set_wg_target(device, instance, target, width, height, target_type)?;
+        let target = WgTarget::Window(window);
+        // SAFETY: the caller's.
+        unsafe { self.renderer.set_wg_target(target, width, height)? };
+
         Ok(())
+    }
+
+    /// Draws on the `WGPUSurface` of a page. If its device is lost, [`Self::unload`] what is loaded,
+    /// set one of a new device, and load it again: what is loaded has something on the first, and
+    /// with another this fails until then.
+    ///
+    /// # Safety
+    /// Both stay alive until others are set, or until the player is dropped.
+    #[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+    pub(crate) unsafe fn set_wg_surface(
+        &mut self,
+        device: *mut std::ffi::c_void,
+        surface: *mut std::ffi::c_void,
+        width: u32,
+        height: u32,
+    ) -> Result<()> {
+        let target = WgTarget::Surface { device, surface };
+        // SAFETY: the caller's.
+        unsafe { self.renderer.set_wg_target(target, width, height)? };
+
+        Ok(())
+    }
+
+    /// Draws on a `WGPUTexture`, for tests and benches.
+    ///
+    /// # Safety
+    /// Both stay alive until others are set, or until the player is dropped.
+    #[cfg(all(
+        feature = "script-gpu",
+        any(test, feature = "script-bench"),
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) unsafe fn set_wg_texture(
+        &mut self,
+        device: *mut std::ffi::c_void,
+        texture: *mut std::ffi::c_void,
+        [width, height]: [u32; 2],
+    ) -> Result<()> {
+        let target = WgTarget::Texture { device, texture };
+        // SAFETY: the caller's.
+        unsafe { self.renderer.set_wg_target(target, width, height)? };
+
+        Ok(())
+    }
+
+    /// Has all be there again if the GPU is gone that it was drawn with. False if there is none
+    /// so far, and nothing can be drawn.
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    fn recover(&mut self, dt: f32) -> bool {
+        self.losses.since += dt;
+        let Losses {
+            count,
+            since,
+            is_away,
+        } = self.losses;
+        if !self.renderer.is_lost() {
+            if since > GPU_IS_FINE {
+                self.losses.count = 0;
+            }
+            return true;
+        }
+        if since < GPU_REST && (is_away || count >= MAX_GPUS_LOST) {
+            return false;
+        }
+        self.losses.since = 0.0;
+
+        #[cfg(feature = "script-gpu")]
+        let had_script = self.script.is_some();
+        #[cfg(feature = "script")]
+        let script = &mut self.script;
+        #[cfg(all(feature = "script", feature = "dotlottie"))]
+        let kept = &mut self.kept_inputs;
+        let mut is_gone = false;
+        let renewed = self.renderer.renew(&mut || {
+            is_gone = true;
+            #[cfg(feature = "script")]
+            {
+                #[cfg(feature = "dotlottie")]
+                if let Some(script) = &script {
+                    keep_inputs(script, kept);
+                }
+                *script = None;
+            }
+        });
+        self.losses.is_away = !is_gone;
+        if !is_gone {
+            return false;
+        }
+        self.losses.count += 1;
+        if renewed.is_ok() {
+            #[cfg(feature = "audio")]
+            self.attach_audio_resolver();
+            if let State::Tweening { tween, .. } = &self.state {
+                let _ = self.renderer.set_frame(tween.from);
+                let _ = self.renderer.tween_to(tween.to);
+            }
+        }
+        #[cfg(feature = "script-gpu")]
+        if had_script {
+            self.restart_script();
+        }
+
+        true
     }
 
     fn load_animation_common<F>(&mut self, loader: F) -> Result<()>
@@ -1305,6 +1505,8 @@ impl Player {
         {
             self.dotlottie_manager = None;
             self.animation_id = None;
+            #[cfg(feature = "script")]
+            self.unload_file_script();
         }
         #[cfg(feature = "theming")]
         {
@@ -1335,6 +1537,8 @@ impl Player {
         {
             self.dotlottie_manager = None;
             self.animation_id = None;
+            #[cfg(feature = "script")]
+            self.unload_file_script();
         }
         #[cfg(feature = "theming")]
         {
@@ -1352,6 +1556,41 @@ impl Player {
         })
     }
 
+    /// Lets go of all that is loaded and of the script, as before the first file. What was set
+    /// stays, and the next script starts with the inputs of this one.
+    ///
+    /// It is for a page whose GPU is lost, see [`Self::set_wg_surface`].
+    #[cfg(any(all(test, feature = "script-gpu"), target_arch = "wasm32"))]
+    pub(crate) fn unload(&mut self) -> Result<()> {
+        #[cfg(feature = "script")]
+        {
+            #[cfg(feature = "dotlottie")]
+            if let Some(script) = &self.script {
+                keep_inputs(script, &mut self.kept_inputs);
+            }
+            self.unload_script();
+        }
+        self.end_tween(TweenOutcome::Cancelled);
+        self.state = State::Idle;
+        self.elapsed_frames = 0.0;
+        self.current_loop_count = 0;
+        #[cfg(feature = "dotlottie")]
+        {
+            self.dotlottie_manager = None;
+            self.animation_id = None;
+        }
+        #[cfg(feature = "theming")]
+        {
+            self.theme_id = None;
+        }
+
+        Ok(self.renderer.let_go()?)
+    }
+
+    /// Loads a .lottie, and what its manifest says starts with it: an animation, a script
+    /// over it, or a script alone. A script that fails does not keep the file from being
+    /// loaded, see [`Self::script_error`], and [`Self::set_autoplay_scripts`] has none
+    /// start.
     #[cfg(feature = "dotlottie")]
     pub fn load_dotlottie_data(&mut self, file_data: &[u8]) -> Result<()> {
         #[cfg(feature = "dotlottie")]
@@ -1363,27 +1602,33 @@ impl Player {
             self.theme_id = None;
         }
         let manager = DotLottieManager::new(file_data).map_err(archive_error)?;
+        let animation_id = manager.active_animation_id().map(CString::new);
+        let animation = animation_id
+            .is_some()
+            .then(|| manager.get_active_animation().map_err(animation_error))
+            .transpose()?;
 
-        let (active_animation, active_animation_id) =
-            if let Some(anim_id) = self.animation_id.as_deref().and_then(|c| c.to_str().ok()) {
-                (manager.get_animation(anim_id), self.animation_id.clone())
-            } else {
-                (
-                    manager.get_active_animation(),
-                    CString::new(manager.active_animation_id()).ok(),
-                )
-            };
-
-        let animation_data = active_animation.map_err(animation_error)?;
-
+        #[cfg(feature = "script")]
+        self.unload_file_script();
         self.dotlottie_manager = Some(manager);
 
-        let resolver = self.build_asset_resolver();
-        let result = self
-            .load_animation_common(move |renderer| renderer.load_data(&animation_data, resolver));
+        let result = match animation {
+            Some(animation) => {
+                let resolver = self.build_asset_resolver();
+                self.load_animation_common(move |renderer| renderer.load_data(&animation, resolver))
+            }
+            #[cfg(feature = "script")]
+            None => {
+                let emptied = self.load_animation_common(|renderer| renderer.unload());
+                self.state = State::Idle;
+                emptied
+            }
+            #[cfg(not(feature = "script"))]
+            None => return Err(Error::AnimationNotFound),
+        };
 
         if result.is_ok() {
-            self.animation_id = active_animation_id;
+            self.animation_id = animation_id.and_then(std::result::Result::ok);
 
             #[cfg(feature = "audio")]
             self.setup_audio();
@@ -1397,10 +1642,13 @@ impl Player {
             self.event_queue.push(PlayerEvent::LoadError);
         }
 
-        match result {
-            Err(Error::InvalidAnimation) => result,
-            _ => Ok(()),
+        if result == Err(Error::InvalidAnimation) {
+            return result;
         }
+        #[cfg(feature = "script")]
+        self.start_initial_script();
+
+        Ok(())
     }
 
     #[cfg(feature = "dotlottie")]
@@ -1412,11 +1660,11 @@ impl Player {
             let saved_theme_id = self.theme_id.clone();
 
             let lookup_id = if anim_id_str.is_empty() {
-                manager.active_animation_id()
+                manager.active_animation_id().unwrap_or_default()
             } else {
-                anim_id_str.to_string()
+                anim_id_str
             };
-            let animation_data = manager.get_animation(&lookup_id);
+            let animation_data = manager.get_animation(lookup_id);
 
             let result = match animation_data {
                 Ok(animation_data) => {
@@ -1906,6 +2154,428 @@ impl Player {
         Ok(())
     }
 
+    /// Starts a script of the .lottie that is loaded, by its id. Its stage is as large as
+    /// the manifest says, or else as the animation that is loaded. It runs until other
+    /// content is loaded, but goes on when [`Self::load_animation`] loads another
+    /// animation of the file.
+    ///
+    /// Otherwise it is as [`Self::load_script_data`].
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn load_script(&mut self, id: &CStr) -> std::result::Result<(), ScriptError> {
+        self.load_file_script(&id.to_string_lossy())
+    }
+
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    fn load_file_script(&mut self, id: &str) -> std::result::Result<(), ScriptError> {
+        self.unload_script();
+        let started = self.start_file_script(id);
+        self.script_error = started.as_ref().err().cloned();
+        self.is_script_of_file = true;
+        #[cfg(all(feature = "script-gpu", not(target_arch = "wasm32")))]
+        {
+            self.script_from = Some(ScriptFrom::File(id.to_owned()));
+        }
+
+        started
+    }
+
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    fn start_file_script(&mut self, id: &str) -> std::result::Result<(), ScriptError> {
+        let not_found = || ScriptError::NotFound(id.to_owned());
+        let manager = self.dotlottie_manager.as_ref().ok_or_else(not_found)?;
+        let mut listed = manager.manifest().scripts.iter().flatten();
+        let listed = listed.find(|script| script.id == id);
+        let size = listed.and_then(|script| script.size);
+        let mut inputs = Box::<Inputs>::default();
+        for input in listed.into_iter().flat_map(|script| &script.inputs) {
+            let value = match &input.value {
+                ManifestInputValue::Number(number) => InputValue::Number(*number),
+                ManifestInputValue::Boolean(is) => InputValue::Boolean(*is),
+                ManifestInputValue::Color(color) => InputValue::Color(*color),
+                ManifestInputValue::Choice(choice) => InputValue::Choice(*choice),
+                ManifestInputValue::Text(text) => InputValue::Text(text),
+                ManifestInputValue::Trigger => InputValue::Trigger(0),
+                ManifestInputValue::Numbers(numbers) => InputValue::Numbers(numbers),
+            };
+            if let Ok(id) = CString::new(&*input.id) {
+                inputs.add(&id, value, input.readonly);
+            }
+        }
+        let (width, height) = size.map_or_else(|| self.animation_size(), Into::into);
+        let store = manager.assets();
+        let wasm = store.script(id).ok_or_else(not_found)?;
+
+        self.start_script(&wasm, width, height, inputs)
+    }
+
+    /// The script that the manifest says starts with the file. If it fails the file is
+    /// still loaded, and [`Self::script_error`] has the reason.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    fn start_initial_script(&mut self) {
+        let initial = self
+            .manifest()
+            .and_then(|manifest| manifest.initial.as_ref());
+        let id = initial.and_then(|initial| initial.script.clone());
+        if let Some(id) = id.filter(|_| self.autoplay_scripts) {
+            let _ = self.load_file_script(&id);
+        }
+    }
+
+    /// Stops the script if it is of the file that was loaded.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    fn unload_file_script(&mut self) {
+        if self.is_script_of_file {
+            self.unload_script();
+        }
+    }
+
+    /// Whether a .lottie that is loaded from now on starts the script that its manifest
+    /// says starts with it, which it does unless told not to. [`Self::load_script`] and
+    /// [`Self::load_script_data`] start one either way.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_autoplay_scripts(&mut self, autoplay: bool) {
+        self.autoplay_scripts = autoplay;
+    }
+
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn autoplay_scripts(&self) -> bool {
+        self.autoplay_scripts
+    }
+
+    /// Loads a script, a WebAssembly module built against `wit/script.wit`, and
+    /// runs its `init`. What it composes is drawn over the animation, if one is
+    /// loaded, on a stage of `width` by `height` that is laid out as an
+    /// animation of that size is. It takes the place of the script before it, and
+    /// runs until it is unloaded.
+    ///
+    /// A render target must be set. Why one was not loaded is also what
+    /// [`Self::script_error`] then answers. It has no inputs, as those are what the
+    /// manifest of a .lottie lists.
+    #[cfg(feature = "script")]
+    pub fn load_script_data(
+        &mut self,
+        wasm: &[u8],
+        width: f32,
+        height: f32,
+    ) -> std::result::Result<(), ScriptError> {
+        self.unload_script();
+        let started = self.start_script(wasm, width, height, Box::default());
+        self.script_error = started.as_ref().err().cloned();
+        #[cfg(all(feature = "script-gpu", not(target_arch = "wasm32")))]
+        {
+            self.script_from = Some(ScriptFrom::Data(wasm.into(), [width, height]));
+        }
+
+        started
+    }
+
+    #[cfg(feature = "script")]
+    fn start_script(
+        &mut self,
+        wasm: &[u8],
+        width: f32,
+        height: f32,
+        #[cfg_attr(not(feature = "dotlottie"), allow(unused_mut))] mut inputs: Box<Inputs>,
+    ) -> std::result::Result<(), ScriptError> {
+        if self.renderer.width() == 0 || self.renderer.height() == 0 {
+            return Err(ScriptError::NoTarget);
+        }
+        if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
+            return Err(ScriptError::Unsupported("a stage of no size"));
+        }
+        #[cfg(feature = "dotlottie")]
+        self.kept_inputs.give(&mut inputs);
+        let size = [width, height];
+        let (matrix, canvas) = self.stage(size);
+        let given = Given {
+            assets: self.assets(),
+            output: self.sound_output(),
+            inputs,
+            log: self.script_log.0.clone(),
+            seed: self.script_seed.unwrap_or_else(crate::script::random),
+            #[cfg(feature = "script-gpu")]
+            gpu: self.script_gpu(),
+        };
+        let mut script = Script::load_on(wasm, size, given, &matrix, canvas)?;
+        let overlay = script.scene(|scene| Overlay(scene.paint().cast()));
+        // SAFETY: the scene is `self.script`'s from here on, and is taken off
+        // the renderer before that is dropped.
+        unsafe { self.renderer.set_overlay(Some(overlay)) }.map_err(|_| ScriptError::NoTarget)?;
+        self.script = Some(script);
+        // Not before: one that does not start leaves them to the next.
+        #[cfg(feature = "dotlottie")]
+        {
+            self.kept_inputs = Kept::default();
+        }
+
+        Ok(())
+    }
+
+    /// What plays the sounds of the next script.
+    #[cfg(feature = "script")]
+    fn sound_output(&self) -> crate::sound::Output {
+        #[cfg(feature = "audio")]
+        let volume = self.volume;
+        #[cfg(not(feature = "audio"))]
+        let volume = 1.0;
+        #[cfg(target_arch = "wasm32")]
+        return crate::sound::Output::on(self.script_audio.clone(), volume);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::sound::Output::new(volume)
+    }
+
+    /// Has the scripts that are loaded from now on play their sounds by `page`. Without it
+    /// they are not heard.
+    #[cfg(all(feature = "script", target_arch = "wasm32"))]
+    pub fn set_script_audio(&mut self, page: Option<crate::sound::ScriptAudio>) {
+        self.script_audio = page;
+    }
+
+    /// Stops the script, if there is one, and clears what it drew.
+    #[cfg(feature = "script")]
+    pub fn unload_script(&mut self) {
+        self.script_error = None;
+        #[cfg(feature = "dotlottie")]
+        {
+            self.is_script_of_file = false;
+        }
+        #[cfg(all(feature = "script-gpu", not(target_arch = "wasm32")))]
+        {
+            self.script_from = None;
+        }
+        #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+        {
+            self.losses.count = 0;
+        }
+        self.drop_script();
+    }
+
+    /// The `WGPUDevice` that a script draws with, or null if there is none for it.
+    #[cfg(feature = "script-gpu")]
+    fn script_gpu(&self) -> *mut std::ffi::c_void {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.losses.count >= MAX_GPUS_LOST {
+            return std::ptr::null_mut();
+        }
+
+        self.renderer.wg_device()
+    }
+
+    /// Has the GPU be gone that all is drawn with.
+    #[cfg(all(test, feature = "tvg-wg", not(target_arch = "wasm32")))]
+    pub(crate) fn lose_gpu(&mut self) {
+        // SAFETY: it is alive.
+        unsafe { crate::webgpu::native::bench::lose(self.renderer.wg_device().cast()) };
+    }
+
+    /// Starts the script anew that ended with the GPU: all that it drew is gone too, and it does
+    /// not know.
+    #[cfg(all(feature = "script-gpu", not(target_arch = "wasm32")))]
+    fn restart_script(&mut self) {
+        let from = self.script_from.take();
+        let started = match &from {
+            #[cfg(feature = "dotlottie")]
+            Some(ScriptFrom::File(id)) => self.start_file_script(id),
+            Some(ScriptFrom::Data(wasm, [width, height])) => {
+                self.start_script(wasm, *width, *height, Box::default())
+            }
+            None => Ok(()),
+        };
+        self.script_error = started.err();
+        self.script_from = from;
+    }
+
+    /// Whether there is a script, which draws in each [`Self::tick`] also when no animation
+    /// plays. It is until it is unloaded, or is stopped as it fails.
+    #[cfg(feature = "script")]
+    pub fn is_script_running(&self) -> bool {
+        self.script.is_some()
+    }
+
+    /// Why the last script was not loaded, or was stopped: it failed or did not
+    /// return. The animation plays on.
+    #[cfg(feature = "script")]
+    pub fn script_error(&self) -> Option<&ScriptError> {
+        self.script_error.as_ref()
+    }
+
+    /// The next line that a script logged, for who builds it. Call this after each
+    /// [`Self::tick`], and after a script is loaded, until it answers none.
+    ///
+    /// The last 256 lines are kept, also when the script failed or was unloaded.
+    #[cfg(feature = "script")]
+    pub fn poll_script_log(&mut self) -> Option<&CStr> {
+        let (log, line) = &mut self.script_log;
+        *line = log.take()?;
+
+        Some(line)
+    }
+
+    /// Has the scripts that are loaded from now on start their random numbers from `seed`, so
+    /// as to have the same run again. Without this it is another number for each.
+    #[cfg(feature = "script")]
+    pub fn set_script_seed(&mut self, seed: u32) {
+        self.script_seed = Some(seed);
+    }
+
+    #[cfg(feature = "script")]
+    fn drop_script(&mut self) {
+        if self.script.is_some() {
+            // SAFETY: it names no paint. Should it fail, the canvas still holds
+            // a reference of its own.
+            let _ = unsafe { self.renderer.set_overlay(None) };
+            self.script = None;
+        }
+    }
+
+    /// Hands the script something that happened, for its next `update`. Its place is in
+    /// pixels of the canvas, and the script has it on its stage. There may be any number
+    /// of them before a [`Self::tick`], and without a script that asks for input they are
+    /// ignored.
+    ///
+    /// Fails if it is of no kind there is, or if one of its numbers is not finite.
+    #[cfg(feature = "script")]
+    pub fn script_device_event(&mut self, event: &InputEvent) -> Result<()> {
+        if !event.is_valid() {
+            return Err(Error::InvalidParameter);
+        }
+        if let Some(script) = &mut self.script {
+            script.push(event);
+        }
+
+        Ok(())
+    }
+
+    /// Sets one of the script's inputs, which the manifest lists with it
+    /// ([`crate::ManifestScript::inputs`]), or fires it. The script has it in its next
+    /// `update`.
+    ///
+    /// Without a script it is kept for the next that starts, which has it in its `init`:
+    /// set what a script is to start with before the file is loaded, or before
+    /// [`Self::load_script`]. An input that the next one does not have is then ignored.
+    ///
+    /// Fails if a number is not finite. While a script runs it also fails if that has no
+    /// such input, or one of another kind, if it is `readonly`, or if the texts and lists
+    /// of all its inputs come to more than 16 MiB.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_input(&mut self, id: &CStr, value: InputValue<'_>) -> Result<()> {
+        if self.script.is_some() {
+            let index = self.script_input_index(id);
+            return self.set_script_input_at(index.ok_or(Error::InvalidParameter)?, value);
+        }
+        if !value.is_valid() {
+            return Err(Error::InvalidParameter);
+        }
+        self.kept_inputs.set(id, value);
+
+        Ok(())
+    }
+
+    /// Where an input of the script that runs is in its list: to set or read many each
+    /// frame without having them looked up by their ids.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn script_input_index(&self, id: &CStr) -> Option<u32> {
+        self.script.as_ref()?.inputs()?.number(id)
+    }
+
+    /// The same as [`Self::set_script_input`], by the index of the input. It needs a script
+    /// that runs.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_input_at(&mut self, index: u32, value: InputValue<'_>) -> Result<()> {
+        let inputs = self.script.as_mut().and_then(Script::inputs_mut);
+        let inputs = inputs.ok_or(Error::InvalidParameter)?;
+        if !value.is_valid() || inputs.is_readonly(index) {
+            return Err(Error::InvalidParameter);
+        }
+
+        inputs
+            .set(index, value)
+            .map_err(|_| Error::InvalidParameter)
+    }
+
+    /// What an input of the script that runs is now, whoever set it. Of a trigger, how
+    /// often the script fired it since that was last polled.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn script_input(&self, id: &CStr) -> Option<InputValue<'_>> {
+        self.script_input_at(self.script_input_index(id)?)
+    }
+
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn script_input_at(&self, index: u32) -> Option<InputValue<'_>> {
+        self.script.as_ref()?.inputs()?.value(index)
+    }
+
+    /// The next input that the script has set or fired, and what it is now. Call this after
+    /// each [`Self::tick`] until it answers none.
+    ///
+    /// One that was set many times is answered once, and one that was set to what it was
+    /// is not. Triggers come last, so that all that was set along with them is known.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn poll_script_input(&mut self) -> Option<(&CStr, InputValue<'_>)> {
+        let inputs = self.script.as_mut()?.inputs_mut()?;
+        let (index, times) = inputs.poll()?;
+        let value = match inputs.value(index)? {
+            InputValue::Trigger(_) => InputValue::Trigger(times),
+            value => value,
+        };
+
+        Some((inputs.id(index)?, value))
+    }
+
+    /// How a stage of that size is on the canvas, and how large the canvas is.
+    #[cfg(feature = "script")]
+    fn stage(&self, [width, height]: [f32; 2]) -> ([f32; 9], [f32; 2]) {
+        let canvas = [self.renderer.width(), self.renderer.height()].map(|side| side as f32);
+        let layout = self
+            .layout
+            .to_transform_matrix(canvas[0], canvas[1], width, height);
+        let matrix = match self.renderer.get_transform() {
+            Ok(user) => multiply_matrices(&user, &layout),
+            Err(_) => layout,
+        };
+
+        (matrix, canvas)
+    }
+
+    /// Has the script's scene where the canvas and the layout have it by now.
+    #[cfg(feature = "script")]
+    fn fit_script(&mut self) {
+        let Some(size) = self.script.as_ref().map(Script::size) else {
+            return;
+        };
+        let (matrix, _) = self.stage(size);
+        if self
+            .script
+            .as_mut()
+            .is_some_and(|script| script.fit(&matrix))
+        {
+            self.renderer.invalidate();
+        }
+    }
+
+    #[cfg(feature = "script")]
+    fn run_script(&mut self, dt: f32) {
+        let Some(size) = self.script.as_ref().map(Script::size) else {
+            return;
+        };
+        let (matrix, canvas) = self.stage(size);
+        let Some(script) = &mut self.script else {
+            return;
+        };
+        let ran = script
+            .tell(&matrix, canvas)
+            .and_then(|()| script.update(dt / 1000.0))
+            .map(|is_changed| script.fit(&matrix) || is_changed);
+        match ran {
+            Ok(true) => self.renderer.invalidate(),
+            Ok(false) => {}
+            Err(error) => {
+                self.script_error = Some(error);
+                self.drop_script();
+            }
+        }
+    }
+
     /// Poll for the next event from the event queue
     ///
     /// Returns Some(event) if an event is available, None if the queue is empty.
@@ -1920,11 +2590,18 @@ impl Player {
     pub fn tick(&mut self, dt: f32) -> Result<bool> {
         let dt = dt.max(0.0);
 
+        #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+        if !self.recover(dt) {
+            return Ok(false);
+        }
+        #[cfg(feature = "script")]
+        self.run_script(dt);
+
         if matches!(self.state, State::Tweening { .. }) {
             match self.tween_advance(dt) {
                 Ok(_) => {
                     self.render()?;
-                    Ok(true)
+                    Ok(self.is_drawn())
                 }
                 Err(e) => Err(e),
             }
@@ -1940,7 +2617,7 @@ impl Player {
                 let _ = self.apply_frame(next_frame);
             }
             self.render()?;
-            Ok(true)
+            Ok(self.is_drawn())
         }
     }
 
@@ -1965,6 +2642,23 @@ impl Player {
         state_machine: &str,
     ) -> std::result::Result<StateMachineEngine<'a>, StateMachineEngineError> {
         StateMachineEngine::new(state_machine, self, None)
+    }
+}
+
+/// Has the next script start with the inputs of this one.
+#[cfg(all(
+    feature = "script",
+    feature = "dotlottie",
+    any(feature = "tvg-wg", target_arch = "wasm32")
+))]
+fn keep_inputs(script: &Script, kept: &mut Kept) {
+    let Some(inputs) = script.inputs() else {
+        return;
+    };
+    let ids = (0..).map_while(|number| Some((inputs.id(number)?, inputs.value(number)?)));
+    // What was fired was told.
+    for (id, value) in ids.filter(|(_, value)| !matches!(value, InputValue::Trigger(_))) {
+        kept.set(id, value);
     }
 }
 

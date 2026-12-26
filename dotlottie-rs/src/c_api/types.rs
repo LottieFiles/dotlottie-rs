@@ -29,6 +29,218 @@ pub enum DotLottieResult {
     AnimationNotFound = 9,
     /// The animation data is not Lottie JSON the renderer can load.
     InvalidAnimation = 10,
+    /// The data is not a script this player can run, or its `init` failed.
+    InvalidScript = 11,
+    /// The script was built with SIMD, which the engine here does not have. Load its
+    /// build without.
+    SimdUnsupported = 12,
+    /// The .lottie has no script with that id, or none is loaded.
+    ScriptNotFound = 13,
+}
+
+/// What a [`DotLottieInputEvent`] is of.
+///
+/// cbindgen:prefix-with-name=true
+#[repr(C)]
+pub enum DotLottieInputKind {
+    PointerMove = 1,
+    PointerDown = 2,
+    PointerUp = 3,
+    /// The mouse left the canvas.
+    PointerLeave = 4,
+    /// The system took the finger over, for a gesture of its own.
+    PointerCancel = 5,
+    Wheel = 6,
+    KeyDown = 7,
+    KeyUp = 8,
+    Text = 9,
+    /// The app lost the focus: nothing is held any more.
+    Blur = 10,
+}
+
+/// One thing that happened, for `dotlottie_script_device_event`. What a kind has no use for is
+/// ignored. Places and distances are in pixels of the canvas.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct DotLottieInputEvent {
+    /// A `DotLottieInputKind`.
+    pub kind: u8,
+    /// Bits: 1 shift, 2 control, 4 alt, 8 meta, 16 the key repeats.
+    pub modifiers: u8,
+    /// 0 is the mouse. Any other number is a finger, from when it is put down until it
+    /// is lifted.
+    pub pointer: u16,
+    /// Of a pointer the button: 0 left or a finger, 1 middle, 2 right. Of a key its
+    /// number on the USB keyboard page, and of a text the Unicode character.
+    pub code: u32,
+    pub x: f32,
+    pub y: f32,
+    /// How far it moved, or was scrolled.
+    pub dx: f32,
+    pub dy: f32,
+    /// 0 to 1.
+    pub pressure: f32,
+    /// How many seconds before the next `dotlottie_tick` it happened, or 0.
+    pub age: f32,
+}
+
+#[cfg(feature = "script")]
+impl From<DotLottieInputEvent> for crate::InputEvent {
+    fn from(event: DotLottieInputEvent) -> Self {
+        Self {
+            kind: event.kind,
+            modifiers: event.modifiers,
+            pointer: event.pointer,
+            code: event.code,
+            x: event.x,
+            y: event.y,
+            dx: event.dx,
+            dy: event.dy,
+            pressure: event.pressure,
+            age: event.age,
+        }
+    }
+}
+
+/// What a [`DotLottieScriptInput`] is of, and which member of its data is.
+///
+/// cbindgen:prefix-with-name=true
+#[repr(C)]
+pub enum DotLottieScriptInputKind {
+    Number = 0,
+    Boolean = 1,
+    Color = 2,
+    Choice = 3,
+    Text = 4,
+    Trigger = 5,
+    Numbers = 6,
+}
+
+/// Characters in UTF-8, without a null terminator.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DotLottieScriptText {
+    pub data: *const c_char,
+    /// In bytes.
+    pub len: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DotLottieScriptNumbers {
+    pub data: *const f32,
+    pub len: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union DotLottieScriptInputData {
+    pub number: f32,
+    pub boolean: bool,
+    /// `0xRRGGBBAA`.
+    pub color: u32,
+    /// The `value` of one of the options.
+    pub choice: u32,
+    pub text: DotLottieScriptText,
+    /// How many times it is fired, or was.
+    pub trigger: u32,
+    pub numbers: DotLottieScriptNumbers,
+}
+
+/// The value of an input of a script.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DotLottieScriptInput {
+    /// A `DotLottieScriptInputKind`.
+    pub kind: u32,
+    pub data: DotLottieScriptInputData,
+}
+
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+impl DotLottieScriptInput {
+    /// `None` if it is of no kind there is, or not what that has to be.
+    ///
+    /// # Safety
+    /// The member that `kind` names is set, and what it points to outlives the answer.
+    pub(crate) unsafe fn read<'a>(&self) -> Option<crate::InputValue<'a>> {
+        use crate::InputValue;
+
+        // SAFETY: what is behind the pointer is as the caller says.
+        unsafe fn list<'a, T>(data: *const T, len: usize) -> Option<&'a [T]> {
+            if len == 0 {
+                return Some(&[]);
+            }
+            let is_there = !data.is_null() && data.is_aligned();
+            // SAFETY: see above.
+            is_there.then(|| unsafe { std::slice::from_raw_parts(data, len) })
+        }
+
+        // SAFETY: as the caller says. A `bool` is read as the byte it is, as in C it could
+        // be any.
+        unsafe {
+            Some(match self.kind {
+                0 => InputValue::Number(self.data.number),
+                1 => InputValue::Boolean((&raw const self.data.boolean).cast::<u8>().read() != 0),
+                2 => InputValue::Color(self.data.color),
+                3 => InputValue::Choice(self.data.choice),
+                4 => {
+                    let text = list(self.data.text.data.cast::<u8>(), self.data.text.len)?;
+                    InputValue::Text(std::str::from_utf8(text).ok()?)
+                }
+                5 => InputValue::Trigger(self.data.trigger),
+                6 => InputValue::Numbers(list(self.data.numbers.data, self.data.numbers.len)?),
+                _ => return None,
+            })
+        }
+    }
+}
+
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+impl From<crate::InputValue<'_>> for DotLottieScriptInput {
+    fn from(value: crate::InputValue<'_>) -> Self {
+        use crate::InputValue;
+        use {DotLottieScriptInputData as Data, DotLottieScriptInputKind as Kind};
+
+        let (kind, data) = match value {
+            InputValue::Number(number) => (Kind::Number, Data { number }),
+            InputValue::Boolean(boolean) => (Kind::Boolean, Data { boolean }),
+            InputValue::Color(color) => (Kind::Color, Data { color }),
+            InputValue::Choice(choice) => (Kind::Choice, Data { choice }),
+            InputValue::Text(text) => {
+                let text = DotLottieScriptText {
+                    data: text.as_ptr().cast(),
+                    len: text.len(),
+                };
+                (Kind::Text, Data { text })
+            }
+            InputValue::Trigger(trigger) => (Kind::Trigger, Data { trigger }),
+            InputValue::Numbers(numbers) => {
+                let numbers = DotLottieScriptNumbers {
+                    data: numbers.as_ptr(),
+                    len: numbers.len(),
+                };
+                (Kind::Numbers, Data { numbers })
+            }
+        };
+
+        Self {
+            kind: kind as u32,
+            data,
+        }
+    }
+}
+
+#[cfg(feature = "script")]
+impl From<crate::ScriptError> for DotLottieResult {
+    fn from(err: crate::ScriptError) -> Self {
+        use crate::ScriptError;
+        match err {
+            ScriptError::SimdUnsupported => DotLottieResult::SimdUnsupported,
+            ScriptError::NoTarget => DotLottieResult::InsufficientCondition,
+            ScriptError::NotFound(_) => DotLottieResult::ScriptNotFound,
+            _ => DotLottieResult::InvalidScript,
+        }
+    }
 }
 
 impl From<PlayerError> for DotLottieResult {
@@ -148,20 +360,22 @@ pub type DotLottieAssetResolver = Option<
 pub type DotLottieAssetResolverFinalizer =
     Option<unsafe extern "C" fn(data: *const u8, size: usize, user_data: *mut std::ffi::c_void)>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the `window` of `dotlottie_set_wg_target` is.
+///
+/// cbindgen:prefix-with-name=true
+#[derive(Clone, Copy)]
 #[repr(C)]
-pub enum DotLottieWgpuTargetType {
-    Surface = 0,
-    Texture = 1,
-}
-
-impl DotLottieWgpuTargetType {
-    pub fn to_wgpu_target_type(&self) -> crate::renderer::WgpuTargetType {
-        match self {
-            DotLottieWgpuTargetType::Surface => crate::renderer::WgpuTargetType::Surface,
-            DotLottieWgpuTargetType::Texture => crate::renderer::WgpuTargetType::Texture,
-        }
-    }
+pub enum DotLottieWindowKind {
+    /// The `CAMetalLayer` of a view, on iOS and macOS.
+    MetalLayer = 0,
+    /// An `ANativeWindow`. For what is behind it to be seen, its format has to have alpha.
+    Android = 1,
+    /// An `HWND`. What is behind it is never seen.
+    Windows = 2,
+    /// A `wl_surface`, with its `wl_display`.
+    Wayland = 3,
+    /// A `Window` of X11, which is a number, with its `Display` of Xlib.
+    Xlib = 4,
 }
 
 // Input events for state machine (pointer interactions)

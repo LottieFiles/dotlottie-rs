@@ -1,129 +1,3 @@
-mod wgpu_native {
-    use std::env;
-    use std::fs;
-    use std::io;
-    use std::path::PathBuf;
-    const WGPU_NATIVE_VERSION: &str = "v29.0.1.1";
-
-    /// wgpu-native is linked *dynamically* only on the Apple platforms where we ship
-    /// a shared `WgpuNative` framework: macOS and iOS (device + simulator); every
-    /// non-Apple platform links statically. Mac Catalyst is excluded — it builds
-    /// software-only (no `tvg-wg`), so it never links wgpu at all; the `macabi`
-    /// guard keeps it out of the dynamic path defensively.
-    pub fn links_dynamically(target: &str) -> bool {
-        (target.contains("apple-darwin") || target.contains("apple-ios"))
-            && !target.contains("macabi")
-    }
-
-    fn artifact_name(target: &str) -> Option<&'static str> {
-        match target {
-            // macOS
-            "aarch64-apple-darwin" => Some("wgpu-macos-aarch64-release"),
-            "x86_64-apple-darwin" => Some("wgpu-macos-x86_64-release"),
-            // iOS
-            "aarch64-apple-ios" => Some("wgpu-ios-aarch64-release"),
-            "aarch64-apple-ios-sim" => Some("wgpu-ios-aarch64-simulator-release"),
-            "x86_64-apple-ios" => Some("wgpu-ios-x86_64-simulator-release"),
-            // Linux
-            "aarch64-unknown-linux-gnu" => Some("wgpu-linux-aarch64-release"),
-            "x86_64-unknown-linux-gnu" => Some("wgpu-linux-x86_64-release"),
-            // Android
-            "aarch64-linux-android" => Some("wgpu-android-aarch64-release"),
-            "x86_64-linux-android" => Some("wgpu-android-x86_64-release"),
-            "i686-linux-android" => Some("wgpu-android-i686-release"),
-            "armv7-linux-androideabi" => Some("wgpu-android-armv7-release"),
-            _ => None,
-        }
-    }
-
-    /// Returns the persistent cache directory: `$CARGO_HOME/wgpu-native-cache/{version}/`.
-    fn cache_dir() -> PathBuf {
-        let cargo_home = env::var("CARGO_HOME").unwrap_or_else(|_| {
-            let home = env::var("HOME").expect("Neither CARGO_HOME nor HOME is set");
-            format!("{home}/.cargo")
-        });
-        PathBuf::from(cargo_home)
-            .join("wgpu-native-cache")
-            .join(WGPU_NATIVE_VERSION)
-    }
-
-    fn download_file(url: &str, dest: &std::path::Path) -> io::Result<()> {
-        let response = minreq::get(url)
-            .send()
-            .map_err(|e| io::Error::other(format!("Download failed: {url}: {e}")))?;
-        if response.status_code < 200 || response.status_code >= 300 {
-            return Err(io::Error::other(format!(
-                "Download failed: {url}: HTTP {}",
-                response.status_code
-            )));
-        }
-        fs::write(dest, response.as_bytes())?;
-        Ok(())
-    }
-
-    fn extract_zip(zip_path: &std::path::Path, dest_dir: &std::path::Path) -> io::Result<()> {
-        fs::create_dir_all(dest_dir)?;
-        let file = fs::File::open(zip_path)?;
-        let mut archive = zip::ZipArchive::new(file)
-            .map_err(|e| io::Error::other(format!("Failed to read zip: {e}")))?;
-        archive
-            .extract(dest_dir)
-            .map_err(|e| io::Error::other(format!("Failed to extract zip: {e}")))?;
-        Ok(())
-    }
-
-    /// Main entry point. Returns `(include_path, lib_path)`.
-    ///
-    /// Priority chain:
-    /// 1. `WGPU_NATIVE_INCLUDE` + `WGPU_NATIVE_LIB` env vars
-    /// 2. Cached download at `$CARGO_HOME/wgpu-native-cache/{version}/{artifact}/`
-    /// 3. Fresh download from GitHub
-    ///
-    pub fn ensure_available(target: &str) -> io::Result<(PathBuf, PathBuf)> {
-        println!("cargo:rerun-if-env-changed=WGPU_NATIVE_INCLUDE");
-        println!("cargo:rerun-if-env-changed=WGPU_NATIVE_LIB");
-
-        // Priority 1: env var overrides
-        if let (Ok(inc), Ok(lib)) = (env::var("WGPU_NATIVE_INCLUDE"), env::var("WGPU_NATIVE_LIB")) {
-            return Ok((PathBuf::from(inc), PathBuf::from(lib)));
-        }
-
-        let artifact = artifact_name(target).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("No wgpu-native artifact for target: {target}"),
-            )
-        })?;
-
-        let cache = cache_dir().join(artifact);
-
-        let dylib_required = links_dynamically(target);
-        // Priority 2: cached download
-        let cache_complete = cache.join("include/webgpu/webgpu.h").exists()
-            && cache.join("lib/libwgpu_native.a").exists()
-            && (!dylib_required || cache.join("lib/libwgpu_native.dylib").exists());
-        if cache_complete {
-            return Ok((cache.join("include"), cache.join("lib")));
-        }
-
-        // Priority 3: download
-        let url = format!(
-            "https://github.com/gfx-rs/wgpu-native/releases/download/{WGPU_NATIVE_VERSION}/{artifact}.zip"
-        );
-
-        let download_dir = cache_dir();
-        fs::create_dir_all(&download_dir)?;
-        let zip_path = download_dir.join(format!("{artifact}.zip"));
-
-        download_file(&url, &zip_path)?;
-        extract_zip(&zip_path, &cache)?;
-
-        let _ = fs::remove_file(&zip_path);
-
-        Ok((cache.join("include"), cache.join("lib")))
-    }
-}
-
 mod thorvg {
     use std::env;
     use std::fs::{self, OpenOptions};
@@ -131,8 +5,7 @@ mod thorvg {
     use std::path::{Path, PathBuf};
 
     const EMSCRIPTEN_VERSION: &str = "3.1.70";
-    // ffi/webgpu-headers submodule rev of the pinned wgpu-native release
-    const WEBGPU_HEADERS_REV: &str = "673658b";
+    const WEBGPU_HEADER: &str = "deps/webgpu-headers/webgpu.h";
 
     /// Returns the C++ standard library that needs to be linked for the current platform.
     ///
@@ -288,21 +161,6 @@ mod thorvg {
                 }\n\
                 #endif\n",
             )?;
-        }
-
-        // WebGPU headers are keyed by rev so a WEBGPU_HEADERS_REV bump refreshes a cached OUT_DIR
-        let webgpu_header_dir = emscripten_dir.join("system/include/webgpu");
-        let rev_marker = webgpu_header_dir.join(".rev");
-        if fs::read_to_string(&rev_marker).ok().as_deref() != Some(WEBGPU_HEADERS_REV) {
-            fs::create_dir_all(&webgpu_header_dir)?;
-            let webgpu_url = format!(
-                "https://raw.githubusercontent.com/webgpu-native/webgpu-headers/{WEBGPU_HEADERS_REV}/webgpu.h"
-            );
-            let wgpu_resp = minreq::get(&webgpu_url)
-                .send()
-                .map_err(|e| io::Error::other(format!("Failed to download webgpu.h: {e}")))?;
-            fs::write(webgpu_header_dir.join("webgpu.h"), wgpu_resp.as_bytes())?;
-            fs::write(&rev_marker, WEBGPU_HEADERS_REV)?;
         }
 
         // The source tree ships version.h as an #error; emscripten's arm_neon.h includes it.
@@ -610,37 +468,13 @@ namespace tvg
             cc_build.flag("-fno-exceptions").flag("-fno-rtti");
         }
 
-        // wgpu-native — not used for wasm32-unknown-unknown
-        if cfg!(feature = "tvg-wg") && !is_wasm_unknown {
-            let (wgpu_include_path, wgpu_lib_path) =
-                crate::wgpu_native::ensure_available(&target_triple)
-                    .expect("Failed to obtain wgpu-native. Set WGPU_NATIVE_LIB and WGPU_NATIVE_INCLUDE env vars, or check your network connection.");
-
-            cc_build.include(&wgpu_include_path);
-
-            let abs_lib_path = wgpu_lib_path
-                .canonicalize()
-                .expect("Failed to canonicalize wgpu lib path");
-
-            println!("cargo:rustc-link-search=native={}", abs_lib_path.display());
-            if crate::wgpu_native::links_dynamically(&target_triple) {
-                println!("cargo:rustc-link-lib=dylib=wgpu_native");
-            } else {
-                println!("cargo:rustc-link-lib=static=wgpu_native");
-            }
-
-            if target_triple.contains("apple") || target_triple.contains("ios") {
-                println!("cargo:rustc-link-lib=framework=Metal");
-                println!("cargo:rustc-link-lib=framework=QuartzCore");
-                println!("cargo:rustc-link-lib=framework=Foundation");
-                if target_triple.contains("darwin") {
-                    println!("cargo:rustc-link-lib=framework=AppKit");
-                } else {
-                    println!("cargo:rustc-link-lib=framework=UIKit");
-                }
-            } else if target_triple.contains("linux") && !target_triple.contains("android") {
-                println!("cargo:rustc-link-lib=vulkan");
-            }
+        // `src/webgpu` has its functions.
+        let has_webgpu = cfg!(any(feature = "tvg-wg", feature = "script-gpu"));
+        if has_webgpu {
+            let webgpu_dir = out_dir.join("webgpu");
+            fs::create_dir_all(&webgpu_dir)?;
+            fs::copy(WEBGPU_HEADER, webgpu_dir.join("webgpu.h"))?;
+            println!("cargo:rerun-if-changed={WEBGPU_HEADER}");
         }
 
         if cfg!(feature = "tvg-gl") {
@@ -698,6 +532,25 @@ namespace tvg
             .expect("Failed to generate bindings");
         bindings.write_to_file(PathBuf::from(env::var("OUT_DIR").unwrap()).join("bindings.rs"))?;
 
+        if has_webgpu {
+            let mut builder = bindgen::Builder::default()
+                .header(WEBGPU_HEADER)
+                .allowlist_item("(WGPU|wgpu).*")
+                .prepend_enum_name(false)
+                .derive_default(false)
+                .layout_tests(false);
+            if let Some(ref emscripten_dir) = emscripten_dir {
+                for include in ["lib/libc/musl/arch/emscripten", "lib/libc/musl/include"] {
+                    let include = emscripten_dir.join("system").join(include);
+                    builder = builder.clang_arg(format!("-I{}", include.display()));
+                }
+                // Else clang hides the functions there.
+                builder = builder.clang_arg("-fvisibility=default");
+            }
+            let bindings = builder.generate().expect("Failed to bind webgpu.h");
+            bindings.write_to_file(out_dir.join("webgpu.rs"))?;
+        }
+
         // cbindgen — only for native builds with c_api feature
         #[cfg(feature = "c_api")]
         if !is_wasm_unknown {
@@ -730,10 +583,259 @@ namespace tvg
     }
 }
 
+/// The interpreter that runs scripts where `src/script/runtime/wamr.rs` does.
+mod wamr {
+    use std::env;
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    const COMMON: &[&str] = &[
+        "iwasm/common/wasm_c_api.c",
+        "iwasm/common/wasm_exec_env.c",
+        "iwasm/common/wasm_loader_common.c",
+        "iwasm/common/wasm_memory.c",
+        "iwasm/common/wasm_native.c",
+        "iwasm/common/wasm_runtime_common.c",
+        "iwasm/interpreter/wasm_runtime.c",
+        "shared/mem-alloc/ems/ems_alloc.c",
+        "shared/mem-alloc/ems/ems_hmu.c",
+        "shared/mem-alloc/ems/ems_kfc.c",
+        "shared/mem-alloc/mem_alloc.c",
+        "shared/platform/common/memory/mremap.c",
+        "shared/platform/common/posix/posix_blocking_op.c",
+        "shared/platform/common/posix/posix_memmap.c",
+        "shared/platform/common/posix/posix_thread.c",
+        "shared/platform/common/posix/posix_time.c",
+        "shared/utils/bh_assert.c",
+        "shared/utils/bh_bitmap.c",
+        "shared/utils/bh_common.c",
+        "shared/utils/bh_hashmap.c",
+        "shared/utils/bh_leb128.c",
+        "shared/utils/bh_list.c",
+        "shared/utils/bh_log.c",
+        "shared/utils/bh_vector.c",
+        "shared/utils/runtime_timer.c",
+    ];
+    const INCLUDES: &[&str] = &[
+        "",
+        "iwasm/common",
+        "iwasm/include",
+        "iwasm/interpreter",
+        "shared/include",
+        "shared/mem-alloc",
+        "shared/platform/include",
+        "shared/utils",
+    ];
+    /// What is ours, which `README.md` there tells of.
+    const OURS: &str = "src/script/runtime/wamr";
+    /// What is not said here is as `core/config.h` has it.
+    const CONFIG: &[(&str, &str)] = &[
+        ("WASM_ENABLE_INTERP", "1"),
+        ("WASM_ENABLE_FAST_INTERP", "1"),
+        ("WASM_ENABLE_LABELS_AS_VALUES", "1"),
+        ("WASM_ENABLE_BULK_MEMORY", "1"),
+        ("WASM_ENABLE_REF_TYPES", "1"),
+        // What a script may have. It would cut one with `table.grow` off at 1,024.
+        ("WASM_TABLE_MAX_SIZE", "65536"),
+        ("WASM_ENABLE_SIMD", "1"),
+        ("WASM_ENABLE_SIMDE", "1"),
+        ("WASM_ENABLE_SHARED_MEMORY", "0"),
+        // It would go by addresses the script exports, which the linker moved.
+        ("WASM_ENABLE_SHRUNK_MEMORY", "0"),
+        ("WASM_ENABLE_LOG", "0"),
+        // No handler of signals: an app's crash reporter has its own.
+        ("WASM_DISABLE_HW_BOUND_CHECK", "1"),
+        ("WASM_DISABLE_STACK_HW_BOUND_CHECK", "1"),
+        // What a script leaves of the thread's stack for the player.
+        ("WASM_STACK_GUARD_SIZE", "65536"),
+        ("BH_MALLOC", "wasm_runtime_malloc"),
+        ("BH_FREE", "wasm_runtime_free"),
+        ("NDEBUG", "1"),
+        // An app may have another WAMR in it.
+        ("WASM_RUNTIME_API_EXTERN", ""),
+    ];
+
+    /// Whether `src/script/runtime/mod.rs` picks it.
+    pub fn is_used() -> bool {
+        let is = |name: &str, value: &str| env::var(name).is_ok_and(|is| is == value);
+
+        cfg!(feature = "script")
+            && !is("CARGO_CFG_TARGET_ARCH", "wasm32")
+            && (env::var("CARGO_CFG_SCRIPT_WAMR").is_ok()
+                || is("CARGO_CFG_TARGET_OS", "android")
+                || is("CARGO_CFG_TARGET_VENDOR", "apple") && !is("CARGO_CFG_TARGET_OS", "macos"))
+    }
+
+    pub fn build() -> io::Result<()> {
+        if !is_used() {
+            return Ok(());
+        }
+        let var = |name: &str| env::var(name).unwrap_or_default();
+        let core = Path::new("deps/wamr/core");
+        if !core.exists() || !Path::new("deps/simde/wasm").exists() {
+            panic!("deps/wamr or deps/simde is empty: run `git submodule update --init`");
+        }
+        for path in [core, Path::new("deps/simde/wasm"), Path::new(OURS)] {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+
+        let arch = var("CARGO_CFG_TARGET_ARCH");
+        let (target, call) = match (&*arch, &*var("CARGO_CFG_TARGET_POINTER_WIDTH")) {
+            ("aarch64", "64") => ("AARCH64", "aarch64"),
+            ("x86_64", "64") => ("X86_64", "em64"),
+            _ => panic!("the `script` feature has no engine for {}", var("TARGET")),
+        };
+        let platform = match &*var("CARGO_CFG_TARGET_OS") {
+            "android" => "android",
+            "linux" => "linux",
+            _ if var("CARGO_CFG_TARGET_VENDOR") == "apple" => "darwin",
+            _ => panic!("the `script` feature has no engine for {}", var("TARGET")),
+        };
+
+        let out = PathBuf::from(var("OUT_DIR"));
+        let mut build = cc::Build::new();
+        build
+            .files(COMMON.iter().map(|file| core.join(file)))
+            .files(patched(&out)?)
+            .file(Path::new(OURS).join("dotlottie.c"))
+            .file(core.join(format!("iwasm/common/arch/invokeNative_{call}_simd.s")))
+            .file(core.join(format!("shared/platform/{platform}/platform_init.c")))
+            .include(core.join(format!("shared/platform/{platform}")))
+            .includes(INCLUDES.iter().map(|folder| core.join(folder)))
+            .includes([OURS, "deps"])
+            // Without this an interpreter is several times slower, so a debug
+            // build has it too.
+            .opt_level(3)
+            .warnings(false)
+            .flag_if_supported("-w")
+            // A pair of instructions run as one still rounds twice.
+            .flag_if_supported("-ffp-contract=off")
+            .flag_if_supported("-fno-lto")
+            .flag_if_supported("-fvisibility=hidden")
+            .define(&format!("BH_PLATFORM_{}", platform.to_uppercase()), None)
+            .define(&format!("BUILD_TARGET_{target}"), None)
+            .define("BUILD_TARGET", &*format!("\"{target}\""));
+        for (name, value) in CONFIG {
+            build.define(name, *value);
+        }
+        if cfg!(feature = "script-bench") && env::var("CARGO_CFG_SCRIPT_WAMR").is_ok() {
+            build.define("DOTLOTTIE_COUNTS", "1");
+        }
+        build.compile("dotlottie_wamr");
+
+        bindgen::Builder::default()
+            .header(
+                core.join("iwasm/include/wasm_export.h")
+                    .display()
+                    .to_string(),
+            )
+            .allowlist_function("wasm_(memory|runtime)_.*")
+            .generate()
+            .map_err(io::Error::other)?
+            .write_to_file(out.join("wamr.rs"))
+    }
+
+    /// The files that `dotlottie.patch` changes, changed, and put in `out`: a submodule is not to
+    /// be written to.
+    fn patched(out: &Path) -> io::Result<Vec<PathBuf>> {
+        let patch = fs::read_to_string(Path::new(OURS).join("dotlottie.patch"))?;
+        let mut files = Vec::new();
+        for of_file in patch.split("diff --git ").skip(1) {
+            let (_, of_file) = of_file.split_once("\n+++ b/").unwrap();
+            let (name, hunks) = of_file.split_once('\n').unwrap();
+            let text = fs::read_to_string(Path::new("deps/wamr").join(name))?;
+            let file = out.join(Path::new(name).file_name().unwrap());
+            let mut changed = apply(&text, hunks).unwrap_or_else(|line| {
+                panic!("dotlottie.patch does not fit line {line} of {name}: see {OURS}/README.md")
+            });
+            if name.ends_with("wasm_interp_fast.c") {
+                let table;
+                (changed, table) = label_vectors(&changed);
+                fs::write(out.join("dotlottie_simd.h"), table)?;
+            }
+            fs::write(&file, changed)?;
+            files.push(file);
+        }
+        Ok(files)
+    }
+
+    /// Gives each `case SIMD_..` of the interpreter a label, and makes the table of them that the
+    /// patch includes. The loader then writes where an instruction for vectors is, as it does for
+    /// any other, and no `switch` has to find it each time that it runs.
+    fn label_vectors(interpreter: &str) -> (String, String) {
+        let (mut labelled, mut table) = (String::new(), String::new());
+        for line in interpreter.lines() {
+            labelled.push_str(line);
+            if let Some(name) = line.trim().strip_prefix("case SIMD_") {
+                let name = name.strip_suffix(':').expect("one instruction a line");
+                labelled.push_str(&format!(" DL_SIMD_{name}:"));
+                table.push_str(&format!(
+                    "dotlottie_simd_labels[SIMD_{name}] = &&DL_SIMD_{name};\n"
+                ));
+            }
+            labelled.push('\n');
+        }
+        (labelled, table)
+    }
+
+    /// Applies the hunks of a unified diff. Each has to fit to the letter, where it says that it
+    /// is: the submodule is at the very commit that they were made for. Else it is the line that
+    /// is another.
+    fn apply(text: &str, hunks: &str) -> Result<String, usize> {
+        let mut old = text.lines().zip(1..).peekable();
+        let mut new = String::with_capacity(text.len() + hunks.len());
+        let mut add = |line: &str| {
+            new.push_str(line);
+            new.push('\n');
+        };
+        for hunk in hunks.lines() {
+            let (kind, line) = hunk.split_at(hunk.len().min(1));
+            match kind {
+                // `@@ -first,count +first,count @@`
+                "@" => {
+                    let (first, _) = hunk[4..].split_once(',').unwrap();
+                    let first: usize = first.parse().unwrap();
+                    while let Some((line, _)) = old.next_if(|&(_, nth)| nth < first) {
+                        add(line);
+                    }
+                }
+                "+" => add(line),
+                " " | "-" => match old.next() {
+                    Some((is, _)) if is == line => {
+                        if kind == " " {
+                            add(line);
+                        }
+                    }
+                    other => return Err(other.map_or(0, |(_, nth)| nth)),
+                },
+                _ => {}
+            }
+        }
+        old.for_each(|(line, _)| add(line));
+        Ok(new)
+    }
+}
+
+/// `src/script/runtime/mod.rs` has the engines. Scripts were never run where a pointer has 32
+/// bits, but in a browser: wasmtime would build there, and interpret them with all its size.
+fn refuse_scripts_without_an_engine() {
+    let var = |name: &str| std::env::var(name).unwrap_or_default();
+    let has_wasmtime = matches!(&*var("CARGO_CFG_TARGET_OS"), "macos" | "linux" | "windows");
+    let is_wide = var("CARGO_CFG_TARGET_POINTER_WIDTH") == "64";
+    let has_engine = is_wide && (has_wasmtime || wamr::is_used());
+
+    if cfg!(feature = "script") && var("CARGO_CFG_TARGET_ARCH") != "wasm32" && !has_engine {
+        panic!("the `script` feature has no engine for {}", var("TARGET"));
+    }
+}
+
 fn main() -> std::io::Result<()> {
+    refuse_scripts_without_an_engine();
     if cfg!(feature = "tvg") {
         thorvg::build()?;
     }
+    wamr::build()?;
 
     Ok(())
 }

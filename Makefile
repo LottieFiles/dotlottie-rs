@@ -1,6 +1,6 @@
 BINDINGS_DIR ?= dotlottie-rs/build
 
-.PHONY: all help list-platforms setup clean test clippy fmt native native-opengl native-webgpu native-clean
+.PHONY: all help list-platforms setup clean test test-script bench-script script-examples clippy fmt native native-opengl native-webgpu native-clean
 
 # Must come before the includes so that it is the default target.
 all: help
@@ -122,6 +122,27 @@ clean: native-clean
 
 test:
 	cargo test --manifest-path dotlottie-rs/Cargo.toml -- --test-threads=1
+
+# Scripts, on the engine of this host and on the interpreter that iOS and Android have.
+test-script:
+	cargo test --manifest-path dotlottie-rs/Cargo.toml --features script-bench --lib --test script -- --test-threads=1
+	RUSTFLAGS="--cfg script_wamr" cargo test --manifest-path dotlottie-rs/Cargo.toml --target-dir dotlottie-rs/target/wamr --features script-bench --lib --test script -- --test-threads=1
+
+bench-script:
+	cargo bench --manifest-path dotlottie-rs/Cargo.toml --features script-bench --bench script
+
+# The example of dotlottie-script/, as a .lottie.
+script-examples:
+	@# What panics say has the paths of the source in it: not with the name of who builds it.
+	RUSTFLAGS="-Ctarget-feature=+simd128 --remap-path-prefix=$(HOME)=home" cargo build --release --examples --target wasm32-unknown-unknown --manifest-path dotlottie-script/rust/Cargo.toml --target-dir dotlottie-script/target
+	@rm -rf release/script-examples/glide release/script-examples/glide.lottie
+	@mkdir -p release/script-examples
+	@cp -R dotlottie-script/rust/examples/glide/lottie release/script-examples/glide
+	@mkdir release/script-examples/glide/w
+	@cp dotlottie-script/target/wasm32-unknown-unknown/release/examples/glide.wasm release/script-examples/glide/w/
+	@cd release/script-examples/glide && zip -q -9 -X -D -r ../glide.lottie .
+	@rm -r release/script-examples/glide
+	@ls -l release/script-examples
 
 clippy:
 	cargo clippy --manifest-path dotlottie-rs/Cargo.toml --all-targets -- -D clippy::print_stdout

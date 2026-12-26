@@ -1,12 +1,14 @@
 use std::ffi::CString;
 
-#[cfg(not(any(feature = "webgl", feature = "webgpu")))]
+#[cfg(not(feature = "webgl"))]
 use js_sys::Uint8Array;
 use js_sys::{Array, Float32Array, Object};
 use wasm_bindgen::prelude::*;
 
-#[cfg(not(any(feature = "webgl", feature = "webgpu")))]
+#[cfg(not(feature = "webgl"))]
 use crate::ColorSpace;
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+use crate::InputValue;
 use crate::{Fit, Layout, Mode as PlayerMode, Player, Rgba, Segment};
 
 // ─── Renderer mode ───────────────────────────────────────────────────────────
@@ -57,50 +59,6 @@ impl crate::GlContext for StoredGlContext {
     }
     unsafe fn from_ptr(_ptr: *mut std::ffi::c_void) -> Self {
         StoredGlContext
-    }
-}
-
-// ─── WgpuPtr helpers ────────────────────────────────────────────────────────
-
-#[cfg(feature = "webgpu")]
-struct WgpuDevicePtr(usize);
-#[cfg(feature = "webgpu")]
-impl crate::WgpuDevice for WgpuDevicePtr {
-    fn as_ptr(&self) -> *mut std::ffi::c_void {
-        self.0 as *mut std::ffi::c_void
-    }
-    unsafe fn from_ptr(ptr: *mut std::ffi::c_void) -> Self {
-        WgpuDevicePtr(ptr as usize)
-    }
-}
-
-// In browser WebGPU there is no JS GPUInstance object.  ThorVG only stores
-// the instance pointer for equality comparison (to detect device changes), so
-// any stable non-null sentinel works.
-#[cfg(feature = "webgpu")]
-static WGPU_INSTANCE_SENTINEL: u8 = 0;
-
-#[cfg(feature = "webgpu")]
-struct WgpuSentinelInstance;
-#[cfg(feature = "webgpu")]
-impl crate::WgpuInstance for WgpuSentinelInstance {
-    fn as_ptr(&self) -> *mut std::ffi::c_void {
-        &raw const WGPU_INSTANCE_SENTINEL as *mut std::ffi::c_void
-    }
-    unsafe fn from_ptr(_ptr: *mut std::ffi::c_void) -> Self {
-        WgpuSentinelInstance
-    }
-}
-
-#[cfg(feature = "webgpu")]
-struct WgpuSurfacePtr(usize);
-#[cfg(feature = "webgpu")]
-impl crate::WgpuTarget for WgpuSurfacePtr {
-    fn as_ptr(&self) -> *mut std::ffi::c_void {
-        self.0 as *mut std::ffi::c_void
-    }
-    unsafe fn from_ptr(ptr: *mut std::ffi::c_void) -> Self {
-        WgpuSurfacePtr(ptr as usize)
     }
 }
 
@@ -162,6 +120,24 @@ impl From<crate::Status> for Status {
 }
 
 // ─── JS object helpers ────────────────────────────────────────────────────────
+
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+#[wasm_bindgen(typescript_custom_section)]
+const SCRIPT_INPUT: &str =
+    "/** What an input of a script is. */\nexport type ScriptInput = number | boolean | string | Float32Array;";
+
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+fn script_input_to_js(value: InputValue<'_>) -> JsValue {
+    match value {
+        InputValue::Number(number) => number.into(),
+        InputValue::Boolean(is) => is.into(),
+        InputValue::Color(bits) | InputValue::Choice(bits) | InputValue::Trigger(bits) => {
+            bits.into()
+        }
+        InputValue::Text(text) => text.into(),
+        InputValue::Numbers(numbers) => js_sys::Float32Array::from(numbers).into(),
+    }
+}
 
 fn js_obj_with_type(type_name: &str) -> Object {
     let obj = Object::new();
@@ -238,6 +214,13 @@ pub struct DotLottiePlayerWasm {
     wg_device_ptr: usize,
     #[cfg(feature = "webgpu")]
     wg_surface_ptr: usize,
+    /// The devices and surfaces before those, which end after the player.
+    #[cfg(feature = "webgpu")]
+    #[allow(clippy::vec_box, reason = "the player has their addresses")]
+    wg_devices_before: Vec<Box<web_sys::GpuDevice>>,
+    #[cfg(feature = "webgpu")]
+    #[allow(clippy::vec_box, reason = "the player has their addresses")]
+    wg_surfaces_before: Vec<Box<web_sys::GpuCanvasContext>>,
 }
 
 #[wasm_bindgen]
@@ -260,6 +243,10 @@ impl DotLottiePlayerWasm {
             wg_device_ptr: 0,
             #[cfg(feature = "webgpu")]
             wg_surface_ptr: 0,
+            #[cfg(feature = "webgpu")]
+            wg_devices_before: Vec::new(),
+            #[cfg(feature = "webgpu")]
+            wg_surfaces_before: Vec::new(),
         }
     }
 
@@ -286,9 +273,14 @@ impl DotLottiePlayerWasm {
     #[cfg(feature = "webgpu")]
     pub fn set_webgpu_device(&mut self, device: web_sys::GpuDevice) {
         if self.wg_device_ptr != 0 {
-            unsafe {
-                drop(Box::from_raw(self.wg_device_ptr as *mut web_sys::GpuDevice));
+            let before = self.wg_device_ptr as *mut web_sys::GpuDevice;
+            // What ThorVG has of the same device stays, and so does what scripts have.
+            if unsafe { AsRef::<JsValue>::as_ref(&*before) == AsRef::<JsValue>::as_ref(&device) } {
+                return;
             }
+            // ThorVG goes on with it for as long as something is loaded.
+            self.wg_devices_before
+                .push(unsafe { Box::from_raw(before) });
         }
         self.wg_device_ptr = Box::into_raw(Box::new(device)) as usize;
     }
@@ -297,11 +289,13 @@ impl DotLottiePlayerWasm {
     #[cfg(feature = "webgpu")]
     pub fn set_webgpu_surface(&mut self, surface: web_sys::GpuCanvasContext) {
         if self.wg_surface_ptr != 0 {
-            unsafe {
-                drop(Box::from_raw(
-                    self.wg_surface_ptr as *mut web_sys::GpuCanvasContext,
-                ));
+            let before = self.wg_surface_ptr as *mut web_sys::GpuCanvasContext;
+            if unsafe { AsRef::<JsValue>::as_ref(&*before) == AsRef::<JsValue>::as_ref(&surface) } {
+                return;
             }
+            // ThorVG has it until the next target is set.
+            self.wg_surfaces_before
+                .push(unsafe { Box::from_raw(before) });
         }
         self.wg_surface_ptr = Box::into_raw(Box::new(surface)) as usize;
     }
@@ -347,20 +341,15 @@ impl DotLottiePlayerWasm {
         if self.wg_device_ptr == 0 || self.wg_surface_ptr == 0 {
             return false;
         }
-        self.player
-            .set_wg_target(
-                &WgpuDevicePtr(self.wg_device_ptr),
-                &WgpuSentinelInstance,
-                &WgpuSurfacePtr(self.wg_surface_ptr),
-                width,
-                height,
-                crate::WgpuTargetType::Surface,
-            )
-            .is_ok()
+        let (device, surface) = (self.wg_device_ptr as *mut _, self.wg_surface_ptr as *mut _);
+        // SAFETY: they are kept until `player` has others, or is dropped.
+        let set = unsafe { self.player.set_wg_surface(device, surface, width, height) };
+
+        set.is_ok()
     }
 
     /// Set up (or resize) the software rendering target.
-    #[cfg(not(any(feature = "webgl", feature = "webgpu")))]
+    #[cfg(not(feature = "webgl"))]
     pub fn setup_sw_target(&mut self, width: u32, height: u32) -> bool {
         self.width = width;
         self.height = height;
@@ -380,7 +369,9 @@ impl DotLottiePlayerWasm {
         self.player.load_animation_data(data).is_ok()
     }
 
-    /// Load a .lottie archive from raw bytes.
+    /// Load a .lottie archive from raw bytes, and what its manifest says starts with it:
+    /// an animation, a script over it, or a script alone. That a script failed is not an
+    /// error here, see `script_error`.
     ///
     /// `setup_target` must have been called first.
     #[cfg_attr(not(feature = "dotlottie"), allow(unused_variables))]
@@ -417,6 +408,242 @@ impl DotLottiePlayerWasm {
         }
     }
 
+    // ── Script ────────────────────────────────────────────────────────────────
+
+    /// Starts a script of the .lottie that is loaded, by its id, which runs until other
+    /// content is loaded. Throws when there is none, or when it cannot be run.
+    ///
+    /// `setup_target` must have been called first.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn load_script(&mut self, id: &str) -> Result<(), JsError> {
+        #[cfg(feature = "webgl")]
+        self.activate_gl();
+        Ok(self.player.load_script(&CString::new(id)?)?)
+    }
+
+    /// Loads a script, a WebAssembly module built against `script.wit`, and runs
+    /// its `init`. What it composes is drawn over the animation, if there is one,
+    /// on a stage of `width` by `height`. Throws when it cannot be run.
+    ///
+    /// `setup_target` must have been called first.
+    #[cfg(feature = "script")]
+    pub fn load_script_data(
+        &mut self,
+        data: &[u8],
+        width: f32,
+        height: f32,
+    ) -> Result<(), JsError> {
+        #[cfg(feature = "webgl")]
+        self.activate_gl();
+        Ok(self.player.load_script_data(data, width, height)?)
+    }
+
+    /// Has the scripts that are started from now on play their sounds by `audio`. Without it
+    /// they are not heard.
+    #[cfg(feature = "script")]
+    pub fn set_script_audio(&mut self, audio: Option<crate::sound::ScriptAudio>) {
+        self.player.set_script_audio(audio);
+    }
+
+    /// Lets go of all that is loaded and of the script, as before the first file. What was set
+    /// stays, and the next script starts with the inputs of this one.
+    ///
+    /// It is for when the device is lost that the player draws with: unload, set a new one and its
+    /// surface, and load again.
+    pub fn unload(&mut self) -> bool {
+        #[cfg(feature = "webgl")]
+        self.activate_gl();
+        self.player.unload().is_ok()
+    }
+
+    /// Whether a .lottie that is loaded from now on starts the script that its manifest
+    /// says starts with it, which it does unless told not to.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_autoplay_scripts(&mut self, v: bool) {
+        self.player.set_autoplay_scripts(v);
+    }
+
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn autoplay_scripts(&self) -> bool {
+        self.player.autoplay_scripts()
+    }
+
+    /// Hands the script something that happened, for its next `update`, which is in the
+    /// next `tick`. Without a script that asks for input this does nothing. `false` if
+    /// it is of no kind there is, or if one of its numbers is not finite.
+    ///
+    /// - `kind`: 1 pointermove, 2 pointerdown, 3 pointerup, 4 pointerleave,
+    ///   5 pointercancel, 6 wheel, 7 keydown, 8 keyup, 9 text, 10 blur
+    /// - `modifiers`, as bits: 1 shift, 2 control, 4 alt, 8 meta, 16 the key repeats
+    /// - `pointer`: 0 for the mouse, or any other number for a finger that is down
+    /// - `code`: `event.button`, the key's number on the USB keyboard page, or the
+    ///   character's code point
+    /// - `x`, `y`, `dx`, `dy`: where, and how far it moved or scrolled, in pixels of the
+    ///   canvas, which are `devicePixelRatio` to one of the page
+    /// - `pressure`: 0 to 1
+    /// - `age`: how many seconds before the next `tick` it happened, or 0
+    #[cfg(feature = "script")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn script_device_event(
+        &mut self,
+        kind: u8,
+        modifiers: u8,
+        pointer: u16,
+        code: u32,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+        pressure: f32,
+        age: f32,
+    ) -> bool {
+        let event = crate::InputEvent {
+            kind,
+            modifiers,
+            pointer,
+            code,
+            x,
+            y,
+            dx,
+            dy,
+            pressure,
+            age,
+        };
+
+        self.player.script_device_event(&event).is_ok()
+    }
+
+    // The inputs of a script, which the manifest lists. The script has what is set in its
+    // next `update`. Without a script it is kept for the next that starts, which has it from
+    // its start on. `false` if a number is not finite, and while a script runs also if that
+    // has no such input, or one of another kind, or one that only it sets.
+
+    /// Sets an input of the script that is a number.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_number(&mut self, id: &str, value: f32) -> bool {
+        self.set_script_input(id, InputValue::Number(value))
+    }
+
+    /// Sets one that is a boolean.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_boolean(&mut self, id: &str, value: bool) -> bool {
+        self.set_script_input(id, InputValue::Boolean(value))
+    }
+
+    /// Sets one that is a color, `0xRRGGBBAA`.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_color(&mut self, id: &str, value: u32) -> bool {
+        self.set_script_input(id, InputValue::Color(value))
+    }
+
+    /// Sets one that is a choice, to the `value` of one of its options.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_choice(&mut self, id: &str, value: u32) -> bool {
+        self.set_script_input(id, InputValue::Choice(value))
+    }
+
+    /// Sets one that is a text.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_text(&mut self, id: &str, value: &str) -> bool {
+        self.set_script_input(id, InputValue::Text(value))
+    }
+
+    /// Sets one that is a list of numbers.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_numbers(&mut self, id: &str, value: &[f32]) -> bool {
+        self.set_script_input(id, InputValue::Numbers(value))
+    }
+
+    /// Fires one that is a trigger.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn fire_script_trigger(&mut self, id: &str) -> bool {
+        self.set_script_input(id, InputValue::Trigger(1))
+    }
+
+    /// Where an input of the script that runs is in its list, for
+    /// [`Self::set_script_number_at`].
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn script_input_index(&self, id: &str) -> Option<u32> {
+        self.player.script_input_index(&CString::new(id).ok()?)
+    }
+
+    /// Sets a number by the index of the input: to set hundreds of them each frame that is
+    /// several times as fast, as no id is handed over and looked up. A list of numbers is
+    /// faster still.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    pub fn set_script_number_at(&mut self, index: u32, value: f32) -> bool {
+        let value = InputValue::Number(value);
+        self.player.set_script_input_at(index, value).is_ok()
+    }
+
+    /// What an input of the script that runs is now, whoever set it: a number, a boolean, a
+    /// string or a `Float32Array`. Of a trigger, how often the script fired it since that was
+    /// last polled.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    #[wasm_bindgen(unchecked_return_type = "ScriptInput | undefined")]
+    pub fn script_input(&self, id: &str) -> JsValue {
+        let value = CString::new(id).ok();
+        let value = value.and_then(|id| self.player.script_input(&id));
+
+        value.map_or(JsValue::UNDEFINED, script_input_to_js)
+    }
+
+    /// The next input that the script has set or fired, and what it is now. Call this after
+    /// each `tick` until it answers `null`. Triggers come last, so that all that was set along
+    /// with them is known; their value is how often they were fired.
+    #[cfg(all(feature = "script", feature = "dotlottie"))]
+    #[wasm_bindgen(unchecked_return_type = "{ id: string; value: ScriptInput } | null")]
+    pub fn poll_script_input(&mut self) -> JsValue {
+        let Some((id, value)) = self.player.poll_script_input() else {
+            return JsValue::NULL;
+        };
+        let answer = js_sys::Object::new();
+        let id = JsValue::from(&*id.to_string_lossy());
+        // It is a plain object, so this does not fail.
+        let _ = js_sys::Reflect::set(&answer, &"id".into(), &id);
+        let _ = js_sys::Reflect::set(&answer, &"value".into(), &script_input_to_js(value));
+
+        answer.into()
+    }
+
+    /// Stops the script, if there is one, and clears what it drew.
+    #[cfg(feature = "script")]
+    pub fn unload_script(&mut self) {
+        #[cfg(feature = "webgl")]
+        self.activate_gl();
+        self.player.unload_script();
+    }
+
+    /// Whether there is a script, which draws in each `tick` also when no animation plays: go
+    /// on calling that while there is.
+    #[cfg(feature = "script")]
+    pub fn is_script_running(&self) -> bool {
+        self.player.is_script_running()
+    }
+
+    /// Why the last script was not loaded, or was stopped. The animation plays on.
+    #[cfg(feature = "script")]
+    pub fn script_error(&self) -> Option<String> {
+        self.player.script_error().map(ToString::to_string)
+    }
+
+    /// The next line that a script logged, for who builds it. Call this after each `tick`, and
+    /// after a script is loaded, until it answers `undefined`. The last 256 lines are kept, also
+    /// when the script failed or was unloaded.
+    #[cfg(feature = "script")]
+    pub fn poll_script_log(&mut self) -> Option<String> {
+        let line = self.player.poll_script_log()?;
+
+        Some(line.to_string_lossy().into_owned())
+    }
+
+    /// Has the scripts that are loaded from now on start their random numbers from `seed`, so
+    /// as to have the same run again. Without this it is another number for each.
+    #[cfg(feature = "script")]
+    pub fn set_script_seed(&mut self, seed: u32) {
+        self.player.set_script_seed(seed);
+    }
+
     // ── Render loop ───────────────────────────────────────────────────────────
 
     /// Advance the animation by `dt` milliseconds and render if the frame changed.
@@ -441,7 +668,7 @@ impl DotLottiePlayerWasm {
     /// **Use the returned array immediately.**  Do not store the reference across
     /// any call that may reallocate the buffer (e.g. `resize` / `load_animation`
     /// with different dimensions).
-    #[cfg(not(any(feature = "webgl", feature = "webgpu")))]
+    #[cfg(not(feature = "webgl"))]
     pub fn get_pixel_buffer(&self) -> Uint8Array {
         let pixels = self.player.pixels();
         let bytes =
@@ -1595,9 +1822,41 @@ impl Default for DotLottiePlayerWasm {
 
 // ─── Free functions ──────────────────────────────────────────────────────────
 
+/// Has the scripts of all players of this thread run their jobs on at most `count` threads,
+/// with this one, and their workers on one less, but at least on one. Unless this is called
+/// it is as many as there are cores, up to 8.
+#[cfg(feature = "script")]
+#[wasm_bindgen]
+pub fn set_script_threads(count: u32) {
+    crate::set_script_threads(count);
+}
+
+/// Has the threads of scripts loaded from there: a copy of `threads.js` of this version. Else
+/// the player makes them of a `blob:`, which a page's `worker-src` may forbid. Those that it
+/// has are not started anew.
+#[cfg(feature = "script")]
+#[wasm_bindgen]
+pub fn set_script_threads_url(url: &str) {
+    crate::script::set_threads_url(url);
+}
+
+/// Whether a .lottie has shaders, for which it takes a WebGPU device to show all of it.
+#[cfg(all(feature = "script-gpu", feature = "dotlottie"))]
+#[wasm_bindgen]
+pub fn has_shaders(data: &[u8]) -> bool {
+    crate::dotlottie::has_shaders(data)
+}
+
 /// Register a font globally (static, not tied to a player instance).
 #[wasm_bindgen]
 #[cfg(feature = "tvg")]
 pub fn register_font(name: &str, data: &[u8]) -> bool {
     Player::load_font(name, data).is_ok()
+}
+
+#[cfg(all(feature = "script", feature = "dotlottie"))]
+impl DotLottiePlayerWasm {
+    fn set_script_input(&mut self, id: &str, value: InputValue<'_>) -> bool {
+        CString::new(id).is_ok_and(|id| self.player.set_script_input(&id, value).is_ok())
+    }
 }

@@ -1,5 +1,6 @@
 use core::error;
-use std::ffi::{CStr, CString};
+use std::ffi::{c_ulong, c_void, CStr, CString};
+use std::ptr::{null_mut, NonNull};
 
 // A 2D vector for representing a point
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -74,11 +75,43 @@ pub enum ColorSpace {
     ARGB8888S,
 }
 
-#[derive(Debug, Copy, Clone)]
-#[repr(C)]
-pub enum WgpuTargetType {
-    Surface = 0,
-    Texture = 1,
+/// A window as the system has it, for a player to draw on with WebGPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Window {
+    /// The `CAMetalLayer` of a view, on iOS and macOS.
+    MetalLayer(NonNull<c_void>),
+    /// An `ANativeWindow`. For what is behind it to be seen, its format has to have alpha.
+    Android(NonNull<c_void>),
+    /// An `HWND`. What is behind it is never seen.
+    Windows(NonNull<c_void>),
+    /// A `wl_surface`, and its `wl_display`.
+    Wayland {
+        surface: NonNull<c_void>,
+        display: NonNull<c_void>,
+    },
+    /// A `Window` of X11, which is a number, and its `Display` of Xlib.
+    Xlib {
+        window: c_ulong,
+        display: NonNull<c_void>,
+    },
+}
+
+/// What a renderer draws on with WebGPU.
+#[derive(Clone, Copy, Debug)]
+pub enum WgTarget {
+    /// A window, or none until there is another.
+    Window(Option<Window>),
+    /// A `WGPUSurface` of a `WGPUDevice`. A page makes both.
+    Surface {
+        device: *mut c_void,
+        surface: *mut c_void,
+    },
+    /// A `WGPUTexture` of a `WGPUDevice`.
+    Texture {
+        device: *mut c_void,
+        texture: *mut c_void,
+    },
 }
 
 /// Trait for OpenGL display types that can be used with the renderer.
@@ -145,73 +178,18 @@ pub trait GlContext {
         Self: Sized;
 }
 
-/// Trait for WebGPU device types that can be used with the renderer.
-///
-/// Implement this trait for your WebGPU device wrapper type.
-pub trait WgpuDevice {
-    /// Returns the raw WebGPU device pointer.
-    ///
-    /// # Safety
-    /// The returned pointer must be valid for the lifetime of the device
-    /// and point to a valid WebGPU device, or be null to let ThorVG create its own.
-    fn as_ptr(&self) -> *mut std::ffi::c_void;
-
-    /// Creates a wrapper from a raw pointer.
-    ///
-    /// # Safety
-    /// The pointer must be valid for the lifetime of the resulting wrapper
-    /// and point to a valid WebGPU device, or be null.
-    unsafe fn from_ptr(ptr: *mut std::ffi::c_void) -> Self
-    where
-        Self: Sized;
-}
-
-/// Trait for WebGPU instance types that can be used with the renderer.
-///
-/// Implement this trait for your WebGPU instance wrapper type.
-pub trait WgpuInstance {
-    /// Returns the raw WebGPU instance pointer.
-    ///
-    /// # Safety
-    /// The returned pointer must be valid for the lifetime of the instance
-    /// and point to a valid WebGPU instance.
-    fn as_ptr(&self) -> *mut std::ffi::c_void;
-
-    /// Creates a wrapper from a raw pointer.
-    ///
-    /// # Safety
-    /// The pointer must be valid for the lifetime of the resulting wrapper
-    /// and point to a valid WebGPU instance.
-    unsafe fn from_ptr(ptr: *mut std::ffi::c_void) -> Self
-    where
-        Self: Sized;
-}
-
-/// Trait for WebGPU render target types that can be used with the renderer.
-///
-/// Implement this trait for your WebGPU surface/target wrapper type.
-pub trait WgpuTarget {
-    /// Returns the raw WebGPU target pointer.
-    ///
-    /// # Safety
-    /// The returned pointer must be valid for the lifetime of the target
-    /// and point to a valid WebGPU render target.
-    fn as_ptr(&self) -> *mut std::ffi::c_void;
-
-    /// Creates a wrapper from a raw pointer.
-    ///
-    /// # Safety
-    /// The pointer must be valid for the lifetime of the resulting wrapper
-    /// and point to a valid WebGPU render target.
-    unsafe fn from_ptr(ptr: *mut std::ffi::c_void) -> Self
-    where
-        Self: Sized;
-}
-
 pub enum Drawable<'d, R: Renderer> {
     Shape(&'d R::Shape),
     Animation(&'d R::Animation),
+    #[cfg(feature = "script")]
+    Overlay(Overlay),
 }
+
+/// A paint of the renderer's own that is drawn over the animation, by its
+/// address. Whoever made it keeps it alive.
+#[cfg(feature = "script")]
+#[derive(Clone, Copy, Debug)]
+pub struct Overlay(pub(crate) *mut std::ffi::c_void);
 
 pub trait Shape: Default {
     type Error: error::Error;
@@ -351,23 +329,54 @@ pub trait Renderer: Sized + 'static {
         height: u32,
     ) -> Result<(), Self::Error>;
 
-    /// Sets a WebGPU rendering target.
+    /// Draws there with WebGPU from now on.
     ///
-    /// All handles must remain valid for the lifetime of rendering operations.
-    #[allow(clippy::too_many_arguments)]
-    fn set_wg_target(
+    /// # Safety
+    /// What it points to stays alive until another target replaces it, or until this is dropped.
+    unsafe fn set_wg_target(
         &mut self,
-        device: &dyn WgpuDevice,
-        instance: &dyn WgpuInstance,
-        target: &dyn WgpuTarget,
+        target: WgTarget,
         width: u32,
         height: u32,
-        target_type: WgpuTargetType,
     ) -> Result<(), Self::Error>;
+
+    /// The `WGPUDevice` that this draws with, or null if it draws with something else.
+    fn wg_device(&self) -> *mut c_void {
+        null_mut()
+    }
+
+    /// Whether there is something to draw on for the next frame, which a window that is hidden has
+    /// not.
+    fn acquire(&mut self) -> bool {
+        true
+    }
+
+    /// Shows the frame that was drawn since.
+    fn present(&mut self) {}
+
+    /// Whether the GPU that this draws with is gone, and all that was drawn with it.
+    fn is_lost(&self) -> bool {
+        false
+    }
+
+    /// Has the same target with a GPU that is there. If there is one, it calls `let_go` first, by
+    /// which all is dropped that this ever drew.
+    fn renew(
+        &mut self,
+        _let_go: &mut dyn FnMut(),
+        _width: u32,
+        _height: u32,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
 
     fn clear(&self) -> Result<(), Self::Error>;
 
     fn push(&mut self, drawable: Drawable<Self>) -> Result<(), Self::Error>;
+
+    /// Takes `overlay` out of the scene. It is not freed.
+    #[cfg(feature = "script")]
+    fn remove(&mut self, overlay: Overlay) -> Result<(), Self::Error>;
 
     /// Insert `drawable` immediately before `at` in the scene.
     fn insert(&mut self, drawable: Drawable<Self>, at: Drawable<Self>) -> Result<(), Self::Error>;

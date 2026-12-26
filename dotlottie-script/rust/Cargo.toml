@@ -1,0 +1,24 @@
+# Write a dotLottie script in Rust. See ../README.md.
+[package]
+name = "dotlottie-script"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+description = "Scripts for dotLottie, in Rust"
+publish = false
+
+[dependencies]
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc", "bitflags"] }
+
+[[example]]
+name = "glide"
+path = "examples/glide/lib.rs"
+crate-type = ["cdylib"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]

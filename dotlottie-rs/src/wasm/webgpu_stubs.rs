@@ -1,4 +1,6 @@
 use js_sys::JsNullable;
+#[cfg(feature = "script-gpu")]
+use std::ffi::c_void;
 use std::ffi::{c_char, CStr};
 use std::ptr::NonNull;
 use wasm_bindgen::prelude::JsValue;
@@ -310,7 +312,7 @@ define_texture_format_conversions! {
     0x02 => R8snorm,
     0x03 => R8uint,
     0x04 => R8sint,
-    // gaps are wgpu-native-only formats with no browser equivalent
+    // gaps are native-only formats with no browser equivalent
     0x07 => R16uint,
     0x08 => R16sint,
     0x09 => R16float,
@@ -1961,6 +1963,18 @@ unsafe extern "C" fn wgpuQueueRelease(queue: *mut GpuQueue) {
 
 // Methods of RenderPassEncoder
 
+#[cfg(feature = "script-gpu")]
+#[no_mangle]
+unsafe extern "C" fn wgpuRenderPassEncoderDraw(
+    pass: *mut GpuRenderPassEncoder,
+    vertex_count: u32,
+    instance_count: u32,
+    _first_vertex: u32,
+    _first_instance: u32,
+) {
+    (*pass).draw_with_instance_count(vertex_count, instance_count);
+}
+
 #[no_mangle]
 unsafe extern "C" fn wgpuRenderPassEncoderDrawIndexed(
     pass: *mut GpuRenderPassEncoder,
@@ -2206,4 +2220,86 @@ unsafe extern "C" fn wgpuTextureRelease(texture: *mut GpuTexture) {
 #[no_mangle]
 unsafe extern "C" fn wgpuTextureViewRelease(view: *mut GpuTextureView) {
     drop(Box::from_raw(view));
+}
+
+// What went wrong with what a script drew, which a browser tells later.
+
+#[cfg(feature = "script-gpu")]
+#[repr(C)]
+struct WGPUFuture {
+    id: u64,
+}
+
+/// Has a callback called once a promise is settled, with what it is if it was kept.
+#[cfg(feature = "script-gpu")]
+fn after(promise: &js_sys::Promise, told: impl Fn(Option<JsValue>) + Clone + 'static) {
+    use wasm_bindgen::closure::Closure;
+
+    let failed = told.clone();
+    let done = Closure::once_into_js(move |it: JsValue| told(Some(it)));
+    let failed = Closure::once_into_js(move |_: JsValue| failed(None));
+    let then = js_sys::Reflect::get(promise, &"then".into()).expect("it is a promise");
+    let then: js_sys::Function = then.unchecked_into();
+    let _ = then.call2(promise, &done, &failed);
+}
+
+#[cfg(feature = "script-gpu")]
+#[no_mangle]
+unsafe extern "C" fn wgpuDevicePushErrorScope(device: *mut GpuDevice, filter: u32) {
+    // 3 is `WGPUErrorFilter_Internal`, which nobody asks for.
+    (*device).push_error_scope(match filter {
+        1 => GpuErrorFilter::Validation,
+        _ => GpuErrorFilter::OutOfMemory,
+    });
+}
+
+#[cfg(feature = "script-gpu")]
+#[repr(C)]
+struct WGPUPopErrorScopeCallbackInfo {
+    next_in_chain: *const WGPUChainedStruct,
+    mode: u32,
+    callback: Option<unsafe extern "C" fn(u32, u32, WGPUStringView, *mut c_void, *mut c_void)>,
+    userdata1: *mut c_void,
+    userdata2: *mut c_void,
+}
+
+#[cfg(feature = "script-gpu")]
+#[no_mangle]
+unsafe extern "C" fn wgpuDevicePopErrorScope(
+    device: *mut GpuDevice,
+    call: WGPUPopErrorScopeCallbackInfo,
+) -> WGPUFuture {
+    let (callback, data) = (call.callback, [call.userdata1, call.userdata2]);
+    let promise: js_sys::Promise = (*device).pop_error_scope().unchecked_into();
+    after(&promise, move |error| {
+        let error = error.filter(|error| !error.is_null() && !error.is_undefined());
+        let why = error.map(|error| error.unchecked_into::<GpuError>().message());
+        // 1 is `WGPUErrorType_NoError`, and 2 its `Validation`.
+        let kind = if why.is_some() { 2 } else { 1 };
+        let why = why.unwrap_or_default();
+        let text = WGPUStringView {
+            data: NonNull::new(why.as_ptr().cast_mut().cast()),
+            length: why.len(),
+        };
+        if let Some(callback) = callback {
+            // SAFETY: the caller keeps what it points to until it is called, which is once.
+            unsafe { callback(1, kind, text, data[0], data[1]) };
+        }
+    });
+    WGPUFuture { id: 0 }
+}
+
+/// Another handle of a device, for `wgpuDeviceRelease` to end.
+///
+/// # Safety
+/// It is one of a device.
+#[cfg(feature = "script-gpu")]
+pub(crate) unsafe fn hold_device(device: *mut c_void) -> *mut c_void {
+    Box::into_raw(Box::new((*device.cast::<GpuDevice>()).clone())).cast()
+}
+
+#[cfg(feature = "script-gpu")]
+#[no_mangle]
+unsafe extern "C" fn wgpuDeviceRelease(device: *mut GpuDevice) {
+    drop(Box::from_raw(device));
 }

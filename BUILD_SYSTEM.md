@@ -130,6 +130,8 @@ You are most likely to change these features:
 - `tvg-ttf`, `tvg-otf`: TrueType and OpenType fonts
 - `tvg-threads`: multi-threaded rendering
 - `tvg-lottie-expressions`: Lottie expressions
+- `script`: scripts in WebAssembly. It is off by default.
+- `script-gpu`: scripts whose shaders are drawn with WebGPU, as all else is in such a player. It brings `script` and the WebGPU renderer (`tvg-wg`), and for the web it is used with `webgpu`.
 
 The crate's default features are `dotlottie`, `state-machines`, and `theming`.
 Each makefile adds the renderer backend (`tvg`, `tvg-cpu`, `tvg-gl`, `tvg-wg`) and the binding layer (`c_api` or `wasm-bindgen-api`) itself.
@@ -139,6 +141,7 @@ Each makefile adds the renderer backend (`tvg`, `tvg-cpu`, `tvg-gl`, `tvg-wg`) a
 Android reads `ANDROID_NDK_HOME`, the NDK path.
 It defaults to `/opt/homebrew/share/android-ndk` on macOS and `/opt/android-ndk` on Linux.
 `API_LEVEL` sets the Android API level and defaults to `21`.
+Scripts have no engine on 32-bit Android yet, so with `script` build `android-aarch64` and `android-x86_64`, not `android`.
 
 Apple reads `XCODE_PATH`, which defaults to the output of `xcode-select -p`.
 `MIN_IOS_VERSION`, `MIN_MACOS_VERSION`, `MIN_TVOS_VERSION`, `MIN_VISIONOS_VERSION`, `MIN_WATCHOS_VERSION`, and `MIN_MACCATALYST_VERSION` set the deployment targets.

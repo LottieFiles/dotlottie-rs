@@ -163,6 +163,18 @@ three, in stereo. There are up to 32 playbacks at once. One more ends the oldest
 not loop. Time goes on for a playback also where nobody hears it, so `position` is the same
 for everyone: what is seen can go by it.
 
+### Later versions of the player
+
+A player runs all scripts of its major version, so one that was built stays as it is. What a
+later version adds is asked for by its name in `script.wit`:
+
+```rust
+let can_glow = has("effects.glow");
+```
+
+A script that calls a function that the player does not have loads all the same, and is stopped
+when it calls it.
+
 ### Work on every core
 
 ```rust
@@ -318,7 +330,8 @@ fonts (`f/`) and sounds (`u/`) that they load by name:
 black, the first option or nothing. `name`, `description`, `group`, `unit`, `min`, `max`,
 `step` and `maxLength` are for whoever builds controls for them: the player holds nobody to
 them. One that is `readonly` is only for the script to set while it runs, so it needs no
-control. There are up to 256. One that is wrong is left out, and the script does not find it.
+control. There are up to 256. One that is wrong is left out, as is a second of the same `id`, and
+the script does not find it.
 
 `initial` is what starts when the file is loaded:
 
@@ -330,13 +343,15 @@ control. There are up to 256. One that is wrong is left out, and the script does
 
 `width` and `height` are the script's stage. Without them it is as large as the animation
 that it starts over, so a script that starts alone needs them. `animations` may be empty,
-but has to be there. Keep `version` at `"2"`: players take anything else for the first
-version of the format. One without scripts plays the first animation there is, and does not
-load a file that has none.
+but has to be there. Keep `version` at `"2"`. Players read a later one as that, and an earlier
+one, or none, as the first version of the format, which has its files in other folders. A player
+without scripts plays the first animation there is, and does not load a file that has none.
 
 To pack one, from the folder it is in:
 
     zip -X -D -r ../game.lottie manifest.json a u w
+
+It may have 4,096 files of up to 64 MiB, and may not be encrypted.
 
 `dotlottie-js` does not know of scripts yet: it leaves them out of a file that it saves.
 

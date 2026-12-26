@@ -1,6 +1,26 @@
 //! `wit/script.wit` as one table: every function a script may import, as the
 //! Component Model lowers it. The linker, the check and the host read it, and
 //! a test holds it to the `.wit`.
+//!
+//! # What may change
+//!
+//! A script is built once, and is then in files that nobody builds again. So a player runs all
+//! scripts of its major version, and a later version of the contract only has more:
+//!
+//! - A function stays: its name, what it takes and answers, and what it does with it. What is
+//!   to be otherwise is a function of another name. So does a record, also at its end, as the
+//!   script made room for what it knew.
+//! - An enum may have more cases, at its end, if only the script says one to the player. None is
+//!   what a function answers: a number is, and the `.wit` says there to skip what one does not
+//!   know, as it does of `event.kind`. Flags may be more too, up to 8 in all.
+//! - What a script exports may be more if a script without it runs as before.
+//! - A step may cost less, and a limit be higher. Neither goes the other way.
+//! - What was refused may be taken. So a script is to be refused what means nothing yet.
+//!
+//! What is new goes in [`FUNCTIONS`] and [`CASES`], which `system.has` answers from, and has the
+//! version of the `.wit` be the next minor one. A script that knows it also loads in a player
+//! that does not, and is stopped if it calls it. `contract.txt` has all there was, and a test
+//! that nothing of that went or changed.
 
 /// A number that crosses the boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,7 +126,16 @@ impl Function {
 /// passed follows as it was, and it is the last call before a flush.
 pub(crate) const FAR: u32 = 1 << 31;
 
+/// In place of the index of a call: the script did what its own code found that it may not.
+/// One number follows, which is [`OTHER_INPUT`] or, from [`MISSING`] on, which function it
+/// called that this player does not have.
+pub(crate) const STOP: u32 = FAR | 1 << 30;
+pub(crate) const OTHER_INPUT: u32 = 0;
+pub(crate) const MISSING: u32 = 1;
+
 const PACKAGE: &str = "dotlottie:script/";
+/// The version of the contract up to the first dot.
+const MAJOR: &str = "0";
 
 /// The id of the node every other is under.
 pub(crate) const ROOT: u32 = 1;
@@ -321,16 +350,134 @@ contract! {
     "device" {
         DeviceCanvasSize Peek "canvas-size"(ToTwo);
     }
+    "system" {
+        SystemHas Ask "has"(Bytes) -> I32;
+    }
 }
 
-/// The function a module imports as `name` of `module`, whichever version of
-/// the contract it names: its index in [`FUNCTIONS`].
-pub(crate) fn find(module: &str, name: &str) -> Option<usize> {
-    let interface = module.strip_prefix(PACKAGE)?.split('@').next()?;
+/// The cases of every enum that a script passes, as [`has`] is asked for them.
+pub(crate) const CASES: &[(&str, &str, &[&str])] = &[
+    (
+        "scene",
+        "kind",
+        &["group", "shape", "text", "picture", "animation"],
+    ),
+    (
+        "scene",
+        "blend",
+        &[
+            "normal",
+            "multiply",
+            "screen",
+            "overlay",
+            "darken",
+            "lighten",
+            "color-dodge",
+            "color-burn",
+            "hard-light",
+            "soft-light",
+            "difference",
+            "exclusion",
+            "hue",
+            "saturation",
+            "color",
+            "luminosity",
+            "add",
+        ],
+    ),
+    (
+        "scene",
+        "mask",
+        &[
+            "alpha",
+            "inverse-alpha",
+            "luma",
+            "inverse-luma",
+            "add",
+            "subtract",
+            "intersect",
+            "difference",
+            "lighten",
+            "darken",
+        ],
+    ),
+    ("paint", "spread", &["pad", "reflect", "repeat"]),
+    ("shape", "cap", &["butt", "round", "square"]),
+    ("shape", "join", &["miter", "round", "bevel"]),
+    ("shape", "fill-rule", &["non-zero", "even-odd"]),
+    (
+        "text",
+        "wrap",
+        &["none", "character", "word", "smart", "ellipsis"],
+    ),
+    ("picture", "filter", &["smooth", "nearest"]),
+    (
+        "slots",
+        "kind",
+        &["color", "text", "image", "number", "point"],
+    ),
+    (
+        "inputs",
+        "kind",
+        &[
+            "number", "boolean", "color", "choice", "text", "trigger", "numbers",
+        ],
+    ),
+];
 
+/// Whether this player has what `name` is: a function, such as `text.measure` or
+/// `scene.node.set-clip`, or a case of an enum, such as `scene.blend.multiply`.
+pub(crate) fn has(name: &[u8]) -> bool {
+    let Some((interface, own)) = std::str::from_utf8(name)
+        .ok()
+        .and_then(|name| name.split_once('.'))
+    else {
+        return false;
+    };
+    // The import of a method has more before what it is called: `[method]node.add`.
+    let is_called = |name: &str| name.rsplit(']').next() == Some(own);
+    let mut functions = FUNCTIONS.iter();
+    let mut enums = CASES.iter();
+
+    functions.any(|of| of.interface == interface && is_called(of.name))
+        || own.split_once('.').is_some_and(|(ty, case)| {
+            enums.any(|(of, name, cases)| (*of, *name) == (interface, ty) && cases.contains(&case))
+        })
+}
+
+/// What a module imports, by how it names that.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Named {
+    /// A function of the contract, by its index in [`FUNCTIONS`].
+    Function(usize),
+    /// One that this player does not have, and a later one may.
+    Missing,
+    /// Of another major version of the contract.
+    OtherVersion,
+    /// Not of the contract.
+    Foreign,
+}
+
+/// What `name` of `module` is.
+pub(crate) fn find(module: &str, name: &str) -> Named {
+    let Some(interface) = module.strip_prefix(PACKAGE) else {
+        return Named::Foreign;
+    };
+    let Some(interface) = unversioned(interface) else {
+        return Named::OtherVersion;
+    };
     FUNCTIONS
         .iter()
         .position(|function| function.interface == interface && function.name == name)
+        .map_or(Named::Missing, Named::Function)
+}
+
+/// What is before the version of `versioned`, if that version is one this player runs. All of
+/// one major version are: a later one only has more, see the top of this file.
+fn unversioned(versioned: &str) -> Option<&str> {
+    let (name, version) = versioned.split_once('@')?;
+
+    (version.split('.').next() == Some(MAJOR)).then_some(name)
 }
 
 /// What a script exports for the player to call.
@@ -343,11 +490,20 @@ pub(crate) enum Hook {
 }
 
 impl Hook {
-    /// The hook exported under `name`, whichever version of the contract it names.
+    /// Whether `name` is of another major version of the contract.
+    pub(crate) fn is_of_another_version(name: &str) -> bool {
+        let interface = name
+            .strip_prefix(PACKAGE)
+            .and_then(|of| of.split('#').next());
+
+        interface.is_some_and(|interface| unversioned(interface).is_none())
+    }
+
+    /// The hook exported under `name`, if this player has it.
     pub(crate) fn of(name: &str) -> Option<Self> {
         let (interface, function) = name.strip_prefix(PACKAGE)?.split_once('#')?;
 
-        match (interface.split('@').next()?, function) {
+        match (unversioned(interface)?, function) {
             ("lifecycle", "init") => Some(Self::Init),
             ("lifecycle", "update") => Some(Self::Update),
             ("work", "job") => Some(Self::Job),

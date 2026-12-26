@@ -217,11 +217,6 @@ uint8_t* dotlottie_walrus_memory(const dotlottie_walrus_instance* instance, size
     return memory ? memory->buffer() : nullptr;
 }
 
-bool dotlottie_walrus_grow(dotlottie_walrus_instance* instance, uint32_t pages)
-{
-    return instance->instance->memory(0)->grow(static_cast<uint64_t>(pages) * Memory::s_memoryPageSize);
-}
-
 void dotlottie_walrus_lend(dotlottie_walrus_instance* to, const dotlottie_walrus_instance* from)
 {
     to->instance->memory(0)->borrow(*from->instance->memory(0));

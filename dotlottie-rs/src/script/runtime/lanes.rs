@@ -343,15 +343,9 @@ impl Lanes {
         })
     }
 
-    /// Whether it was said where the stacks are.
-    pub(super) fn has_stacks(&self) -> bool {
-        // SAFETY: it is written only by `place`, which has this to itself.
-        unsafe { (*self.shared.round.get()).stacks != 0 }
-    }
-
     /// Has the stacks of all threads at `stacks`.
     pub(super) fn place(&mut self, stacks: u32) {
-        // SAFETY: there was no round, and no thread to read it.
+        // SAFETY: there is no round, and no thread to read it.
         unsafe { (*self.shared.round.get()).stacks = stacks };
     }
 

@@ -10,10 +10,10 @@ use wasmtime::{
 
 use crate::scene::Refused;
 use crate::script::{
-    host::{close, drain, open, tell, Host, NO_STACKS, OUTSIDE},
+    host::{close, drain, open, tell, Host, OUTSIDE},
     link::{
-        kept, stack_overflow, stack_top, Script, Sharing, FUEL, INITIALIZE, JOB, MAX_LANES,
-        MESSAGE, PLACE, REFUEL, ROOM, STACK, STACK_PAGES, START, UPDATE,
+        kept, stack_overflow, stack_top, stacks, Script, Sharing, FUEL, INITIALIZE, JOB, MESSAGE,
+        PLACE, REFUEL, ROOM, STACK, START, UPDATE,
     },
     mailbox, ScriptError, MESSAGE_FUEL, START_FUEL,
 };
@@ -341,12 +341,7 @@ fn run_jobs(mut store: impl AsContextMut<Data = Data>, count: u32) -> Result<(),
         Some(Bytes::Shared(memory)) => memory.clone(),
         _ => return Err(OUTSIDE),
     };
-    if !jobs.lanes.has_stacks() {
-        // What the script has of memory is below, so nothing of it is there.
-        let pages = memory.grow(u64::from(MAX_LANES * STACK_PAGES));
-        let pages = pages.map_err(|_| NO_STACKS)? as u32;
-        jobs.lanes.place((pages << 16) - mailbox::SIZE);
-    }
+    jobs.lanes.place(stacks(memory.data_size()));
     let fuel = jobs.fuel.get(&mut store).i32().unwrap_or(-1);
     // SAFETY: no job runs.
     let left = close(unsafe { all(&mut memory) });

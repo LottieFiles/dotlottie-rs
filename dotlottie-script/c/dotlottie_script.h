@@ -305,6 +305,9 @@ void dl_effects_tritone(dl_node n, dl_rgba shadow, dl_rgba midtone, dl_rgba high
 DL_IMPORT("system", "log") void dl_system_log(const char *message, uint32_t len);
 DL_IMPORT("system", "now") void dl_system_now(dl_time *to);
 DL_IMPORT("system", "seed") uint32_t dl_system_seed(void);
+/* Whether the player has what a later version of this file added, by its name in `script.wit`,
+ * such as "scene.blend.add". */
+DL_IMPORT("system", "has") bool dl_system_has(const char *name, uint32_t len);
 
 /* sounds and music */
 DL_IMPORT("audio", "[static]sound.load")

@@ -33,6 +33,8 @@ mod system_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod version_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod worker_tests;
 mod workers;
 
@@ -97,8 +99,14 @@ pub enum ScriptError {
     /// The engine here has no SIMD. Load the script's build without it.
     #[error("the script needs SIMD, which this player does not have")]
     SimdUnsupported,
-    #[error("the script imports `{0}`, which this player does not have")]
+    #[error("the script imports `{0}`, which is not of the player's")]
     UnknownImport(String),
+    /// Only another major version is: a script for a later minor one runs.
+    #[error("the script is for another version of the player, as it names `{0}`")]
+    OtherVersion(String),
+    /// It was loaded, and stopped as it called this. `system.has` tells a script beforehand.
+    #[error("the script called `{0}`, which this player does not have")]
+    UnknownFunction(String),
     #[error("the script does not export `{0}`")]
     MissingExport(&'static str),
     #[error("the script did not compile: {0}")]
@@ -150,6 +158,8 @@ pub(crate) struct Script {
     /// Whether it has anything to do with them.
     has_inputs: bool,
     has_workers: bool,
+    /// The functions it imports that this player does not have.
+    missing: Vec<String>,
     size: [f32; 2],
     /// How its scene was last fitted to the canvas.
     fitted: [f32; 9],
@@ -190,6 +200,7 @@ impl Script {
             inputs: Some(inputs),
             has_inputs: linked.has_inputs,
             has_workers: linked.has_workers,
+            missing: linked.missing,
             size,
             fitted: [0.0; 9],
         };
@@ -234,16 +245,24 @@ impl Script {
     }
 
     /// Runs the script, with its inputs lent to the host meanwhile.
-    fn run<R>(&mut self, run: impl FnOnce(&mut Vm) -> R) -> R {
-        if !self.has_inputs {
-            return run(&mut self.vm);
-        }
+    fn run<R>(
+        &mut self,
+        run: impl FnOnce(&mut Vm) -> Result<R, ScriptError>,
+    ) -> Result<R, ScriptError> {
         let Self { vm, inputs, .. } = self;
-        vm.host(|host| host.inputs = inputs.take());
+        if self.has_inputs {
+            vm.host(|host| host.inputs = inputs.take());
+        }
         let ran = run(vm);
-        *inputs = vm.host(|host| host.inputs.take());
+        if self.has_inputs {
+            *inputs = vm.host(|host| host.inputs.take());
+        }
 
-        ran
+        ran.map_err(|why| {
+            let missed = vm.host(|host| host.missed.take());
+            let name = missed.and_then(|nth| self.missing.get(nth as usize));
+            name.map_or(why, |name| ScriptError::UnknownFunction(name.clone()))
+        })
     }
 
     /// What it shares with the app.

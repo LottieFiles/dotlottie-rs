@@ -262,9 +262,9 @@ fn what_is_dear_is_done_only_so_often_in_a_frame() {
             "(memory.fill (i32.const 0) (i32.const 0) (i32.const 32768))",
             70_000,
         ),
-        ("(call $many)", 300_000),
+        ("(call $many)", 500_000),
     ] {
-        let more = format!("(func $many {})", "(local i64)".repeat(8_000));
+        let more = format!("(func $many {})", "(local i64)".repeat(5_000));
         let body = format!(
             "(loop $l {dear} (i32.store (i32.const {AT}) (i32.add (i32.load (i32.const {AT})) (i32.const 1))) (br $l)) (i32.const 0)"
         );
@@ -543,6 +543,8 @@ fn the_engine_runs_a_call_as_one() {
     let _player = player();
     super::runtime::counts::merged();
     Script::load(&wasm, [1.0, 1.0], Assets::default()).unwrap();
+    // What stops a script says so with a call too, once in each module.
+    calls += 1;
     // A list is one more thing to count, and else a call like any other.
     let all = calls + with_lists;
     assert_eq!(super::runtime::counts::merged(), [0, all, 0]);
@@ -634,6 +636,132 @@ fn all_of_a_vector_is_there_after_a_call() {
             {add})"
     );
     assert_eq!(run(&more, "(call $sum (i32.const 3))"), Ok(4 * 4500 + 60));
+}
+
+/// What the `.wit` says a module may have, on every engine.
+#[test]
+fn a_module_may_have_what_the_contract_says() {
+    const TABLE: &str = "(type $f (func (result i32)))
+        (func $two (type $f) (i32.const 2)) (func $three (type $f) (i32.const 3))
+        (elem declare func $two $three)";
+    let grown = format!("{TABLE} (table 1 65536 funcref) (elem (i32.const 0) $two)");
+    let full = format!("{TABLE} (table 65536 65536 funcref) (elem (i32.const 65535) $three)");
+    let passive =
+        format!("{TABLE} (table 9 funcref) (elem $e funcref (ref.null func) (ref.func $three))");
+    for (more, body, answer) in [
+        // More than one result, also of a block.
+        (
+            "(func $pair (result i32 i32) (i32.const 40) (i32.const 2))",
+            "(call $pair) (block (param i32 i32) (result i32) (i32.add))",
+            42,
+        ),
+        ("", "(i32.extend8_s (i32.const 0xFF))", u32::MAX),
+        ("", "(i32.trunc_sat_f32_u (f32.const 1e20))", u32::MAX),
+        (
+            &grown,
+            "(table.grow (ref.func $three) (i32.const 65535))",
+            1,
+        ),
+        (
+            &grown,
+            "(drop (table.grow (ref.func $three) (i32.const 65535)))
+             (call_indirect (type $f) (i32.const 65535))",
+            3,
+        ),
+        (
+            &grown,
+            "(table.grow (ref.func $two) (i32.const 65536))",
+            u32::MAX,
+        ),
+        (&full, "(call_indirect (type $f) (i32.const 65535))", 3),
+        // One that says it may have more has as many as others.
+        (
+            "(table 1 100000 funcref)",
+            "(table.grow (ref.null func) (i32.const 65536))",
+            u32::MAX,
+        ),
+        (
+            "(table 1 funcref)",
+            "(table.grow (ref.null func) (i32.const 65535))",
+            1,
+        ),
+        (
+            &passive,
+            "(table.init $e (i32.const 4) (i32.const 0) (i32.const 2))
+             (i32.add (ref.is_null (table.get (i32.const 4)))
+                (call_indirect (type $f) (i32.const 5)))",
+            4,
+        ),
+        (
+            "(global $v v128 (v128.const i32x4 1 2 3 4)) (global $f funcref (ref.null func))",
+            "(i32x4.extract_lane 3 (global.get $v))",
+            4,
+        ),
+    ] {
+        assert_eq!(run(more, body), Ok(answer), "{body}");
+    }
+}
+
+/// And what it says a module may not, which some engine would run.
+#[test]
+fn what_not_every_engine_has_is_refused() {
+    for (more, body) in [
+        ("(global i32 (i32.add (i32.const 1) (i32.const 2)))", ""),
+        (
+            "(global $a i32 (i32.const 1)) (global i32 (global.get $a))",
+            "",
+        ),
+        (
+            "(data (offset (i32.add (i32.const 1) (i32.const 2))) \"a\")",
+            "",
+        ),
+        (
+            "(table 9 funcref) (elem (offset (i32.mul (i32.const 1) (i32.const 2))) func)",
+            "",
+        ),
+        ("(func (param externref))", ""),
+        ("(func (result externref) (unreachable))", ""),
+        ("(func (local externref))", ""),
+        ("(global externref (ref.null extern))", ""),
+        ("(table 1 externref)", ""),
+        ("(elem externref (ref.null extern))", ""),
+        ("", "(drop (ref.is_null (ref.null extern)))"),
+        ("", "(drop (select (result externref) (unreachable)))"),
+        ("(type (struct (field i32)))", ""),
+        ("(type (array i32))", ""),
+        ("(func (param (ref func)))", ""),
+        ("(func (param anyref))", ""),
+        ("(table 1 funcref) (table 1 funcref)", ""),
+        ("(table i64 1 funcref)", ""),
+        ("(table 65537 funcref)", ""),
+        ("(memory 1)", ""),
+        ("(tag)", ""),
+        ("(start 0)", "(unreachable)"),
+        ("", "(drop (i32.atomic.load (i32.const 0)))"),
+        ("", "(atomic.fence)"),
+        (
+            "",
+            "(drop (i32x4.relaxed_trunc_f32x4_s (v128.const i64x2 0 0)))",
+        ),
+        ("(func $f (return_call $f))", ""),
+        ("", "(block (try_table))"),
+        (
+            "",
+            "(i64.add128 (i64.const 0) (i64.const 0) (i64.const 0) (i64.const 0)) (drop) (drop)",
+        ),
+    ] {
+        let _player = player();
+        let wasm = script("", more, &format!("{body} (i32.const 0)"));
+        let ran = Script::load(&wasm, [1.0, 1.0], Assets::default()).err();
+        // Said by the player, and not by the engine, which differ.
+        assert!(
+            matches!(
+                ran,
+                Some(ScriptError::Unsupported(_) | ScriptError::Malformed(_))
+            ),
+            "{more} {body}: {ran:?}"
+        );
+    }
 }
 
 /// More than any compiler leaves there. WAMR is patched to refuse more than
@@ -926,4 +1054,30 @@ fn a_script_without_stack_is_stopped() {
         let small = std::thread::Builder::new().stack_size(512 << 10);
         small.spawn_scoped(scope, run).unwrap().join().unwrap();
     });
+}
+
+/// Of wider ones as many as come to that.
+#[test]
+fn a_function_has_as_many_locals_as_the_contract_says() {
+    for (ty, constant, most) in [
+        ("i32", "i32.const 1", 10_000),
+        ("funcref", "ref.null func", 5_000),
+        ("i64", "i64.const 1", 5_000),
+        ("v128", "v128.const i64x2 1 1", 2_500),
+    ] {
+        let ran = |count: usize| {
+            let (locals, last) = (format!("{ty} ").repeat(count), count - 1);
+            let more = format!(
+                "(func $one (param {ty}) (result i32) (i32.const 3))
+                 (func $many (result i32) (local {locals})
+                    (local.set {last} ({constant})) (call $one (local.get {last})))"
+            );
+            run(&more, "(call $many)")
+        };
+        assert_eq!(ran(most), Ok(3), "{ty}");
+        assert!(
+            matches!(ran(most + 1), Err(ScriptError::Unsupported(_))),
+            "{ty}"
+        );
+    }
 }

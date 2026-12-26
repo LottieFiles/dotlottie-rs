@@ -19,7 +19,9 @@ use std::sync::atomic::Ordering;
 use rustc_hash::FxHashMap;
 
 use super::check::{self, Reader, HEADER, MAX_MODULE};
-use super::contract::{self, Hook, How, Num, Param, FAR, FUNCTIONS, ROOT};
+use super::contract::{Call, Hook, How, Num, Param};
+use super::contract::{FAR, FUNCTIONS, MISSING, OTHER_INPUT, ROOT, STOP};
+use super::inputs::Kind;
 use super::runtime::CHECKS_ACCESS;
 use super::{mailbox, ScriptError};
 
@@ -53,10 +55,21 @@ pub(crate) const MEMORY: (&str, &str) = ("dotlottie", "memory");
 const STACK_POINTER: &str = "__stack_pointer";
 /// The most threads that run jobs, and how many pages of stack each has.
 pub(crate) const MAX_LANES: u32 = 8;
-pub(crate) const STACK_PAGES: u32 = 1;
+const STACK_PAGES: u32 = 1;
+/// The pages of all of those, which are the last of the memory of a script that has jobs.
+///
+/// The script is not told of them: an allocator takes all that `memory.size` says for its
+/// own. As the memory grows they are at its new end, and where they were is zeros again.
+const STACKS_PAGES: u32 = MAX_LANES * STACK_PAGES;
 /// The bytes of it a job may set its stack pointer to. LLVM has a function that calls no
 /// other use up to 128 more below that, and not say so.
 const STACK_ROOM: u32 = (STACK_PAGES << 16) - 128;
+
+/// Where the stacks are in a memory of `len` bytes, by the addresses the script knows.
+#[cfg_attr(script_jsc, allow(dead_code))]
+pub(crate) const fn stacks(len: usize) -> u32 {
+    len as u32 - mailbox::SIZE - (STACKS_PAGES << 16)
+}
 
 /// Where the stack of the thread `index` starts, from which it goes down.
 #[cfg_attr(script_jsc, allow(dead_code))]
@@ -97,6 +110,8 @@ pub(crate) struct Script {
     pub(crate) has_inputs: bool,
     /// Whether it has workers.
     pub(crate) has_workers: bool,
+    /// The functions it imports that this player does not have.
+    pub(crate) missing: Vec<String>,
 }
 
 /// The nth of the globals a job is given as they were.
@@ -113,7 +128,9 @@ const REALLOC: &str = "cabi_realloc";
 /// The most memory a script may grow to.
 const MAX_PAGES: u32 = 4096;
 const MAX_TABLE: u32 = 1 << 16;
-const MAX_LOCALS: u32 = 50_000;
+/// How many locals of four bytes a function has, or as many as that of wider ones. WAMR takes
+/// 32,765 with all that is on the stack, and Walrus 16,384 of any.
+const MAX_LOCALS: u64 = 10_000;
 /// How many instructions are paid for with one from the counter. A charge is rounded up: an
 /// endless loop of nothing takes as long for each of its few as others do for many.
 const INSTRUCTIONS_PAID: u32 = 32;
@@ -185,6 +202,7 @@ mod op {
     pub(super) const I32_SUB: u8 = 0x6b;
     pub(super) const I32_AND: u8 = 0x71;
     pub(super) const I32_OR: u8 = 0x72;
+    pub(super) const I32_XOR: u8 = 0x73;
     pub(super) const I32_SHL: u8 = 0x74;
     pub(super) const I32_SHR_U: u8 = 0x76;
     pub(super) const I64_ADD: u8 = 0x7c;
@@ -199,6 +217,9 @@ mod op {
     pub(super) const BULK: u8 = 0xfc;
     pub(super) const SIMD: u8 = 0xfd;
 }
+
+/// The number of `v128.const` after [`op::SIMD`].
+const V128_CONST: u32 = 12;
 
 mod section {
     pub(super) const CUSTOM: u8 = 0;
@@ -226,6 +247,7 @@ const I64: u8 = 0x7e;
 const F32: u8 = 0x7d;
 const F64: u8 = 0x7c;
 const V128: u8 = 0x7b;
+const FUNCREF: u8 = 0x70;
 const FUNC_TYPE: u8 = 0x60;
 const NO_RESULT: u8 = 0x40;
 
@@ -288,13 +310,21 @@ impl Signature {
     }
 }
 
+/// What the script imports as one of its functions.
+#[derive(Clone, Copy)]
+enum Import {
+    /// The one of that index in [`FUNCTIONS`].
+    Function(usize),
+    /// One that this player does not have: which of [`Script::missing`].
+    Missing(u32),
+}
+
 /// What the code is read against.
 struct Module {
     /// The script's own globals. After them are the counter and, where accesses
     /// are checked, how many bytes of memory there are.
     globals: u32,
-    /// The functions it imports, by their index in [`FUNCTIONS`].
-    imports: Vec<usize>,
+    imports: Vec<Import>,
     /// Bytes of code it may link to.
     most: usize,
     /// How many numbers each function of its own takes.
@@ -315,6 +345,21 @@ impl Module {
     const fn stack_limit(&self) -> u32 {
         self.globals + 1 + CHECKS_ACCESS as u32
     }
+
+    /// The functions of the script, imported or its own. After them are those that the linker
+    /// adds: [`REFUEL`], [`UPDATE`], what [`Body::refuse`] calls, [`PLACE`] and [`JOB`].
+    const fn functions(&self) -> u32 {
+        (self.imports.len() + self.params.len()) as u32
+    }
+
+    /// The pages of its memory that a script is not told of.
+    const fn hidden_pages(&self) -> u32 {
+        hidden_pages(self.has_jobs)
+    }
+}
+
+const fn hidden_pages(has_jobs: bool) -> u32 {
+    mailbox::PAGES + if has_jobs { STACKS_PAGES } else { 0 }
 }
 
 /// How much of the tape a call takes.
@@ -351,7 +396,41 @@ struct Body<'m> {
     module: &'m Module,
 }
 
-impl Body<'_> {
+impl<'m> Body<'m> {
+    /// One of a function with that many locals, of which the first are what it takes.
+    fn new(module: &'m Module, locals: u32, len: usize) -> Self {
+        Self {
+            added: Vec::new(),
+            blocks: vec![0],
+            charges: Vec::new(),
+            code: Vec::with_capacity(len),
+            local_of: FxHashMap::default(),
+            locals,
+            module,
+        }
+    }
+
+    /// Writes the function to `out`. Its own locals are in `groups`, as `declared` has them.
+    fn finish(self, groups: u32, declared: &[u8], out: &mut Vec<u8>) {
+        let mut head = Vec::new();
+        put(&mut head, groups + self.added.len() as u32);
+        head.extend(declared);
+        for ty in self.added {
+            head.extend([1, ty]);
+        }
+        put(out, (head.len() + self.code.len()) as u32);
+        out.extend(head);
+        out.extend(self.code);
+    }
+
+    /// Stops the script and has the player say why, see [`STOP`].
+    #[cold]
+    fn refuse(&mut self, why: u32) {
+        self.constant(why);
+        self.op(op::CALL, self.module.functions() + 2);
+        self.emit(&[op::UNREACHABLE]);
+    }
+
     #[inline(never)]
     fn local(&mut self, ty: u8, nth: u32) -> u32 {
         let (added, locals) = (&mut self.added, self.locals);
@@ -381,7 +460,6 @@ impl Body<'_> {
         put_signed(&mut self.code, i64::from(value as i32));
     }
 
-    /// A load or a store at `offset` past the address on the stack.
     /// Stops the script if jobs run: see `close` in `host.rs`.
     #[cold]
     fn refuse_in_jobs(&mut self) {
@@ -400,6 +478,7 @@ impl Body<'_> {
         self.emit(&[op::I32_LT_S, op::IF, NO_RESULT, op::UNREACHABLE, op::END]);
     }
 
+    /// A load or a store at `offset` past the address on the stack.
     #[inline(never)]
     fn access(&mut self, code: u8, align: u32, offset: u32) {
         self.op(code, align);
@@ -594,7 +673,7 @@ impl Body<'_> {
         if function.how == How::Set {
             // It has it at once. What is last is the value, or how long that is.
             let (store, value) = args[args.len() - 1];
-            self.input_at(args[0].1);
+            self.input_at(index, args[0].1);
             self.op(op::LOCAL_GET, value);
             self.access(store, 2, mailbox::TABLE);
         }
@@ -636,12 +715,12 @@ impl Body<'_> {
             }
             How::Get => {
                 let is_float = function.result == Some(Num::F32);
-                self.input_at(args[0].1);
+                self.input_at(index, args[0].1);
                 let load = if is_float { op::F32_LOAD } else { op::I32_LOAD };
                 self.access(load, 2, mailbox::TABLE);
             }
             How::Changed => {
-                self.input_at(args[0].1);
+                self.input_at(index, args[0].1);
                 self.access(op::I32_LOAD, 2, mailbox::TABLE + 4);
             }
             How::Copy => self.copy_input(flush, index, &args, end),
@@ -653,12 +732,45 @@ impl Body<'_> {
         }
     }
 
-    /// Puts on the stack where an input is, past the start of the table: of a number that
-    /// is none, somewhere in that.
-    fn input_at(&mut self, input: u32) {
+    /// Puts on the stack where an input is, past the start of the table. It stops the script
+    /// if the id is not one that `find` gave for the kind that `index` of the contract is for.
+    fn input_at(&mut self, index: usize, input: u32) {
+        let kind = match Call::of(index as u32) {
+            Some(Call::InputsNumber | Call::InputsSetNumber) => Some(Kind::Number),
+            Some(Call::InputsBoolean | Call::InputsSetBoolean) => Some(Kind::Boolean),
+            Some(Call::InputsColor | Call::InputsSetColor) => Some(Kind::Color),
+            Some(Call::InputsChoice | Call::InputsSetChoice) => Some(Kind::Choice),
+            Some(Call::InputsText | Call::InputsSetText) => Some(Kind::Text),
+            Some(Call::InputsNumbers | Call::InputsSetNumbers) => Some(Kind::Numbers),
+            Some(Call::InputsFired) => Some(Kind::Trigger),
+            _ => None,
+        };
+        let number = self.local(I32, 0);
         self.op(op::LOCAL_GET, input);
-        self.constant(mailbox::MAX_INPUTS - 1);
-        self.emit(&[op::I32_AND]);
+        // What is left of an id of that kind is its number. Of any kind, the lowest of those
+        // is taken, and there may be as many more as there are others.
+        let numbers = match kind {
+            Some(kind) => {
+                self.constant(kind.tag());
+                self.emit(&[op::I32_XOR]);
+                mailbox::MAX_INPUTS
+            }
+            None => {
+                self.constant(Kind::Number.tag());
+                self.emit(&[op::I32_SUB]);
+                Kind::Numbers.tag() + mailbox::MAX_INPUTS - Kind::Number.tag()
+            }
+        };
+        self.op(op::LOCAL_TEE, number);
+        self.constant(numbers);
+        self.emit(&[op::I32_GE_U, op::IF, NO_RESULT]);
+        self.refuse(OTHER_INPUT);
+        self.emit(&[op::END]);
+        self.op(op::LOCAL_GET, number);
+        if kind.is_none() {
+            self.constant(mailbox::MAX_INPUTS - 1);
+            self.emit(&[op::I32_AND]);
+        }
         self.constant(mailbox::INPUT_LEN.ilog2());
         self.emit(&[op::I32_SHL]);
     }
@@ -678,7 +790,7 @@ impl Body<'_> {
         if self.module.has_jobs {
             self.refuse_in_jobs();
         }
-        self.input_at(args[0].1);
+        self.input_at(index, args[0].1);
         self.access(op::I32_LOAD, 2, mailbox::TABLE);
         self.op(op::LOCAL_SET, count);
         self.make_room(at, count, shift);
@@ -792,7 +904,7 @@ impl Body<'_> {
     fn peek(&mut self, index: usize, args: &[(u8, u32)], [from, is_there]: [u32; 2]) {
         match *args {
             [(_, to)] => {
-                let (at, len) = if index == contract::Call::DeviceCanvasSize as usize {
+                let (at, len) = if index == Call::DeviceCanvasSize as usize {
                     (mailbox::CANVAS_SIZE, 8)
                 } else {
                     (mailbox::VIEWPORT, 16)
@@ -1016,6 +1128,24 @@ impl Body<'_> {
         }
     }
 
+    /// Has what was the stacks of the jobs be zeros, as all is that a memory grows by. It had
+    /// `before` pages, or is as it was if that is -1, and has `more` now.
+    fn clear_stacks(&mut self, before: u32, more: u32) {
+        self.constant(0);
+        self.op(op::LOCAL_GET, more);
+        self.op(op::LOCAL_GET, before);
+        self.constant(u32::MAX);
+        self.emit(&[op::I32_EQ, op::SELECT, op::IF, NO_RESULT]);
+        self.op(op::LOCAL_GET, before);
+        self.constant(STACKS_PAGES);
+        self.emit(&[op::I32_SUB]);
+        self.constant(16);
+        self.emit(&[op::I32_SHL]);
+        self.constant(0);
+        self.constant(STACKS_PAGES << 16);
+        self.emit(&[op::BULK, 11, 0, op::END]);
+    }
+
     /// Reads one instruction of `code` and writes what takes its place.
     fn instruction(&mut self, code: &mut Reader<'_>) -> Linked<()> {
         let start = code.0;
@@ -1038,15 +1168,16 @@ impl Body<'_> {
             }
             op::MEMORY_SIZE => {
                 self.emit(raw);
-                self.constant(mailbox::PAGES);
+                self.constant(self.module.hidden_pages());
                 self.emit(&[op::I32_SUB]);
             }
             op::MEMORY_GROW => {
-                let before = self.local(I32, 0);
+                let (before, more) = (self.local(I32, 0), self.local(I32, 1));
                 self.charge();
                 self.pay_over(GROW_CHARGE);
                 if self.module.has_jobs {
                     self.refuse_in_jobs();
+                    self.op(op::LOCAL_TEE, more);
                 }
                 self.emit(raw);
                 if CHECKS_ACCESS {
@@ -1054,9 +1185,14 @@ impl Body<'_> {
                     self.emit(&[op::I64_CONST, 16, op::I64_SHL]);
                     self.op(op::GLOBAL_SET, self.module.globals + 1);
                 }
+                if self.module.has_jobs {
+                    self.op(op::LOCAL_SET, before);
+                    self.clear_stacks(before, more);
+                    self.op(op::LOCAL_GET, before);
+                }
                 // It answers the pages there were, or -1.
                 self.op(op::LOCAL_TEE, before);
-                self.constant(mailbox::PAGES);
+                self.constant(self.module.hidden_pages());
                 self.constant(0);
                 self.op(op::LOCAL_GET, before);
                 self.constant(u32::MAX);
@@ -1100,7 +1236,8 @@ impl Body<'_> {
                 self.pay(CALL_CHARGE);
                 let function = immediates.u32()?;
                 match self.module.imports.get(function as usize) {
-                    Some(&index) => self.call(function, index),
+                    Some(&Import::Function(index)) => self.call(function, index),
+                    Some(&Import::Missing(nth)) => self.refuse(MISSING + nth),
                     None => {
                         self.own_function(function)?;
                         self.emit(raw);
@@ -1133,7 +1270,7 @@ impl Body<'_> {
 
     /// What the linker adds, the script has no name for.
     fn own_function(&self, function: u32) -> Linked<()> {
-        if function as usize >= self.module.imports.len() + self.module.params.len() {
+        if function >= self.module.functions() {
             return refused("a function it does not have");
         }
         Ok(())
@@ -1215,13 +1352,13 @@ fn types<'a>(code: &mut Reader<'a>, count: u32) -> Linked<&'a [u8]> {
     if types.iter().all(|ty| is_type(*ty)) {
         Ok(types)
     } else {
-        refused("a type that is not a number or a plain reference")
+        refused("a type it may not: one of garbage collection, or `externref`")
     }
 }
 
-/// `i32`, `i64`, `f32`, `f64`, `v128`, `funcref` and `externref`.
+/// `i32`, `i64`, `f32`, `f64`, `v128` and `funcref`.
 fn is_type(byte: u8) -> bool {
-    matches!(byte, 0x7b..=0x7f | 0x6f | 0x70)
+    matches!(byte, V128..=I32 | FUNCREF)
 }
 
 /// What follows the number of an instruction of the `0xfd` prefix.
@@ -1273,8 +1410,8 @@ fn skip(code: &mut Reader<'_>, instruction: u8) -> Linked<()> {
         | op::LOCAL_GET..=op::TABLE_SET
         | op::MEMORY_SIZE
         | op::MEMORY_GROW
-        | op::REF_NULL
         | op::REF_FUNC => drop(code.u32()?),
+        op::REF_NULL => drop(types(code, 1)?),
         op::BR_TABLE => {
             for _ in 0..=code.u32()? {
                 code.u32()?;
@@ -1329,8 +1466,9 @@ fn skip(code: &mut Reader<'_>, instruction: u8) -> Linked<()> {
 }
 
 /// The bodies of the module's functions, written anew, and those of
-/// [`REFUEL`] and [`UPDATE`], which calls `update`. After them is `place`, if there is one,
-/// and what runs `job` on a stack that has an end, if there is a stack.
+/// [`REFUEL`], [`UPDATE`], which calls `update`, and what [`Body::refuse`] calls. After them is
+/// `place`, if there is one, and what runs `job` on a stack that has an end, if there is a
+/// stack.
 fn code(
     mut section: Reader<'_>,
     module: &Module,
@@ -1344,35 +1482,33 @@ fn code(
     }
     let mut out = Vec::with_capacity(section.0.len() * 3 / 2);
     let stacked = module.stack.zip(job);
-    let added = 2 + u32::from(place.is_some()) + u32::from(stacked.is_some());
+    let added = 3 + u32::from(place.is_some()) + u32::from(stacked.is_some());
     put(&mut out, count + added);
     for &params in &module.params {
         let len = section.u32()? as usize;
         let mut function = Reader(section.bytes(len)?);
         let groups = function.u32()?;
         let declared = function.0;
-        let mut locals = params;
+        let (mut locals, mut words) = (params, u64::from(params));
         for _ in 0..groups {
             let many = function.u32()?;
             locals = locals
                 .checked_add(many)
                 .ok_or(ScriptError::Malformed("too many locals"))?;
-            types(&mut function, 1)?;
+            let wide = match types(&mut function, 1)? {
+                [V128] => 4,
+                // A reference is an address of the device.
+                [I64 | F64 | FUNCREF] => 2,
+                _ => 1,
+            };
+            words += wide * u64::from(many);
         }
-        if locals > MAX_LOCALS {
+        if words > MAX_LOCALS {
             return refused("a function of so many locals");
         }
         let declared = &declared[..declared.len() - function.0.len()];
 
-        let mut body = Body {
-            added: Vec::new(),
-            blocks: vec![0],
-            charges: Vec::new(),
-            code: Vec::with_capacity(function.0.len() * 3 / 2),
-            local_of: FxHashMap::default(),
-            locals,
-            module,
-        };
+        let mut body = Body::new(module, locals, function.0.len() * 3 / 2);
         body.charge();
         // Every local is set to 0 as the function is entered.
         body.pay_over(locals / LOCALS_PAID);
@@ -1386,16 +1522,7 @@ fn code(
             }
         }
         body.settle();
-
-        let mut head = Vec::new();
-        put(&mut head, groups + body.added.len() as u32);
-        head.extend(declared);
-        for ty in body.added {
-            head.extend([1, ty]);
-        }
-        put(&mut out, (head.len() + body.code.len()) as u32);
-        out.extend(head);
-        out.extend(body.code);
+        body.finish(groups, declared, &mut out);
     }
     for (fuel, called) in [(0, None), (1, Some(update))] {
         let mut body = vec![0, op::LOCAL_GET, fuel, op::GLOBAL_SET];
@@ -1408,6 +1535,15 @@ fn code(
         put(&mut out, body.len() as u32);
         out.extend(body);
     }
+    let mut refusal = Body::new(module, 1, 64);
+    // Every import of the linked module is `FLUSH`. With none, nothing calls this.
+    if !module.imports.is_empty() {
+        let end = refusal.local(I32, 0);
+        refusal.record(0, STOP, &[(op::I32_STORE, 0)], Len::Is(8), end);
+        refusal.call_player(0);
+    }
+    refusal.emit(&[op::UNREACHABLE, op::END]);
+    refusal.finish(0, &[], &mut out);
     if let Some(place) = place {
         put(&mut out, place.len() as u32);
         out.extend(place);
@@ -1433,9 +1569,7 @@ fn code(
 /// by a function, also what that does.
 fn data(mut section: Reader<'_>, is_called: bool) -> Linked<(Vec<u8>, Vec<u8>)> {
     let mut out = Vec::with_capacity(section.0.len() + 16);
-    // WAMR never lets a memory grow whose size no code asks for, and the stacks are to be
-    // after it.
-    let mut place = vec![0, op::MEMORY_SIZE, 0, op::DROP];
+    let mut place = vec![0];
     let count = section.u32()?;
     put(&mut out, count);
     for nth in 0..count {
@@ -1478,20 +1612,26 @@ fn data(mut section: Reader<'_>, is_called: bool) -> Linked<(Vec<u8>, Vec<u8>)> 
     Ok((out, place))
 }
 
-/// Reads a constant expression, which may name only functions below `functions`.
+/// Reads what a global or an element starts as: one number, or one function below
+/// `functions`. Not all engines have those that are computed.
 fn constant(code: &mut Reader<'_>, functions: u32) -> Linked<()> {
-    loop {
-        let instruction = code.byte()?;
-        let mut immediates = Reader(code.0);
-        skip(code, instruction)?;
-        match instruction {
-            op::END => return Ok(()),
-            op::REF_FUNC if immediates.u32()? >= functions => {
-                return refused("a function it does not have");
-            }
-            _ => {}
+    let instruction = code.byte()?;
+    let mut immediates = Reader(code.0);
+    skip(code, instruction)?;
+    let is_plain = match instruction {
+        op::I32_CONST | op::I64_CONST | op::F32_CONST | op::F64_CONST | op::REF_NULL => true,
+        op::SIMD => immediates.u32()? == V128_CONST,
+        op::REF_FUNC if immediates.u32()? >= functions => {
+            return refused("a function it does not have");
         }
+        op::REF_FUNC => true,
+        _ => false,
+    };
+    if !is_plain || code.byte()? != op::END {
+        return refused("a constant that is computed, which it may not");
     }
+
+    Ok(())
 }
 
 /// Reads the elements of tables, which may name only functions below
@@ -1510,8 +1650,9 @@ fn check_elements(mut section: Reader<'_>, functions: u32) -> Linked<()> {
             }
             constant(&mut section, functions)?;
         }
-        if kind & 3 != 0 {
-            section.byte()?;
+        // A type, or that they are functions, which is 0.
+        if kind & 3 != 0 && section.byte()? != if has_expressions { FUNCREF } else { 0 } {
+            return refused("elements that are not functions");
         }
         for _ in 0..section.u32()? {
             if has_expressions {
@@ -1697,7 +1838,7 @@ fn exports(
     changing: &[Changing],
     is: impl Fn(u32, &[Num], Option<Num>) -> bool,
 ) -> Linked<(Vec<u8>, u32, Option<u32>)> {
-    let functions = (module.imports.len() + module.params.len()) as u32;
+    let functions = module.functions();
     // How many there are, which is until the end of it.
     body.u32()?;
     let mut exported = Vec::new();
@@ -1757,10 +1898,10 @@ fn exports(
     }
     if module.has_jobs {
         let job = job.ok_or(ScriptError::MissingExport("work.job"))?;
-        let stacked = module.stack.map(|_| functions + 3);
+        let stacked = module.stack.map(|_| functions + 4);
         exported.push((JOB.to_owned(), check::FUNC, stacked.unwrap_or(job)));
         // Where only one instance runs any, it is not called.
-        exported.push((PLACE.to_owned(), check::FUNC, functions + 2));
+        exported.push((PLACE.to_owned(), check::FUNC, functions + 3));
         exported.extend((module.stack).map(|at| (STACK.to_owned(), check::GLOBAL, at)));
         if changing
             .iter()
@@ -1824,19 +1965,24 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
     };
 
     let mut imported = body(section::IMPORT);
-    let mut imports = Vec::new();
+    let (mut imports, mut missing) = (Vec::new(), Vec::new());
     for _ in 0..imported.u32()? {
         let (from, name) = (imported.name()?, imported.name()?);
-        let index = contract::find(from, name).filter(|_| imported.byte() == Ok(check::FUNC));
-        let index = index.ok_or_else(|| ScriptError::UnknownImport(format!("{from}#{name}")))?;
+        let index = check::imported(from, name, imported.byte()?)?;
+        let signature = signature(imported.u32()?)?;
+        let Some(index) = index else {
+            imports.push(Import::Missing(missing.len() as u32));
+            missing.push(format!("{from}#{name}"));
+            continue;
+        };
         let function = &FUNCTIONS[index];
-        if !signature(imported.u32()?)?.is(
+        if !signature.is(
             function.params.iter().flat_map(|param| param.flat()),
             function.result,
         ) {
             return refused("a function of the contract as another type");
         }
-        imports.push(index);
+        imports.push(Import::Function(index));
     }
 
     let mut functions = body(section::FUNCTION);
@@ -1848,17 +1994,16 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
         .iter()
         .map(|&ty| Ok(signature(ty)?.params.len() as u32))
         .collect::<Linked<_>>()?;
-    let has_jobs = imports.contains(&(contract::Call::JobsRun as usize));
-    let has_device = imports
-        .iter()
-        .any(|&index| FUNCTIONS[index].how == How::Peek);
-    let has_inputs = imports
-        .iter()
-        .any(|&index| FUNCTIONS[index].interface == "inputs");
-    let has_workers = imports.contains(&(contract::Call::WorkerNew as usize));
+    let has = |is: &dyn Fn(usize) -> bool| {
+        let mut all = imports.iter();
+        all.any(|import| matches!(import, Import::Function(index) if is(*index)))
+    };
+    let has_jobs = has(&|index| index == Call::JobsRun as usize);
+    let has_device = has(&|index| FUNCTIONS[index].how == How::Peek);
+    let has_inputs = has(&|index| FUNCTIONS[index].interface == "inputs");
+    let has_workers = has(&|index| index == Call::WorkerNew as usize);
     let mut realloc = None;
-    let is_given = |&index: &usize| matches!(FUNCTIONS[index].how, How::Copy | How::Take);
-    if has_workers || imports.iter().any(is_given) {
+    if has_workers || has(&|index| matches!(FUNCTIONS[index].how, How::Copy | How::Take)) {
         let mut exported = body(section::EXPORT);
         for _ in 0..exported.u32()? {
             let (name, kind) = (exported.name()?, exported.byte()?);
@@ -1932,9 +2077,7 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
             return refused("not one memory");
         }
         let [least, most] = limits(&mut memory, MAX_PAGES)?;
-        // The stacks are after what there is when they are first needed.
-        let most = most + mailbox::PAGES + MAX_LANES * STACK_PAGES;
-        jobs = Some([least + mailbox::PAGES, most]);
+        jobs = Some([least, most].map(|pages| pages + module.hidden_pages()));
     }
     let (placed, place) = data(body(section::DATA), imported.is_some())?;
     let mut place = has_jobs.then_some(place);
@@ -1990,11 +2133,13 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
                 }
             }
             section::FUNCTION => {
-                let added = 2 + u32::from(has_jobs) + u32::from(has_stack);
+                let added = 3 + u32::from(has_jobs) + u32::from(has_stack);
                 put(&mut linked, body.u32()? + added);
                 linked.extend(body.0);
                 put(&mut linked, refuel);
                 put(&mut linked, updating);
+                // What refuses takes one number too.
+                put(&mut linked, refuel);
                 if has_jobs {
                     put(&mut linked, updating + 1);
                 }
@@ -2022,14 +2167,13 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
                     return refused("not one memory");
                 }
                 let [least, most] = limits(&mut body, MAX_PAGES)?;
-                pages = least + mailbox::PAGES;
+                pages = least + module.hidden_pages();
                 if imported.is_some() {
                     continue;
                 }
-                let most = jobs.map_or(most + mailbox::PAGES, |[_, most]| most);
                 linked.extend([1, 1]);
                 put(&mut linked, pages);
-                put(&mut linked, most);
+                put(&mut linked, most + module.hidden_pages());
             }
             section::GLOBAL => {
                 has_globals = true;
@@ -2052,5 +2196,6 @@ pub(crate) fn link_for(wasm: &[u8], sharing: Sharing) -> Linked<Script> {
         has_device,
         has_inputs,
         has_workers,
+        missing,
     })
 }

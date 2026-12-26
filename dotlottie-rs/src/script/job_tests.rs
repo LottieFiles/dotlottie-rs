@@ -491,3 +491,92 @@ fn a_job_that_fails_stops_no_other_script() {
         assert_eq!(well.vm.read(AT), frame * 32);
     }
 }
+
+/// What it is told of its memory is what it is told without jobs, and whatever it does with
+/// that keeps clear of the stacks.
+#[test]
+fn a_script_is_not_told_of_the_stacks() {
+    // Writes to all of a stack, of all threads there are.
+    const JOB: &str = "(memory.fill (i32.sub (global.get $stack) (i32.const 65000))
+            (i32.const 170) (i32.const 65000))
+        (i32.store offset=65536 (i32.mul (local.get $n) (i32.const 4)) (i32.const 1))";
+    let sizes = format!(
+        "(if (i32.ne (memory.size) (i32.const 5)) (then (unreachable)))
+         (call $run (i32.const 200))
+         (if (i32.ne (memory.size) (i32.const 5)) (then (unreachable)))
+         (if (i32.ne (memory.grow (i32.const 0)) (i32.const 5)) (then (unreachable)))
+         (i32.store (i32.const {AT}) (memory.size))"
+    );
+    assert_eq!(run("", JOB, &sizes, 3), Ok(5));
+
+    // Takes all that there is, before the first job as well, and has it be as it left it.
+    const ALL: &str = "(memory.fill (i32.const 65536) (i32.const 85)
+            (i32.sub (i32.shl (memory.size) (i32.const 16)) (i32.const 65536)))";
+    // Looks for a word that is not `$b` from `$a` to the end.
+    const LOOK: &str = "(loop $l
+            (if (i32.ne (i32.load (local.get $a)) (local.get $b)) (then (unreachable)))
+            (local.set $a (i32.add (local.get $a) (i32.const 4)))
+            (br_if $l (i32.lt_u (local.get $a) (i32.shl (memory.size) (i32.const 16)))))";
+    // Past what the jobs themselves write.
+    let look = |from: &str, word: u32| {
+        format!("(local.set $a {from}) (local.set $b (i32.const {word})) {LOOK}")
+    };
+    let kept = look("(i32.const 66336)", 0x5555_5555);
+    let takes = format!(
+        "{ALL} (call $run (i32.const 200)) {kept}
+         (drop (memory.grow (i32.const 1))) {ALL} (call $run (i32.const 200)) {kept}
+         (i32.store (i32.const {AT}) (memory.size))"
+    );
+    assert_eq!(run("", JOB, &takes, 4), Ok(9));
+
+    // What it grows by is zeros, though stacks were there. By less than those have, by as
+    // much and by more, and by more than it may, which leaves all as it was.
+    for more in [1_u32, 7, 8, 9, 15] {
+        let grows = format!(
+            "(call $run (i32.const 200))
+             (local.set $b (i32.shl (memory.size) (i32.const 16)))
+             (if (i32.eq (memory.grow (i32.const {more})) (i32.const -1)) (then (unreachable)))
+             {} (call $run (i32.const 200)) (local.set $b (i32.shl (memory.size) (i32.const 16)))
+             (if (i32.ne (memory.grow (i32.const 100)) (i32.const -1)) (then (unreachable)))
+             (if (i32.ne (local.get $b) (i32.shl (memory.size) (i32.const 16)))
+                (then (unreachable)))
+             {} (i32.store (i32.const {AT}) (memory.size))",
+            look("(local.get $b)", 0),
+            look("(i32.const 327680)", 0),
+        );
+        assert_eq!(run("", JOB, &grows, 1), Ok(5 + more), "{more}");
+    }
+}
+
+/// As deep as the `.wit` says a function may call itself, in a job and out of one. Walrus has
+/// less room than that.
+#[cfg(not(script_walrus))]
+#[test]
+fn a_script_may_call_itself_as_deep_as_the_contract_says() {
+    const CALLS: u32 = 250;
+    const VALUES: usize = 8;
+
+    let _player = player();
+    // Has so many numbers in each call that it needs after the next.
+    let params = "f64 ".repeat(VALUES);
+    let get: String = (0..VALUES)
+        .map(|nth| format!("(local.get {nth}) "))
+        .collect();
+    let more = format!(
+        "(func $deep (param {params}) (param $left i32) (result f64)
+            (if (i32.eqz (local.get $left)) (then (return (f64.const 0))))
+            (call $deep {get} (i32.sub (local.get $left) (i32.const 1)))
+            {get} {})",
+        "f64.add ".repeat(VALUES)
+    );
+    let ones = "(f64.const 1) ".repeat(VALUES);
+    // The first call has the others under it, and the last adds nothing.
+    let deep = format!(
+        "(if (f64.ne (call $deep {ones} (i32.const {CALLS})) (f64.const {}))
+            (then (unreachable)))",
+        VALUES * CALLS as usize
+    );
+    let update = format!("(call $run (i32.const 40)) {deep}");
+    let ran = load(&script(&more, &deep, &update)).unwrap().update(0.0);
+    assert!(ran.is_ok(), "{ran:?}");
+}

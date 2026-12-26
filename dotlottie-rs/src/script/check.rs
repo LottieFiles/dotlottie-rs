@@ -1,7 +1,7 @@
 //! Reads a script's bytes: the reader the linker shares, and whether a module
 //! is a script at all, before anything is made of it.
 
-use super::contract::{self, Hook};
+use super::contract::{self, Hook, Named};
 use super::ScriptError;
 
 /// The largest module that is loaded.
@@ -78,6 +78,17 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// What a module imports as `name` of `from`, if it may: the index of a function of the
+/// contract, or `None` for one that this player does not have.
+pub(crate) fn imported(from: &str, name: &str, kind: u8) -> Result<Option<usize>, ScriptError> {
+    match contract::find(from, name) {
+        Named::Function(index) if kind == FUNC => Ok(Some(index)),
+        Named::Missing if kind == FUNC => Ok(None),
+        Named::OtherVersion => Err(ScriptError::OtherVersion(from.to_owned())),
+        _ => Err(ScriptError::UnknownImport(format!("{from}#{name}"))),
+    }
+}
+
 /// Whether `wasm` is a core module that imports only functions of the contract
 /// and exports what the player calls.
 pub(crate) fn check(wasm: &[u8]) -> Result<(), ScriptError> {
@@ -102,9 +113,7 @@ pub(crate) fn check(wasm: &[u8]) -> Result<(), ScriptError> {
             2 => {
                 for _ in 0..section.u32()? {
                     let (from, name) = (section.name()?, section.name()?);
-                    if section.byte()? != FUNC || contract::find(from, name).is_none() {
-                        return Err(ScriptError::UnknownImport(format!("{from}#{name}")));
-                    }
+                    imported(from, name, section.byte()?)?;
                     section.u32()?;
                 }
             }
@@ -113,6 +122,9 @@ pub(crate) fn check(wasm: &[u8]) -> Result<(), ScriptError> {
                     let name = section.name()?;
                     let kind = section.byte()?;
                     section.u32()?;
+                    if Hook::is_of_another_version(name) {
+                        return Err(ScriptError::OtherVersion(name.to_owned()));
+                    }
                     match (kind, Hook::of(name)) {
                         (FUNC, Some(Hook::Init)) => has_init = true,
                         (FUNC, Some(Hook::Update)) => has_update = true,

@@ -1021,6 +1021,7 @@ fn a_wrong_call_to_another_kind_is_refused() {
         "t = node.new 2\n i = node.new 3\n a = node.new 4"
     );
     let long = format!("load = picture.load i '{}'", "n".repeat(1025));
+    let long_font = format!("text.set-font t '{}' 9", "n".repeat(1025));
     let nine = "effects.fill g 0\n".repeat(9);
     for (call, why) in [
         ("effects.blur n 1", "not a group"),
@@ -1052,6 +1053,7 @@ fn a_wrong_call_to_another_kind_is_refused() {
         ("load = picture.load t 'red.png'", "not a picture"),
         ("load = picture.load i [255]", "not UTF-8"),
         (&*long, "longer than"),
+        (&*long_font, "longer than"),
         ("picture.set-pixels i 0 0 []", "pixels than"),
         ("picture.set-pixels i 1 1 [1,2,3]", "pixels than"),
         ("picture.set-pixels i 65536 65536 []", "pixels than"),

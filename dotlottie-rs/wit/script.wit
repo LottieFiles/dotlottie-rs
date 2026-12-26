@@ -55,11 +55,26 @@
 /// }
 /// ```
 ///
-/// `width` and `height` are the stage. An input has an `id` and a `type`, which is a kind of
-/// `inputs`, and may have a `value` to start with. Without one it is 0, false, opaque black, the
-/// first option, or empty. A color is written `"#RRGGBB"` or `"#RRGGBBAA"`, and `numbers` are a
-/// list. An input may be `readonly`, if only the script sets it. A `choice` has `options`, each
-/// with a `value` and a `name`.
+/// Keep `"version"` at `"2"`, whatever the version of this file is, and `animations`, which may
+/// be empty. The `id` of a script is the name of its file in `w/` without `.wasm`. `width` and
+/// `height` are the stage. Without them it is as large as the animation that the script is drawn
+/// over, so a script that starts alone needs them. `initial` may name an `animation` too, which
+/// then plays under the script.
+///
+/// An animation is loaded by its id, which is the name of its file without `.json`. All else is
+/// loaded by the whole name of its file, such as `coin.png`. Case matters. The ZIP may have
+/// 4,096 files of up to 64 MiB each. It may not be encrypted or a ZIP64.
+///
+/// An input has an `id` and a `type`, which is a kind of `inputs`, and may have:
+/// - `value`, what it starts as. Without one it is 0, false, opaque black, the first option, or
+///   empty. A color is written `"#RRGGBB"` or `"#RRGGBBAA"`, and `numbers` are a list.
+/// - `options`, which a `choice` must have: a list of a `value`, from 0 on, and a `name`.
+/// - `readonly`, true if only the script sets it.
+/// - `name`, `description`, `group`, `unit`, `min`, `max`, `step` and `maxLength`, for an app that
+///   shows controls. Nothing keeps a value to them.
+///
+/// An input that is wrong is left out, and so is one whose id was there before, and all after
+/// 256.
 ///
 /// # The module
 ///
@@ -68,14 +83,26 @@
 ///   `dotlottie:script/lifecycle@0.1.0#update`. If it exports `_initialize`, that is called first.
 /// - It exports `cabi_realloc`, as the Component Model has it, if it uses `inputs.text`,
 ///   `inputs.numbers` or workers. Binding generators add it.
-/// - It imports only what is in this file. There is no WASI, and one unknown import has the
-///   script refused. Leave out imports that are not used.
+/// - It imports only functions of this file, of this version or a later one: see below. There is
+///   no WASI, and any other import has the script refused.
 /// - Imports are named as `wasm-tools component embed --world script --dummy-names legacy
 ///   script.wit -t` prints them, such as `[method]node.add` in `dotlottie:script/scene@0.1.0`.
 ///   Values are passed as in the Component Model's canonical ABI. Binding generators do both.
-/// - It has one memory. SIMD and bulk memory are allowed. Threads, relaxed SIMD, tail calls,
-///   exceptions and garbage collection are not. A device without SIMD refuses a module that has
-///   it.
+/// - It has one memory, and at most one table, of up to 65,536 functions. Besides what the first
+///   version of WebAssembly has, it may use SIMD, bulk memory, more than one result, sign
+///   extension, conversions that saturate, and references to functions. A device without SIMD
+///   refuses a module that has it.
+/// - It may not use anything else: no threads, relaxed SIMD, tail calls, exceptions, garbage
+///   collection, `externref`, memories of 64 bits or constants that are computed.
+///
+/// # Versions
+///
+/// A player runs every script of its major version, the first of the three numbers. So a script
+/// made for this file runs in all later players up to the next major version: what is here stays,
+/// and does what it did. Later versions only have more functions, and more cases of enums.
+///
+/// A script for a later version also loads in an earlier player, and is stopped only if it calls
+/// what that does not have. Ask `system.has` before, and do without it.
 ///
 /// # Rules
 ///
@@ -91,7 +118,11 @@
 ///
 /// Limits: a script may have about 131,000 nodes, gradients, sounds, playbacks and workers at
 /// once, and 65,536 each of texts, pictures, animations and gradients. Its memory may be
-/// 256 MiB, and its module 16 MiB.
+/// 256 MiB, and its module 16 MiB. A function of it may have 10,000 locals, of which an `i64`,
+/// an `f64` or a `funcref` counts as 2 and a `v128` as 4.
+///
+/// Calls: a function may call itself, or others, at least 250 deep if each has up to 8 numbers
+/// that it needs after the next. That is also so in a job. Keep what goes deeper in a list.
 ///
 /// Time: how long a script computes is not limited, unless the app sets a limit. What it has
 /// the player do is: 2^27 steps a frame, and eight times that up to the end of `init`. Steps
@@ -473,6 +504,14 @@ interface system {
   /// A number to start random numbers from. It is the same for as long as the script runs, and
   /// another one the next time, unless the app sets it so as to have the same run again.
   seed: func() -> u32;
+
+  /// Whether this player has a function, or a case of an enum, by its name here: the interface,
+  /// the resource if it is of one, and its own, such as `text.measure`, `scene.node.set-clip` or
+  /// `scene.blend.multiply`.
+  ///
+  /// It is for what a later version of this file added: a script that was made for that may run
+  /// in an earlier player. What this version has is there in every one.
+  has: func(name: string) -> bool;
 }
 
 /// Effects on all that a group draws, which must be a group. They are done one after the
@@ -586,7 +625,8 @@ interface inputs {
   enum kind { number, boolean, color, choice, text, trigger, numbers }
 
   /// An input that `find` gave. It is the same for as long as the script runs, so look inputs
-  /// up in `init`. It is only for the functions of the kind it was found as.
+  /// up in `init`. It is only for the functions of the kind it was found as: one of another kind
+  /// stops the script.
   type input-id = u32;
   /// None if there is no input of that id, or it is of another kind.
   find: func(id: string, kind: kind) -> option<input-id>;
@@ -693,14 +733,15 @@ interface jobs {
   ///
   /// A job sees the script's memory as it is. It must only write what no other job reads or
   /// writes. Globals, but for memory, are for each job as they were here, and what a job sets
-  /// them to is gone after it.
+  /// them to is gone after it. The table of functions is for a job as the module has it, without
+  /// what the script changed there.
   ///
   /// A job stops the script if it:
-  /// - grows the memory;
+  /// - grows the memory, which allocating may do;
   /// - needs more than its 64 KiB of stack;
-  /// - calls the player, but for these: `node.id`, `device.event-at`, `device.viewport`,
-  ///   `device.canvas-size`, and of `inputs` `changed`, `number`, `boolean`, `color`, `choice` and
-  ///   `fired`.
+  /// - calls the player, but for what only reads what is there already: `node.id`,
+  ///   `device.event-at`, `device.viewport`, `device.canvas-size`, and of `inputs` `changed`,
+  ///   `number`, `boolean`, `color`, `choice` and `fired`.
   run: func(count: u32);
 }
 

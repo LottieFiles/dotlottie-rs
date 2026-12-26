@@ -23,7 +23,7 @@ fn is_loose(has: usize, needed: usize) -> bool {
     has > (2 * needed).max(SPARE)
 }
 
-const OTHER_KIND: Refused = "an input there is not, or of another kind";
+pub(crate) const OTHER_KIND: Refused = "an input there is not, or of another kind";
 
 /// What an input is of, in the order `wit/script.wit` has them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,6 +37,23 @@ pub(crate) enum Kind {
     Trigger,
     Numbers,
 }
+
+impl Kind {
+    /// What the id that a script has of an input of this kind is more than its number: so one
+    /// is not taken for another, nor is a number that `find` did not give.
+    pub(crate) const fn tag(self) -> u32 {
+        (self as u32 + 1) * MAX_INPUTS
+    }
+
+    /// The number of the input that a script has this id of.
+    fn number(self, id: u32) -> Result<u32, Refused> {
+        let number = id ^ self.tag();
+
+        (number < MAX_INPUTS).then_some(number).ok_or(OTHER_KIND)
+    }
+}
+
+const _: () = assert!(MAX_INPUTS.is_power_of_two());
 
 /// The value of an input of a script.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -173,12 +190,13 @@ impl Inputs {
         self.by_id.get(id).copied()
     }
 
-    /// The same for the script, if it is of the kind it wants.
+    /// What the script is to know it by, if it is of the kind it wants.
     pub(crate) fn find(&self, id: &[u8], kind: u32) -> Option<u32> {
         let id = std::ffi::CString::new(id).ok()?;
         let number = self.number(&id)?;
+        let is = self.all[number as usize].kind;
 
-        (self.all[number as usize].kind as u32 == kind).then_some(number)
+        (is as u32 == kind).then_some(is.tag() | number)
     }
 
     pub(crate) fn is_readonly(&self, number: u32) -> bool {
@@ -307,11 +325,8 @@ impl Inputs {
     }
 
     /// From the script, off the tape. The table has it already.
-    pub(crate) fn set_by_script(
-        &mut self,
-        number: u32,
-        value: InputValue<'_>,
-    ) -> Result<(), Refused> {
+    pub(crate) fn set_by_script(&mut self, id: u32, value: InputValue<'_>) -> Result<(), Refused> {
+        let number = value.kind().number(id)?;
         if let InputValue::Number(number) = value {
             finite([number])?;
         } else if !value.is_valid() {
@@ -325,7 +340,8 @@ impl Inputs {
     }
 
     /// The same of a trigger.
-    pub(crate) fn fire_by_script(&mut self, number: u32) -> Result<(), Refused> {
+    pub(crate) fn fire_by_script(&mut self, id: u32) -> Result<(), Refused> {
+        let number = Kind::Trigger.number(id)?;
         let input = self.all.get(number as usize).ok_or(OTHER_KIND)?;
         if input.kind != Kind::Trigger {
             return Err(OTHER_KIND);
@@ -417,7 +433,8 @@ impl Inputs {
     }
 
     /// The bytes of a text or a list, which has as many characters or numbers.
-    pub(crate) fn bytes(&self, number: u32, kind: Kind, count: u32) -> Result<&[u8], Refused> {
+    pub(crate) fn bytes(&self, id: u32, kind: Kind, count: u32) -> Result<&[u8], Refused> {
+        let number = kind.number(id)?;
         let input = self.all.get(number as usize);
         let input = input.filter(|input| input.kind == kind).ok_or(OTHER_KIND)?;
         let (bytes, has) = match &input.held {

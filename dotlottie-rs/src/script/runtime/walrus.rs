@@ -12,10 +12,10 @@ use std::{
 
 use crate::scene::Refused;
 use crate::script::{
-    host::{close, drain, open, tell, Host, NO_STACKS, OUTSIDE},
+    host::{close, drain, open, tell, Host, OUTSIDE},
     link::{
-        stack_overflow, stack_top, Script, Sharing, FUEL, INITIALIZE, JOB, MAX_LANES, MESSAGE,
-        REFUEL, ROOM, STACK as STACK_POINTER, STACK_PAGES, START, UPDATE,
+        stack_overflow, stack_top, stacks, Script, Sharing, FUEL, INITIALIZE, JOB, MESSAGE, REFUEL,
+        ROOM, STACK as STACK_POINTER, START, UPDATE,
     },
     mailbox, ScriptError, MESSAGE_FUEL, START_FUEL,
 };
@@ -472,14 +472,7 @@ unsafe fn run_jobs(shared: &Shared, count: u32) -> Result<(), Refused> {
     let instance = shared.instance.get();
     let mut lanes = shared.lanes.borrow_mut();
     let lanes = lanes.as_mut().ok_or("jobs, and has none")?;
-    if !lanes.has_stacks() {
-        // What the script has of memory is below, so nothing of it is there.
-        let pages = memory(instance).ok_or(OUTSIDE)?.len() as u32 >> 16;
-        if !ffi::dotlottie_walrus_grow(instance, MAX_LANES * STACK_PAGES) {
-            return Err(NO_STACKS);
-        }
-        lanes.place((pages << 16) - mailbox::SIZE);
-    }
+    lanes.place(stacks(memory(instance).ok_or(OUTSIDE)?.len()));
     let fuel = shared.fuel.get();
     // SAFETY: no job runs, here and below. The script grows no memory from one.
     let left = close(memory(instance).ok_or(OUTSIDE)?);

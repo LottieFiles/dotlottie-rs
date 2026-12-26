@@ -60,14 +60,28 @@ const REALLOC: &str = r#"
             (i32.add (i32.const 19) (i32.add (local.get $at) (local.get 3)))))
         (local.get $at))"#;
 
+/// What a script knows one of [`ALL`] by.
+fn id(number: u32) -> u32 {
+    ALL[number as usize].1.kind().tag() | number
+}
+
+/// A module that says `(input 0)` for the id of the first of [`ALL`], and so on.
+fn parse(text: String) -> Vec<u8> {
+    let text = (0..ALL.len() as u32).fold(text, |text, number| {
+        let id = format!("(i32.const {})", id(number));
+        text.replace(&format!("(input {number})"), &id)
+    });
+
+    wat::parse_str(text).unwrap()
+}
+
 fn wasm(more: &str, init: &str, update: &str) -> Vec<u8> {
-    wat::parse_str(format!(
+    parse(format!(
         r#"(module {} (memory (export "memory") 40 40) {more}
         (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32) {init})
         (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32) {update}))"#,
         imports()
     ))
-    .unwrap()
 }
 
 fn inputs() -> Box<Inputs> {
@@ -126,16 +140,16 @@ fn reads(at: u32) -> String {
     let changed: String = (0..7)
         .map(|nth| {
             let at = at + 4 * nth;
-            format!("(i32.store (i32.const {at}) (call $changed (i32.const {nth})))")
+            format!("(i32.store (i32.const {at}) (call $changed (input {nth})))")
         })
         .collect();
     let at = at + 28;
     format!(
-        "{changed} (f32.store (i32.const {at}) (call $number (i32.const 0)))
-         (i32.store (i32.const {}) (call $boolean (i32.const 1)))
-         (i32.store (i32.const {}) (call $color (i32.const 2)))
-         (i32.store (i32.const {}) (call $choice (i32.const 3)))
-         (i32.store (i32.const {}) (call $fired (i32.const 5)))",
+        "{changed} (f32.store (i32.const {at}) (call $number (input 0)))
+         (i32.store (i32.const {}) (call $boolean (input 1)))
+         (i32.store (i32.const {}) (call $color (input 2)))
+         (i32.store (i32.const {}) (call $choice (input 3)))
+         (i32.store (i32.const {}) (call $fired (input 5)))",
         at + 4,
         at + 8,
         at + 12,
@@ -188,13 +202,13 @@ fn a_script_reads_what_the_app_sets() {
 #[test]
 fn an_app_hears_what_the_script_sets() {
     let _player = player();
-    let sets = "(call $fire (i32.const 5)) (call $fire (i32.const 5))
-        (call $set-numbers (i32.const 6) (i32.const 64) (i32.const 3))
-        (call $set-text (i32.const 4) (i32.const 80) (i32.const 3))
-        (call $set-number (i32.const 0) (f32.const 3)) (call $set-number (i32.const 0) (f32.const 4))
-        (call $set-boolean (i32.const 1) (i32.const 0))
-        (call $set-color (i32.const 2) (i32.const 0x1122_3344))
-        (call $set-choice (i32.const 3) (i32.const 8))";
+    let sets = "(call $fire (input 5)) (call $fire (input 5))
+        (call $set-numbers (input 6) (i32.const 64) (i32.const 3))
+        (call $set-text (input 4) (i32.const 80) (i32.const 3))
+        (call $set-number (input 0) (f32.const 3)) (call $set-number (input 0) (f32.const 4))
+        (call $set-boolean (input 1) (i32.const 0))
+        (call $set-color (input 2) (i32.const 0x1122_3344))
+        (call $set-choice (input 3) (i32.const 8))";
     let more = format!(
         r#"{REALLOC} (data (i32.const 64) "\00\00\80\3f\00\00\00\40\00\00\40\40") (data (i32.const 80) "aé")"#
     );
@@ -243,8 +257,8 @@ fn an_app_hears_what_the_script_sets() {
 }
 
 /// Reads the text and the numbers to 1024 and 1032.
-const COPIES: &str = "(call $text (i32.const 4) (i32.const 1024))
-    (call $numbers (i32.const 6) (i32.const 1032))";
+const COPIES: &str = "(call $text (input 4) (i32.const 1024))
+    (call $numbers (input 6) (i32.const 1032))";
 
 /// What of its memory is at a place that it was told, and whether nothing after that was
 /// written.
@@ -288,8 +302,8 @@ fn a_script_reads_back_what_it_sets() {
     for (numbers, text) in [(1, 0), (50, 5), (70_000, 70_001)] {
         let update = format!(
             "(memory.fill (i32.const 200000) (i32.const 0x3F) (i32.const 300000))
-             (call $set-numbers (i32.const 6) (i32.const 200000) (i32.const {numbers}))
-             (call $set-text (i32.const 4) (i32.const 200000) (i32.const {text}))
+             (call $set-numbers (input 6) (i32.const 200000) (i32.const {numbers}))
+             (call $set-text (input 4) (i32.const 200000) (i32.const {text}))
              (global.set $top (i32.const 600000)) {COPIES}"
         );
         let mut script = load("", &update);
@@ -342,7 +356,7 @@ fn an_input_is_found_by_its_id_and_kind() {
         Ok::<[u32; 2], ScriptError>(words(&script, 1024))
     };
     for (nth, name) in kinds.iter().enumerate() {
-        assert_eq!(find(name, nth), Ok([1, nth as u32]), "{name}");
+        assert_eq!(find(name, nth), Ok([1, id(nth as u32)]), "{name}");
         assert_eq!(find(name, (nth + 1) % 7), Ok([0, 0]), "{name}");
     }
     assert_eq!(find("numbe", 0), Ok([0, 0]));
@@ -376,22 +390,35 @@ fn a_script_that_sets_what_is_wrong_is_stopped() {
     };
     for update in [
         // Another kind, and one there is not.
-        "(call $set-number (i32.const 4) (f32.const 1))",
-        "(call $set-number (i32.const 5) (f32.const 1))",
-        "(call $set-number (i32.const 8) (f32.const 1))",
+        "(call $set-number (input 4) (f32.const 1))",
+        "(call $set-number (input 5) (f32.const 1))",
+        "(call $set-number (i32.const 0) (f32.const 1))",
+        "(call $set-number (i32.const 264) (f32.const 1))",
         "(call $set-number (i32.const -1) (f32.const 1))",
-        "(call $set-boolean (i32.const 0) (i32.const 1))",
-        "(call $set-choice (i32.const 2) (i32.const 1))",
-        "(call $set-text (i32.const 6) (i32.const 0) (i32.const 1))",
-        "(call $set-numbers (i32.const 4) (i32.const 0) (i32.const 1))",
-        "(call $fire (i32.const 0))",
-        "(call $text (i32.const 6) (i32.const 1024))",
-        "(call $numbers (i32.const 262) (i32.const 1024))",
+        "(call $set-number (i32.const 257) (f32.const 1))",
+        "(call $set-boolean (input 0) (i32.const 1))",
+        "(call $set-choice (input 2) (i32.const 1))",
+        "(call $set-text (input 6) (i32.const 0) (i32.const 1))",
+        "(call $set-numbers (input 4) (i32.const 0) (i32.const 1))",
+        "(call $fire (input 0))",
+        "(call $text (input 6) (i32.const 1024))",
+        "(call $numbers (i32.const 6) (i32.const 1024))",
+        // To read one is no better, though the player is not asked for that.
+        "(drop (call $number (input 1)))",
+        "(drop (call $number (i32.const 0)))",
+        "(drop (call $number (i32.const 512)))",
+        "(drop (call $boolean (input 0)))",
+        "(drop (call $color (input 3)))",
+        "(drop (call $choice (input 2)))",
+        "(drop (call $fired (input 0)))",
+        "(drop (call $changed (i32.const 0)))",
+        "(drop (call $changed (i32.const 2048)))",
+        "(drop (call $changed (i32.const -1)))",
         // What is no number and what is no text.
-        "(call $set-number (i32.const 0) (f32.const nan))",
-        "(call $set-number (i32.const 0) (f32.const inf))",
-        "(call $set-numbers (i32.const 6) (i32.const 68) (i32.const 1))",
-        "(call $set-text (i32.const 4) (i32.const 64) (i32.const 1))",
+        "(call $set-number (input 0) (f32.const nan))",
+        "(call $set-number (input 0) (f32.const inf))",
+        "(call $set-numbers (input 6) (i32.const 68) (i32.const 1))",
+        "(call $set-text (input 4) (i32.const 64) (i32.const 1))",
     ] {
         is_refused(update);
     }
@@ -399,9 +426,9 @@ fn a_script_that_sets_what_is_wrong_is_stopped() {
     // As much as it has of memory, in one and in many.
     let mut script = load(
         "",
-        "(call $set-text (i32.const 4) (i32.const 1048576) (i32.const 1000000))
-         (call $set-text (i32.const 7) (i32.const 1048576) (i32.const 1000000))
-         (call $set-text (i32.const 4) (i32.const 1048576) (i32.const 1))",
+        "(call $set-text (input 4) (i32.const 1048576) (i32.const 1000000))
+         (call $set-text (input 7) (i32.const 1048576) (i32.const 1000000))
+         (call $set-text (input 4) (i32.const 1048576) (i32.const 1))",
     );
     for _ in 0..20 {
         next(&mut script).unwrap();
@@ -413,13 +440,17 @@ fn texts_and_numbers_have_a_limit_together() {
     let mut inputs = inputs();
     let long = "a".repeat(9 << 20);
     inputs.set(TEXT, InputValue::Text(&long)).unwrap();
-    assert!(inputs.set_by_script(7, InputValue::Text(&long)).is_err());
+    assert!(inputs
+        .set_by_script(id(7), InputValue::Text(&long))
+        .is_err());
     assert!(inputs.set(7, InputValue::Text(&long)).is_err());
     assert_eq!(inputs.value(7), Some(InputValue::Text("")));
     // In place of the first there is room.
     inputs.set(TEXT, InputValue::Text(&long[1..])).unwrap();
     inputs.set(TEXT, InputValue::Text("")).unwrap();
-    inputs.set_by_script(7, InputValue::Text(&long)).unwrap();
+    inputs
+        .set_by_script(id(7), InputValue::Text(&long))
+        .unwrap();
 }
 
 /// What was let go of is not kept without counting.
@@ -434,22 +465,25 @@ fn texts_and_numbers_keep_no_more_memory_than_they_need() {
         assert!(inputs.add(id, if nth % 2 == 0 { text } else { numbers }, false));
     }
     let (text, numbers) = ("a".repeat(8 << 20), vec![1.0; 2 << 20]);
+    let [text_id, numbers_id] = [Kind::Text, Kind::Numbers].map(Kind::tag);
     for nth in (0..40).step_by(2) {
         for len in [text.len(), 1, 0] {
             inputs
-                .set_by_script(nth, InputValue::Text(&text[..len]))
+                .set_by_script(text_id | nth, InputValue::Text(&text[..len]))
                 .unwrap();
         }
         for len in [numbers.len(), 1, 0] {
             let numbers = InputValue::Numbers(&numbers[..len]);
-            inputs.set_by_script(nth + 1, numbers).unwrap();
+            inputs
+                .set_by_script(numbers_id | (nth + 1), numbers)
+                .unwrap();
         }
     }
     assert!(inputs.room() <= 40 << 10, "{}", inputs.room());
     // One that grows bit by bit has some to spare, and not more than that.
     for len in (0..text.len()).step_by(100_003) {
         inputs
-            .set_by_script(0, InputValue::Text(&text[..len]))
+            .set_by_script(text_id, InputValue::Text(&text[..len]))
             .unwrap();
         assert!(
             inputs.room() <= 2 * len + (40 << 10),
@@ -489,7 +523,7 @@ fn a_script_has_to_make_room() {
     assert!(matches!(ran, Err(ScriptError::Trap(_))), "{ran:?}");
     // Nor is the place for the answer out of its memory.
     for at in [end - 7, -4] {
-        let update = format!("(call $text (i32.const 4) (i32.const {at}))");
+        let update = format!("(call $text (input 4) (i32.const {at}))");
         let mut script = load("", &update);
         let ran = next(&mut script);
         assert!(matches!(ran, Err(ScriptError::Trap(_))), "{at}: {ran:?}");
@@ -506,14 +540,13 @@ fn a_job_reads_inputs_and_sets_none() {
             (global (export "__stack_pointer") (mut i32) (i32.const 50000))"#
         );
         let update = format!("(call $run (i32.const 40)) {COPIES}");
-        let wasm = wat::parse_str(format!(
+        let wasm = parse(format!(
             r#"(module (import "dotlottie:script/jobs@0.1.0" "run" (func $run (param i32)))
             {} (memory (export "memory") 40 40) {more}
             (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32))
             (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32) {update}))"#,
             imports()
-        ))
-        .unwrap();
+        ));
         let mut script = load_with(&wasm, inputs()).unwrap();
         for number in [2.0, 3.0] {
             set(&mut script, NUMBER, InputValue::Number(number));
@@ -522,17 +555,17 @@ fn a_job_reads_inputs_and_sets_none() {
         Ok::<_, ScriptError>(script)
     };
     let script = run("(f32.store (i32.add (i32.const 2048)
-        (i32.mul (local.get $n) (i32.const 4))) (call $number (i32.const 0)))");
+        (i32.mul (local.get $n) (i32.const 4))) (call $number (input 0)))");
     let script = script.unwrap();
     assert_eq!(words(&script, 2048), [3.0_f32.to_bits(); 40]);
     // Its memory is one that threads share, where there are any.
     assert_eq!(copied(&script, 1032), (bytes(&[1.0, 2.0]), true));
 
     for job in [
-        "(call $set-number (i32.const 0) (f32.const 1))",
-        "(call $set-text (i32.const 4) (i32.const 0) (i32.const 1))",
-        "(call $fire (i32.const 5))",
-        "(call $text (i32.const 4) (i32.const 1024))",
+        "(call $set-number (input 0) (f32.const 1))",
+        "(call $set-text (input 4) (i32.const 0) (i32.const 1))",
+        "(call $fire (input 5))",
+        "(call $text (input 4) (i32.const 1024))",
     ] {
         assert!(run(job).is_err(), "{job}");
     }
@@ -550,7 +583,7 @@ mod of_a_file {
         {"id":"choice","type":"choice","options":[{"value":2}]}, {"id":"text","type":"text"},
         {"id":"trigger","type":"trigger"}, {"id":"numbers","type":"numbers","value":[1]},
         {"id":"score","type":"number","value":10,"readonly":true}]"##;
-    const SCORE: u32 = 7;
+    const SCORE: u32 = Kind::Number.tag() | 7;
 
     /// `game` adds the number to the score, and fires if it was fired. `other` has only a
     /// text that is called `number`.
@@ -563,10 +596,9 @@ mod of_a_file {
         );
         let adds = format!(
             "(call $set-number (i32.const {SCORE})
-                (f32.add (call $number (i32.const {SCORE})) (call $number (i32.const 0))))"
+                (f32.add (call $number (i32.const {SCORE})) (call $number (input 0))))"
         );
-        let update =
-            format!("{adds} (if (call $fired (i32.const 5)) (then (call $fire (i32.const 5))))");
+        let update = format!("{adds} (if (call $fired (input 5)) (then (call $fire (input 5))))");
         let game = wasm(REALLOC, &adds, &update);
         build_zip(&[
             ("manifest.json", manifest.as_bytes(), true),

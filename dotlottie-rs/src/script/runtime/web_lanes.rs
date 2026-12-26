@@ -20,25 +20,13 @@ use js_sys::{
 use wasm_bindgen::prelude::*;
 
 use super::{close, cores, export, object, said, threads_url, uncompiled, Thread};
-use crate::scene::Refused;
 use crate::script::{
-    host::NO_STACKS,
     link::{
         kept, out_of_stack, stack_overflow, stack_top, FLUSH, FUEL, JOB, MAX_LANES, MEMORY, STACK,
-        STACK_PAGES,
     },
-    mailbox,
     runtime::THREADS,
     ScriptError,
 };
-
-#[wasm_bindgen]
-extern "C" {
-    /// A memory that may refuse to grow.
-    type Growing;
-    #[wasm_bindgen(method, catch)]
-    fn grow(this: &Growing, pages: u32) -> Result<u32, JsValue>;
-}
 
 // The worker is in `threads.js`. It has an instance of its own of each script's module, over
 // the one memory of the script, and does what is in `lanes.rs`, for native.
@@ -198,13 +186,12 @@ pub(super) struct Lanes {
     /// The script's, and those of the instance here that runs jobs.
     globals: Vec<(Global, Global)>,
     job: Function,
-    memory: Memory,
     /// `None` where there are to be no other threads.
     shared: Option<Shared>,
     /// The stack pointer of the instance here.
     stack: Option<Global>,
-    /// Where the stacks of the threads are, for `stack_top`, once there are any.
-    stacks: Option<u32>,
+    /// Where the stacks of the threads are, for `stack_top`.
+    stacks: u32,
     _flush: Closure<dyn Fn() -> i32>,
 }
 
@@ -258,27 +245,18 @@ impl Lanes {
             fuel: export(&own, FUEL)?,
             globals,
             job: export(&own, JOB)?,
-            memory,
             shared,
             stack: Reflect::get(&own, &STACK.into())
                 .ok()
                 .and_then(|stack| stack.dyn_into().ok()),
-            stacks: None,
+            stacks: 0,
             _flush: refuse,
         })
     }
 
-    /// Has the stacks of all threads after what the script has of memory.
-    pub(super) fn place(&mut self) -> Result<(), Refused> {
-        if self.stacks.is_some() {
-            return Ok(());
-        }
-        let lanes = if self.shared.is_some() { MAX_LANES } else { 1 };
-        let growing: &Growing = self.memory.unchecked_ref();
-        let pages = growing.grow(lanes * STACK_PAGES).map_err(|_| NO_STACKS)?;
-        self.stacks = Some((pages << 16) - mailbox::SIZE);
-
-        Ok(())
+    /// Has the stacks of all threads at `stacks`.
+    pub(super) fn place(&mut self, stacks: u32) {
+        self.stacks = stacks;
     }
 
     /// Runs one job here, and answers what is left of `fuel`.
@@ -286,7 +264,7 @@ impl Lanes {
         for (from, own) in &self.globals {
             own.set_value(&from.value());
         }
-        let top = stack_top(self.stacks.unwrap_or_default(), 0);
+        let top = stack_top(self.stacks, 0);
         if let Some(stack) = &self.stack {
             stack.set_value(&top.into());
         }
@@ -348,7 +326,7 @@ impl Lanes {
             (LEFT, fuel),
             (SPENT, 0),
             (SCRIPT, shared.script as i32),
-            (STACKS, self.stacks.unwrap_or_default() as i32),
+            (STACKS, self.stacks as i32),
         ] {
             ints.set_index(at, number);
         }

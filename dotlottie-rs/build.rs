@@ -783,6 +783,8 @@ mod wamr {
         ("WASM_ENABLE_LABELS_AS_VALUES", "1"),
         ("WASM_ENABLE_BULK_MEMORY", "1"),
         ("WASM_ENABLE_REF_TYPES", "1"),
+        // What a script may have. It would cut one with `table.grow` off at 1,024.
+        ("WASM_TABLE_MAX_SIZE", "65536"),
         ("WASM_ENABLE_SIMD", "1"),
         ("WASM_ENABLE_SIMDE", "1"),
         ("WASM_ENABLE_SHARED_MEMORY", "0"),

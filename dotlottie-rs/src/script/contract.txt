@@ -1,0 +1,212 @@
+animation.frame(n: borrow<scene.node>) -> f32
+animation.frames: record { begin: f32, end: f32 }
+animation.info: record { frames: f32, seconds: f32, width: f32, height: f32 }
+animation.is-complete(n: borrow<scene.node>) -> bool
+animation.load(n: borrow<scene.node>, id: string) -> option<animation.info>
+animation.marker(n: borrow<scene.node>, name: string) -> option<animation.frames>
+animation.pause(n: borrow<scene.node>)
+animation.play(n: borrow<scene.node>)
+animation.set-frame(n: borrow<scene.node>, frame: f32)
+animation.set-looping(n: borrow<scene.node>, looping: bool)
+animation.set-segment(n: borrow<scene.node>, begin: f32, end: f32)
+animation.set-speed(n: borrow<scene.node>, speed: f32)
+audio.[method]playback.pause(self: borrow<audio.playback>)
+audio.[method]playback.position(self: borrow<audio.playback>) -> option<f32>
+audio.[method]playback.resume(self: borrow<audio.playback>)
+audio.[method]playback.set-looping(self: borrow<audio.playback>, looping: bool)
+audio.[method]playback.set-speed(self: borrow<audio.playback>, speed: f32, seconds: f32)
+audio.[method]playback.set-volume(self: borrow<audio.playback>, volume: f32, seconds: f32)
+audio.[method]playback.stop(self: borrow<audio.playback>, seconds: f32)
+audio.[method]sound.play(self: borrow<audio.sound>, delay: f32) -> audio.playback
+audio.[method]sound.seconds(self: borrow<audio.sound>) -> f32
+audio.[static]sound.from-samples(rate: u32, stereo: bool, samples: list<f32>) -> audio.sound
+audio.[static]sound.load(asset: string) -> option<audio.sound>
+audio.playback: resource
+audio.sound: resource
+device.canvas-size() -> types.size
+device.event-at(index: u32) -> option<device.event>
+device.event: record { kind: u8, modifiers: device.modifiers, pointer: u16, code: u32, position: types.point, movement: types.point, pressure: f32, age: f32 }
+device.modifiers.alt = 2
+device.modifiers.control = 1
+device.modifiers.meta = 3
+device.modifiers.repeat = 4
+device.modifiers.shift = 0
+device.viewport() -> types.rect
+effects.blur(n: borrow<scene.node>, sigma: f32)
+effects.clear(n: borrow<scene.node>)
+effects.drop-shadow(n: borrow<scene.node>, color: types.rgba, radians: f32, distance: f32, sigma: f32)
+effects.fill(n: borrow<scene.node>, color: types.rgba)
+effects.motion-blur(n: borrow<scene.node>, distance: f32, radians: f32)
+effects.tint(n: borrow<scene.node>, black: types.rgba, white: types.rgba, intensity: f32)
+effects.tritone(n: borrow<scene.node>, shadow: types.rgba, midtone: types.rgba, highlight: types.rgba, intensity: f32)
+inbox.message(message: list<u8>), which the script exports
+inputs.boolean(of: inputs.input-id) -> bool
+inputs.changed(of: inputs.input-id) -> bool
+inputs.choice(of: inputs.input-id) -> u32
+inputs.color(of: inputs.input-id) -> types.rgba
+inputs.find(id: string, kind: inputs.kind) -> option<inputs.input-id>
+inputs.fire(of: inputs.input-id)
+inputs.fired(of: inputs.input-id) -> u32
+inputs.input-id: u32
+inputs.kind.boolean = 1
+inputs.kind.choice = 3
+inputs.kind.color = 2
+inputs.kind.number = 0
+inputs.kind.numbers = 6
+inputs.kind.text = 4
+inputs.kind.trigger = 5
+inputs.number(of: inputs.input-id) -> f32
+inputs.numbers(of: inputs.input-id) -> list<f32>
+inputs.set-boolean(of: inputs.input-id, value: bool)
+inputs.set-choice(of: inputs.input-id, value: u32)
+inputs.set-color(of: inputs.input-id, value: types.rgba)
+inputs.set-number(of: inputs.input-id, value: f32)
+inputs.set-numbers(of: inputs.input-id, value: list<f32>)
+inputs.set-text(of: inputs.input-id, value: string)
+inputs.text(of: inputs.input-id) -> string
+jobs.run(count: u32)
+lifecycle.init(stage: types.size), which the script exports
+lifecycle.update(delta: f32), which the script exports
+paint.[method]gradient.set-spread(self: borrow<paint.gradient>, spread: paint.spread)
+paint.[method]gradient.set-stops(self: borrow<paint.gradient>, stops: list<paint.gradient-stop>)
+paint.[method]gradient.set-transform(self: borrow<paint.gradient>, matrix: types.affine)
+paint.[static]gradient.conic(center: types.point, radians: f32) -> paint.gradient
+paint.[static]gradient.linear(start: types.point, end: types.point) -> paint.gradient
+paint.[static]gradient.radial(center: types.point, radius: f32, focal: types.point, focal-radius: f32) -> paint.gradient
+paint.gradient-stop: record { offset: f32, color: types.rgba }
+paint.gradient: resource
+paint.spread.pad = 0
+paint.spread.reflect = 1
+paint.spread.repeat = 2
+picture.filter.nearest = 1
+picture.filter.smooth = 0
+picture.load(n: borrow<scene.node>, asset: string) -> bool
+picture.natural-size(n: borrow<scene.node>) -> option<types.size>
+picture.set-filter(n: borrow<scene.node>, filter: picture.filter)
+picture.set-pixels(n: borrow<scene.node>, width: u32, height: u32, rgba: list<u8>)
+picture.set-size(n: borrow<scene.node>, size: types.size)
+scene.[constructor]node(kind: scene.kind) -> scene.node
+scene.[method]node.add(self: borrow<scene.node>, child: borrow<scene.node>)
+scene.[method]node.bounds(self: borrow<scene.node>) -> option<types.rect>
+scene.[method]node.contains(self: borrow<scene.node>, at: types.point) -> bool
+scene.[method]node.detach(self: borrow<scene.node>)
+scene.[method]node.duplicate(self: borrow<scene.node>) -> scene.node
+scene.[method]node.id(self: borrow<scene.node>) -> u32
+scene.[method]node.insert-before(self: borrow<scene.node>, child: borrow<scene.node>, sibling: borrow<scene.node>)
+scene.[method]node.set-blend(self: borrow<scene.node>, blend: scene.blend)
+scene.[method]node.set-clip(self: borrow<scene.node>, shape: option<borrow<scene.node>>)
+scene.[method]node.set-mask(self: borrow<scene.node>, source: option<borrow<scene.node>>, mask: scene.mask)
+scene.[method]node.set-opacity(self: borrow<scene.node>, opacity: f32)
+scene.[method]node.set-pivot(self: borrow<scene.node>, pivot: types.point)
+scene.[method]node.set-position(self: borrow<scene.node>, position: types.point)
+scene.[method]node.set-rotation(self: borrow<scene.node>, radians: f32)
+scene.[method]node.set-scale(self: borrow<scene.node>, x: f32, y: f32)
+scene.[method]node.set-transform(self: borrow<scene.node>, matrix: types.affine)
+scene.[method]node.set-visible(self: borrow<scene.node>, visible: bool)
+scene.blend.add = 16
+scene.blend.color = 14
+scene.blend.color-burn = 7
+scene.blend.color-dodge = 6
+scene.blend.darken = 4
+scene.blend.difference = 10
+scene.blend.exclusion = 11
+scene.blend.hard-light = 8
+scene.blend.hue = 12
+scene.blend.lighten = 5
+scene.blend.luminosity = 15
+scene.blend.multiply = 1
+scene.blend.normal = 0
+scene.blend.overlay = 3
+scene.blend.saturation = 13
+scene.blend.screen = 2
+scene.blend.soft-light = 9
+scene.kind.animation = 4
+scene.kind.group = 0
+scene.kind.picture = 3
+scene.kind.shape = 1
+scene.kind.text = 2
+scene.mask.add = 4
+scene.mask.alpha = 0
+scene.mask.darken = 9
+scene.mask.difference = 7
+scene.mask.intersect = 6
+scene.mask.inverse-alpha = 1
+scene.mask.inverse-luma = 3
+scene.mask.lighten = 8
+scene.mask.luma = 2
+scene.mask.subtract = 5
+scene.node: resource
+scene.pick(at: types.point) -> option<u32>
+scene.root() -> scene.node
+shape.cap.butt = 0
+shape.cap.round = 1
+shape.cap.square = 2
+shape.clear(n: borrow<scene.node>)
+shape.close(n: borrow<scene.node>)
+shape.cubic-to(n: borrow<scene.node>, control1: types.point, control2: types.point, to: types.point)
+shape.ellipse(n: borrow<scene.node>, center: types.point, radius-x: f32, radius-y: f32)
+shape.fill(n: borrow<scene.node>, color: types.rgba)
+shape.fill-gradient(n: borrow<scene.node>, gradient: borrow<paint.gradient>)
+shape.fill-rule.even-odd = 1
+shape.fill-rule.non-zero = 0
+shape.join.bevel = 2
+shape.join.miter = 0
+shape.join.round = 1
+shape.line-to(n: borrow<scene.node>, to: types.point)
+shape.move-to(n: borrow<scene.node>, to: types.point)
+shape.rect(n: borrow<scene.node>, rect: types.rect, radius: f32)
+shape.set-dash(n: borrow<scene.node>, pattern: list<f32>, offset: f32)
+shape.set-fill-rule(n: borrow<scene.node>, rule: shape.fill-rule)
+shape.set-path(n: borrow<scene.node>, verbs: list<u8>, points: list<f32>)
+shape.set-stroke-first(n: borrow<scene.node>, first: bool)
+shape.set-stroke-style(n: borrow<scene.node>, cap: shape.cap, join: shape.join, miter-limit: f32)
+shape.set-trim(n: borrow<scene.node>, begin: f32, end: f32, together: bool)
+shape.stroke(n: borrow<scene.node>, width: f32, color: types.rgba)
+shape.stroke-gradient(n: borrow<scene.node>, width: f32, gradient: borrow<paint.gradient>)
+slots.find(n: borrow<scene.node>, id: string, kind: slots.kind) -> option<slots.slot-id>
+slots.kind.color = 0
+slots.kind.image = 2
+slots.kind.number = 3
+slots.kind.point = 4
+slots.kind.text = 1
+slots.reset(n: borrow<scene.node>, slot: slots.slot-id)
+slots.set-color(n: borrow<scene.node>, slot: slots.slot-id, value: types.rgba)
+slots.set-image(n: borrow<scene.node>, slot: slots.slot-id, asset: string) -> bool
+slots.set-number(n: borrow<scene.node>, slot: slots.slot-id, value: f32)
+slots.set-point(n: borrow<scene.node>, slot: slots.slot-id, value: types.point)
+slots.set-text(n: borrow<scene.node>, slot: slots.slot-id, value: string)
+slots.slot-id: u32
+system.has(name: string) -> bool
+system.log(message: string)
+system.now() -> system.time
+system.seed() -> u32
+system.time: record { seconds: u32, fraction: f32, utc-offset: s32 }
+text.fill(n: borrow<scene.node>, color: types.rgba)
+text.fill-gradient(n: borrow<scene.node>, gradient: borrow<paint.gradient>)
+text.line-count(n: borrow<scene.node>) -> u32
+text.line-metrics: record { ascent: f32, descent: f32, line-height: f32 }
+text.measure(n: borrow<scene.node>) -> types.size
+text.metrics(n: borrow<scene.node>) -> text.line-metrics
+text.set-align(n: borrow<scene.node>, x: f32, y: f32)
+text.set-box(n: borrow<scene.node>, size: types.size, wrap: text.wrap)
+text.set-font(n: borrow<scene.node>, name: string, size: f32)
+text.set-italic(n: borrow<scene.node>, shear: f32)
+text.set-outline(n: borrow<scene.node>, width: f32, color: types.rgba)
+text.set-spacing(n: borrow<scene.node>, letter: f32, line: f32)
+text.set-text(n: borrow<scene.node>, text: string)
+text.wrap.character = 1
+text.wrap.ellipsis = 4
+text.wrap.none = 0
+text.wrap.smart = 3
+text.wrap.word = 2
+types.affine: record { a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32 }
+types.point: record { x: f32, y: f32 }
+types.rect: record { x: f32, y: f32, width: f32, height: f32 }
+types.rgba: u32
+types.size: record { width: f32, height: f32 }
+work.job(index: u32), which the script exports
+workers.[constructor]worker() -> workers.worker
+workers.[method]worker.poll(self: borrow<workers.worker>) -> option<list<u8>>
+workers.[method]worker.post(self: borrow<workers.worker>, message: list<u8>)
+workers.answer(message: list<u8>)
+workers.worker: resource

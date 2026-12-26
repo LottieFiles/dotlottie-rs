@@ -299,7 +299,7 @@ on ThorVG, with neither.
   with a brace or a quote, or after one that is `ty`, as ThorVG looks for that in the raw file.
 - WAMR refuses a function with more than some 32,000 locals, more than 4,096
   values on the stack, and some code after an `unreachable` that is valid but that
-  no compiler was seen to write.
+  no compiler was seen to write. So the linker refuses more than 10,000 locals, on every engine.
 
 ## ThorVG's own bugs
 
@@ -497,9 +497,23 @@ and in `lava`, it is too little to measure. Scripts without jobs have no check.
   and `rustc` 1.98.1 with 0 and 3, all stripped. Not optimized, `lava` is linked, but computes
   for longer than a frame may take. A script where it is not clear is refused, and
   says which flag it needs. No other compiler was tried.
-- Until this was made, WAMR ran the jobs of some scripts on one thread: it lets no memory grow
-  if the script never asks for its size, so there was no room for stacks. Those in Rust that
-  are measured here ask.
+- The stacks are the last 8 pages of the script's memory, and `memory.size` does not count them.
+  They are there from the start, so an allocator that takes all of its memory for its own keeps
+  clear of them. Before, the first `jobs.run` grew the memory by them, and `memory.size` was
+  larger after it. When the script grows its memory they are at the new end, and the linker has
+  what they were filled with 0, as WebAssembly says of all that a memory grows by.
+- Every script with jobs has 512 KiB more memory for that, whether it runs any or not.
+- What an engine keeps of its calls is not on that stack, and has an end of its own. A function
+  that has 8 `f64` left to add after it calls itself goes so deep in a job, and out of one:
+
+| Engine         | In a job   | Elsewhere      |
+| -------------- | ---------- | -------------- |
+| wasmtime       | 810        | 810            |
+| WAMR           | 1,767      | 7,081          |
+| WebKit 26.6    | 400 to 450 | more than 5,000 |
+
+  So `script.wit` says 250. Chromium and Firefox do 500 in a job, and were not tried for more.
+  Walrus does less: 291 of a function that has nothing left to do after it.
 
 ### Beside Rive
 

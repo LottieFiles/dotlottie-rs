@@ -19,7 +19,7 @@ use wasm_bindgen::prelude::*;
 use crate::scene::Refused;
 use crate::script::{
     host::{Answer, Host, Memory, Taken, OUTSIDE},
-    link::{Script, Sharing, FLUSH, FUEL, MEMORY, PLACE, REFUEL},
+    link::{stacks, Script, Sharing, FLUSH, FUEL, MEMORY, PLACE, REFUEL},
     mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE, TAPE_END, TAPE_LEN},
     ScriptError,
 };
@@ -227,8 +227,7 @@ struct Shared {
 impl Shared {
     fn run_jobs(&mut self, count: u32) -> Result<(), Refused> {
         let lanes = self.lanes.as_mut().ok_or("jobs, and has none")?;
-        lanes.place()?;
-        self.bytes.refresh();
+        lanes.place(stacks(self.bytes.all.length() as usize));
         let words = &self.bytes.words;
         // See `close` in `host.rs`.
         let ids = words.get_index(IDS_LEN / 4);

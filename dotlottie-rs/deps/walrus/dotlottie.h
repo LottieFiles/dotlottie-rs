@@ -40,7 +40,6 @@ bool dotlottie_walrus_call(dotlottie_walrus_function* function, uint32_t* args, 
                            char* why, size_t room);
 
 uint8_t* dotlottie_walrus_memory(const dotlottie_walrus_instance* instance, size_t* len);
-bool dotlottie_walrus_grow(dotlottie_walrus_instance* instance, uint32_t pages);
 // Has `to` use the memory that `from` has now, and never one of its own again.
 void dotlottie_walrus_lend(dotlottie_walrus_instance* to, const dotlottie_walrus_instance* from);
 

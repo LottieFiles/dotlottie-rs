@@ -1,7 +1,7 @@
 //! What a script's calls do: reads its tape and has the scene do it.
 
-use super::contract::{Call, FAR};
-use super::inputs::{InputValue, Inputs, Kind as Of};
+use super::contract::{self, Call, FAR, MISSING, STOP};
+use super::inputs::{InputValue, Inputs, Kind as Of, OTHER_KIND};
 #[cfg(not(target_arch = "wasm32"))]
 use super::mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE_END, TAPE_LEN};
 use super::mailbox::{MAX_ANSWER, MAX_IDS};
@@ -10,11 +10,10 @@ use super::workers::Workers;
 use crate::scene::{finite, Along, Effect, Kind, Refused, Scene, TOO_MANY};
 use crate::sound::Sounds;
 
-#[cfg_attr(script_jsc, allow(dead_code))]
-pub(crate) const NO_STACKS: Refused = "jobs, for whose stacks there is no memory";
 pub(crate) const OUTSIDE: Refused = "an address outside the script's memory";
 const NO_INPUTS: Refused = "an input, and has none";
 const CUT: Refused = "a tape that ends early";
+const NOT_THERE: Refused = "a call of what this player does not have";
 /// The most bytes of a name, of a call that costs the script the same for any.
 const MAX_NAME: u32 = 1024;
 const MAX_JOBS: u32 = u16::MAX as u32;
@@ -74,6 +73,8 @@ pub(crate) struct Host {
     pub(crate) workers: Workers,
     log: Log,
     seed: u32,
+    /// Which function the script was stopped for, of those that this player does not have.
+    pub(crate) missed: Option<u32>,
     /// The ids in the mailbox, in its order, and after how many of them are
     /// left: the tape says which were taken.
     ids: Vec<u32>,
@@ -165,6 +166,7 @@ impl Host {
             workers: Workers::default(),
             log,
             seed,
+            missed: None,
             ids: Vec::new(),
             scratch: Default::default(),
             #[cfg(feature = "script-bench")]
@@ -183,7 +185,7 @@ impl Host {
         while !tape.is_empty() {
             let [index] = take(&mut tape)?;
             let Some(call) = Call::of(index) else {
-                return far(index, tape).map(Some);
+                return self.read_far(index, tape).map(Some);
             };
             match call {
                 Call::NodeSetPosition => {
@@ -459,7 +461,7 @@ impl Host {
                 }
                 Call::TextSetFont => {
                     let [id, len, size] = take(&mut tape)?;
-                    let name = take_bytes(&mut tape, len)?;
+                    let name = take_bytes(&mut tape, named(len)?)?;
                     self.scene.set_font(id, name, f32::from_bits(size))?;
                 }
                 Call::TextFill => {
@@ -652,6 +654,7 @@ impl Host {
                 | Call::SystemLog
                 | Call::SystemNow
                 | Call::SystemSeed
+                | Call::SystemHas
                 | Call::TextMetrics
                 | Call::AnimationMarker
                 | Call::SlotsFind
@@ -660,6 +663,29 @@ impl Host {
         }
 
         Ok(None)
+    }
+
+    /// Reads a call that is not to be done from the tape: the rest of it. Marked so as to
+    /// be kept out of the loop that does the others.
+    #[cold]
+    fn read_far(&mut self, index: u32, rest: &[u8]) -> Result<Far, Refused> {
+        let mut args = [0; 8];
+        if rest.len() > size_of_val(&args) {
+            return Err("a call after one that was to be done at once");
+        }
+        for (arg, word) in args.iter_mut().zip(rest.as_chunks().0) {
+            *arg = u32::from_le_bytes(*word);
+        }
+        if index == STOP {
+            self.missed = args[0].checked_sub(MISSING);
+            return Err(self.missed.map_or(OTHER_KIND, |_| NOT_THERE));
+        }
+        let call = index.checked_sub(FAR).and_then(Call::of);
+
+        Ok(Far {
+            call: call.ok_or("a call there is not")?,
+            args,
+        })
     }
 
     /// The bytes that go where the script made room for them.
@@ -846,6 +872,10 @@ impl Host {
                 answer.words = Some([now.seconds, fraction, offset, 0, 0]);
             }
             Call::SystemSeed => answer.number = self.seed,
+            Call::SystemHas => {
+                let name = memory.read(a, named(b)?, first).ok_or(OUTSIDE)?;
+                answer.number = contract::has(name).into();
+            }
             Call::AnimationFrame => answer.number = self.scene.frame(a)?.to_bits(),
             Call::AnimationIsComplete => answer.number = self.scene.is_complete(a)?.into(),
             _ => return Err("a call that is for the tape"),
@@ -875,23 +905,6 @@ impl Host {
 
         Ok(Some(&self.ids))
     }
-}
-
-/// Reads a call that is not to be done from the tape: the rest of it. Marked so as to
-/// be kept out of the loop that does the others.
-#[cold]
-fn far(index: u32, rest: &[u8]) -> Result<Far, Refused> {
-    let call = index.checked_sub(FAR).and_then(Call::of);
-    let call = call.ok_or("a call there is not")?;
-    let mut args = [0; 8];
-    if rest.len() > size_of_val(&args) {
-        return Err("a call after one that was to be done at once");
-    }
-    for (arg, word) in args.iter_mut().zip(rest.as_chunks().0) {
-        *arg = u32::from_le_bytes(*word);
-    }
-
-    Ok(Far { call, args })
 }
 
 /// Has every call end in a flush, which a job may not do: the tape is full and there

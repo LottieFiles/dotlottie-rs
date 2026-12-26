@@ -81,7 +81,7 @@ use raw::dotlottie::script::{animation, effects, picture, scene, shape, slots, t
 pub use animation::{Frames, Info};
 pub use picture::Filter;
 pub use raw::dotlottie::script::paint::{Gradient, GradientStop, Spread};
-pub use raw::dotlottie::script::system::{log, now, seed, Time};
+pub use raw::dotlottie::script::system::{has, log, now, seed, Time};
 pub use raw::dotlottie::script::types::{Affine, Point, Rect, Rgba, Size};
 pub use scene::{Blend, Kind, Mask};
 pub use shape::{Cap, FillRule, Join};

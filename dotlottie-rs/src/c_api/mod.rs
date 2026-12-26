@@ -4361,7 +4361,8 @@ mod script_tests {
         }
     }
 
-    /// Has what it was given in `text` and `numbers` in `out`, and says so with `done`.
+    /// Has what it was given in `text` in `out`, and says so with `done`. It goes by what it
+    /// knows them by, and does not look them up.
     const ECHO: &str = r#"(module
         (import "dotlottie:script/inputs@0.1.0" "text" (func $text (param i32 i32)))
         (import "dotlottie:script/inputs@0.1.0" "set-text" (func $set (param i32 i32 i32)))
@@ -4370,9 +4371,9 @@ mod script_tests {
         (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32) (i32.const 1024))
         (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32))
         (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32)
-            (call $text (i32.const 0) (i32.const 0))
-            (call $set (i32.const 1) (i32.load (i32.const 0)) (i32.load (i32.const 4)))
-            (call $fire (i32.const 2))))"#;
+            (call $text (i32.const 0x500) (i32.const 0))
+            (call $set (i32.const 0x501) (i32.load (i32.const 0)) (i32.load (i32.const 4)))
+            (call $fire (i32.const 0x602))))"#;
 
     #[cfg(feature = "dotlottie")]
     #[test]

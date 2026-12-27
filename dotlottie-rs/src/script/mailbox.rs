@@ -1,0 +1,21 @@
+pub(crate) const SIZE: u32 = PAGES << 16;
+pub(crate) const PAGES: u32 = 4;
+
+pub(crate) const TAPE_END: u32 = 0;
+pub(crate) const IDS_LEN: u32 = 4;
+pub(crate) const ANSWER: u32 = 8;
+pub(crate) const MAX_ANSWER: usize = 5;
+pub(crate) const DEVICE: u32 = 32;
+pub(crate) const VIEWPORT: u32 = DEVICE + 4;
+pub(crate) const CANVAS_SIZE: u32 = VIEWPORT + 16;
+pub(crate) const EVENTS: u32 = DEVICE + EVENT_LEN;
+pub(crate) const EVENT_LEN: u32 = 1 << EVENT_SHIFT;
+pub(crate) const EVENT_SHIFT: u32 = 5;
+pub(crate) const MAX_EVENTS: u32 = (IDS - EVENTS) / EVENT_LEN;
+pub(crate) const IDS: u32 = 0x2000;
+pub(crate) const MAX_IDS: u32 = 2048;
+pub(crate) const TABLE: u32 = IDS + 4 * MAX_IDS;
+pub(crate) const MAX_INPUTS: u32 = 256;
+pub(crate) const INPUT_LEN: u32 = 8;
+pub(crate) const TAPE: u32 = TABLE + INPUT_LEN * MAX_INPUTS;
+pub(crate) const TAPE_LEN: u32 = SIZE - TAPE;

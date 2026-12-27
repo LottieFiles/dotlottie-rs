@@ -1,6 +1,6 @@
 [package]
 name = "dotlottie-rs"
-version = "0.1.63"
+version = "0.2.0-next.0"
 edition = "2021"
 rust-version = "1.89"
 description = "A high-performance Lottie and dotLottie player built with Rust"
@@ -16,9 +16,26 @@ include = [
     "/build.rs",
     "/cbindgen.toml",
     "/src/**",
+    "/wit/script.wit",
     "/deps/thorvg/LICENSE",
     "/deps/thorvg/inc/**",
     "/deps/thorvg/src/**",
+    "/deps/wamr/LICENSE",
+    "/deps/wamr/core/*.h",
+    "/deps/wamr/core/iwasm/aot/aot_runtime.h",
+    "/deps/wamr/core/iwasm/common/*.[ch]",
+    "/deps/wamr/core/iwasm/common/arch/invokeNative_{aarch64,em64}_simd.s",
+    "/deps/wamr/core/iwasm/compilation/aot.h",
+    "/deps/wamr/core/iwasm/include/*.h",
+    "/deps/wamr/core/iwasm/interpreter/*.[ch]",
+    "/deps/wamr/core/shared/mem-alloc/**/*.[ch]",
+    "/deps/wamr/core/shared/platform/{android,darwin,include}/*.[ch]",
+    "/deps/wamr/core/shared/platform/common/memory/*.[ch]",
+    "/deps/wamr/core/shared/platform/common/posix/*.[ch]",
+    "/deps/wamr/core/shared/utils/*.[ch]",
+    "/deps/simde/COPYING",
+    "/deps/simde/*.h",
+    "/deps/simde/wasm/simd128.h",
 ]
 
 [package.metadata.docs.rs]
@@ -47,6 +64,7 @@ tvg-threads = []
 tvg-simd = []
 tracking_allocator = []
 dotlottie = ["dep:miniz_oxide"]
+scripting = ["tvg", "dep:wasmtime", "dep:libc"]
 state-machines = ["dotlottie"]
 theming = ["dotlottie"]
 wasm-bindgen-api = ["dep:console_error_panic_hook"]
@@ -70,6 +88,10 @@ ndk-context = { version = "0.1", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rodio = { version = "0.23", optional = true, default-features = false, features = ["playback", "mp3"] }
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(all(not(script_wamr), any(target_os = "macos", target_os = "linux", target_os = "windows")))'.dependencies]
+wasmtime = { version = "50.0.4", optional = true, default-features = false, features = ["cranelift", "runtime", "std"] }
 
 [target.wasm32-unknown-unknown.dependencies]
 wasm-bindgen = "0.2.130"
@@ -104,6 +126,10 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 dotlottie-rs = { path = ".", features = ["dev"] }
+wat = "1"
+wit-parser = "0.264"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dev-dependencies]
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 winit = "0.30"
 glutin = "0.32"
@@ -129,3 +155,9 @@ required-features = ["state-machines"]
 [[bench]]
 name = "benchmarks"
 harness = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(script_wamr)"] }
+
+[profile.release]
+opt-level = 3

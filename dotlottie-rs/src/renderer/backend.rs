@@ -211,7 +211,13 @@ pub trait WgpuTarget {
 pub enum Drawable<'d, R: Renderer> {
     Shape(&'d R::Shape),
     Animation(&'d R::Animation),
+    #[cfg(feature = "scripting")]
+    Overlay(Overlay),
 }
+
+#[cfg(feature = "scripting")]
+#[derive(Clone, Copy, Debug)]
+pub struct Overlay(pub(crate) *mut std::ffi::c_void);
 
 pub trait Shape: Default {
     type Error: error::Error;
@@ -368,6 +374,9 @@ pub trait Renderer: Sized + 'static {
     fn clear(&self) -> Result<(), Self::Error>;
 
     fn push(&mut self, drawable: Drawable<Self>) -> Result<(), Self::Error>;
+
+    #[cfg(feature = "scripting")]
+    fn remove(&mut self, overlay: Overlay) -> Result<(), Self::Error>;
 
     /// Insert `drawable` immediately before `at` in the scene.
     fn insert(&mut self, drawable: Drawable<Self>, at: Drawable<Self>) -> Result<(), Self::Error>;

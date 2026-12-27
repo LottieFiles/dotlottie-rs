@@ -1,6 +1,6 @@
 BINDINGS_DIR ?= dotlottie-rs/build
 
-.PHONY: all help list-platforms setup clean test clippy fmt native native-opengl native-webgpu native-clean
+.PHONY: all help list-platforms setup clean test test-script clippy fmt native native-opengl native-webgpu native-clean
 
 # Must come before the includes so that it is the default target.
 all: help
@@ -122,6 +122,10 @@ clean: native-clean
 
 test:
 	cargo test --manifest-path dotlottie-rs/Cargo.toml -- --test-threads=1
+
+test-script:
+	cargo test --manifest-path dotlottie-rs/Cargo.toml --features scripting --lib script:: -- --test-threads=1
+	RUSTFLAGS="--cfg script_wamr" cargo test --manifest-path dotlottie-rs/Cargo.toml --target-dir dotlottie-rs/target/wamr --features scripting --lib script:: -- --test-threads=1
 
 clippy:
 	cargo clippy --manifest-path dotlottie-rs/Cargo.toml --all-targets -- -D clippy::print_stdout

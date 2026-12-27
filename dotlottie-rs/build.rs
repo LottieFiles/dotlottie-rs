@@ -730,10 +730,245 @@ namespace tvg
     }
 }
 
+mod wamr {
+    use std::env;
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    const COMMON: &[&str] = &[
+        "iwasm/common/wasm_c_api.c",
+        "iwasm/common/wasm_exec_env.c",
+        "iwasm/common/wasm_loader_common.c",
+        "iwasm/common/wasm_memory.c",
+        "iwasm/common/wasm_native.c",
+        "iwasm/common/wasm_runtime_common.c",
+        "iwasm/interpreter/wasm_runtime.c",
+        "shared/mem-alloc/ems/ems_alloc.c",
+        "shared/mem-alloc/ems/ems_hmu.c",
+        "shared/mem-alloc/ems/ems_kfc.c",
+        "shared/mem-alloc/mem_alloc.c",
+        "shared/platform/common/memory/mremap.c",
+        "shared/platform/common/posix/posix_blocking_op.c",
+        "shared/platform/common/posix/posix_memmap.c",
+        "shared/platform/common/posix/posix_thread.c",
+        "shared/platform/common/posix/posix_time.c",
+        "shared/utils/bh_assert.c",
+        "shared/utils/bh_bitmap.c",
+        "shared/utils/bh_common.c",
+        "shared/utils/bh_hashmap.c",
+        "shared/utils/bh_leb128.c",
+        "shared/utils/bh_list.c",
+        "shared/utils/bh_log.c",
+        "shared/utils/bh_vector.c",
+        "shared/utils/runtime_timer.c",
+    ];
+    const INCLUDES: &[&str] = &[
+        "",
+        "iwasm/common",
+        "iwasm/include",
+        "iwasm/interpreter",
+        "shared/include",
+        "shared/mem-alloc",
+        "shared/platform/include",
+        "shared/utils",
+    ];
+    const OURS: &str = "src/script/runtime/wamr";
+    const CONFIG: &[(&str, &str)] = &[
+        ("WASM_ENABLE_INTERP", "1"),
+        ("WASM_ENABLE_FAST_INTERP", "1"),
+        ("WASM_ENABLE_LABELS_AS_VALUES", "1"),
+        ("WASM_ENABLE_BULK_MEMORY", "1"),
+        ("WASM_ENABLE_REF_TYPES", "1"),
+        ("WASM_TABLE_MAX_SIZE", "65536"),
+        ("WASM_ENABLE_SIMD", "1"),
+        ("WASM_ENABLE_SIMDE", "1"),
+        ("WASM_ENABLE_SHARED_MEMORY", "0"),
+        ("WASM_ENABLE_SHRUNK_MEMORY", "0"),
+        ("WASM_ENABLE_LOG", "0"),
+        ("WASM_DISABLE_HW_BOUND_CHECK", "1"),
+        ("WASM_DISABLE_STACK_HW_BOUND_CHECK", "1"),
+        ("WASM_STACK_GUARD_SIZE", "65536"),
+        ("BH_MALLOC", "wasm_runtime_malloc"),
+        ("BH_FREE", "wasm_runtime_free"),
+        ("NDEBUG", "1"),
+        ("WASM_RUNTIME_API_EXTERN", ""),
+    ];
+
+    pub fn is_used() -> bool {
+        let is = |name: &str, value: &str| env::var(name).is_ok_and(|is| is == value);
+
+        cfg!(feature = "scripting")
+            && !is("CARGO_CFG_TARGET_ARCH", "wasm32")
+            && (env::var("CARGO_CFG_SCRIPT_WAMR").is_ok()
+                || is("CARGO_CFG_TARGET_OS", "android")
+                || is("CARGO_CFG_TARGET_VENDOR", "apple") && !is("CARGO_CFG_TARGET_OS", "macos"))
+    }
+
+    pub fn build() -> io::Result<()> {
+        if !is_used() {
+            return Ok(());
+        }
+        let var = |name: &str| env::var(name).unwrap_or_default();
+        let core = Path::new("deps/wamr/core");
+        if !core.exists() || !Path::new("deps/simde/wasm").exists() {
+            panic!("deps/wamr or deps/simde is empty: run `git submodule update --init`");
+        }
+        for path in [core, Path::new("deps/simde/wasm"), Path::new(OURS)] {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+
+        let arch = var("CARGO_CFG_TARGET_ARCH");
+        let (target, call) = match (&*arch, &*var("CARGO_CFG_TARGET_POINTER_WIDTH")) {
+            ("aarch64", "64") => ("AARCH64", "aarch64"),
+            ("x86_64", "64") => ("X86_64", "em64"),
+            _ => panic!(
+                "the `scripting` feature has no engine for {}",
+                var("TARGET")
+            ),
+        };
+        let platform = match &*var("CARGO_CFG_TARGET_OS") {
+            "android" => "android",
+            "linux" => "linux",
+            _ if var("CARGO_CFG_TARGET_VENDOR") == "apple" => "darwin",
+            _ => panic!(
+                "the `scripting` feature has no engine for {}",
+                var("TARGET")
+            ),
+        };
+
+        let out = PathBuf::from(var("OUT_DIR"));
+        let mut build = cc::Build::new();
+        build
+            .files(COMMON.iter().map(|file| core.join(file)))
+            .files(patched(&out)?)
+            .file(Path::new(OURS).join("dotlottie.c"))
+            .file(core.join(format!("iwasm/common/arch/invokeNative_{call}_simd.s")))
+            .file(core.join(format!("shared/platform/{platform}/platform_init.c")))
+            .include(core.join(format!("shared/platform/{platform}")))
+            .includes(INCLUDES.iter().map(|folder| core.join(folder)))
+            .includes([OURS, "deps"])
+            .opt_level(3)
+            .warnings(false)
+            .flag_if_supported("-w")
+            .flag_if_supported("-ffp-contract=off")
+            .flag_if_supported("-fno-lto")
+            .flag_if_supported("-fvisibility=hidden")
+            .define(&format!("BH_PLATFORM_{}", platform.to_uppercase()), None)
+            .define(&format!("BUILD_TARGET_{target}"), None)
+            .define("BUILD_TARGET", &*format!("\"{target}\""));
+        for (name, value) in CONFIG {
+            build.define(name, *value);
+        }
+        if env::var("CARGO_CFG_SCRIPT_WAMR").is_ok() {
+            build.define("DOTLOTTIE_COUNTS", "1");
+        }
+        build.compile("dotlottie_wamr");
+
+        bindgen::Builder::default()
+            .header(
+                core.join("iwasm/include/wasm_export.h")
+                    .display()
+                    .to_string(),
+            )
+            .allowlist_function("wasm_(memory|runtime)_.*")
+            .generate()
+            .map_err(io::Error::other)?
+            .write_to_file(out.join("wamr.rs"))
+    }
+
+    fn patched(out: &Path) -> io::Result<Vec<PathBuf>> {
+        let patch = fs::read_to_string(Path::new(OURS).join("dotlottie.patch"))?;
+        let mut files = Vec::new();
+        for of_file in patch.split("diff --git ").skip(1) {
+            let (_, of_file) = of_file.split_once("\n+++ b/").unwrap();
+            let (name, hunks) = of_file.split_once('\n').unwrap();
+            let text = fs::read_to_string(Path::new("deps/wamr").join(name))?;
+            let file = out.join(Path::new(name).file_name().unwrap());
+            let mut changed = apply(&text, hunks).unwrap_or_else(|line| {
+                panic!("dotlottie.patch does not fit line {line} of {name}")
+            });
+            if name.ends_with("wasm_interp_fast.c") {
+                let table;
+                (changed, table) = label_vectors(&changed);
+                fs::write(out.join("dotlottie_simd.h"), table)?;
+            }
+            fs::write(&file, changed)?;
+            files.push(file);
+        }
+        Ok(files)
+    }
+
+    fn label_vectors(interpreter: &str) -> (String, String) {
+        let (mut labelled, mut table) = (String::new(), String::new());
+        for line in interpreter.lines() {
+            labelled.push_str(line);
+            if let Some(name) = line.trim().strip_prefix("case SIMD_") {
+                let name = name.strip_suffix(':').expect("one instruction a line");
+                labelled.push_str(&format!(" DL_SIMD_{name}:"));
+                table.push_str(&format!(
+                    "dotlottie_simd_labels[SIMD_{name}] = &&DL_SIMD_{name};\n"
+                ));
+            }
+            labelled.push('\n');
+        }
+        (labelled, table)
+    }
+
+    fn apply(text: &str, hunks: &str) -> Result<String, usize> {
+        let mut old = text.lines().zip(1..).peekable();
+        let mut new = String::with_capacity(text.len() + hunks.len());
+        let mut add = |line: &str| {
+            new.push_str(line);
+            new.push('\n');
+        };
+        for hunk in hunks.lines() {
+            let (kind, line) = hunk.split_at(hunk.len().min(1));
+            match kind {
+                "@" => {
+                    let (first, _) = hunk[4..].split_once(',').unwrap();
+                    let first: usize = first.parse().unwrap();
+                    while let Some((line, _)) = old.next_if(|&(_, nth)| nth < first) {
+                        add(line);
+                    }
+                }
+                "+" => add(line),
+                " " | "-" => match old.next() {
+                    Some((is, _)) if is == line => {
+                        if kind == " " {
+                            add(line);
+                        }
+                    }
+                    other => return Err(other.map_or(0, |(_, nth)| nth)),
+                },
+                _ => {}
+            }
+        }
+        old.for_each(|(line, _)| add(line));
+        Ok(new)
+    }
+}
+
+fn refuse_scripts_without_an_engine() {
+    let var = |name: &str| std::env::var(name).unwrap_or_default();
+    let has_wasmtime = matches!(&*var("CARGO_CFG_TARGET_OS"), "macos" | "linux" | "windows");
+    let is_wide = var("CARGO_CFG_TARGET_POINTER_WIDTH") == "64";
+    let has_engine = is_wide && (has_wasmtime || wamr::is_used());
+
+    if cfg!(feature = "scripting") && var("CARGO_CFG_TARGET_ARCH") != "wasm32" && !has_engine {
+        panic!(
+            "the `scripting` feature has no engine for {}",
+            var("TARGET")
+        );
+    }
+}
+
 fn main() -> std::io::Result<()> {
+    refuse_scripts_without_an_engine();
     if cfg!(feature = "tvg") {
         thorvg::build()?;
     }
+    wamr::build()?;
 
     Ok(())
 }

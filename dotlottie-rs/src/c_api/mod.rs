@@ -147,6 +147,41 @@ unsafe fn write_c_string(
     DotLottieResult::Success
 }
 
+const fn version_number(digits: &str) -> u32 {
+    match u32::from_str_radix(digits, 10) {
+        Ok(number) => number,
+        Err(_) => panic!("the crate version is not numeric"),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn dotlottie_version(
+    major: *mut u32,
+    minor: *mut u32,
+    patch: *mut u32,
+    version: *mut *const c_char,
+) -> DotLottieResult {
+    const MAJOR: u32 = version_number(env!("CARGO_PKG_VERSION_MAJOR"));
+    const MINOR: u32 = version_number(env!("CARGO_PKG_VERSION_MINOR"));
+    const PATCH: u32 = version_number(env!("CARGO_PKG_VERSION_PATCH"));
+    const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "\0");
+
+    if !major.is_null() {
+        *major = MAJOR;
+    }
+    if !minor.is_null() {
+        *minor = MINOR;
+    }
+    if !patch.is_null() {
+        *patch = PATCH;
+    }
+    if !version.is_null() {
+        *version = VERSION.as_ptr().cast();
+    }
+
+    DotLottieResult::Success
+}
+
 /// Set how many worker threads the rendering engine uses. The engine is shared
 /// by every player in the process, so call this before creating the first one.
 /// `0`, the default, renders on the calling thread.
@@ -2828,6 +2863,34 @@ pub unsafe extern "C" fn dotlottie_init_android(
     ctx: *mut std::ffi::c_void,
 ) {
     ndk_context::initialize_android_context(vm, ctx);
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+    use std::ptr::null_mut;
+
+    #[test]
+    fn c_version_matches_the_crate() {
+        let (mut major, mut minor, mut patch) = (u32::MAX, u32::MAX, u32::MAX);
+        let mut version: *const c_char = std::ptr::null();
+        unsafe {
+            assert_eq!(
+                dotlottie_version(&mut major, &mut minor, &mut patch, null_mut()),
+                DotLottieResult::Success
+            );
+            assert_eq!(
+                dotlottie_version(null_mut(), null_mut(), null_mut(), &mut version),
+                DotLottieResult::Success
+            );
+            let version = CStr::from_ptr(version).to_str().unwrap();
+            assert_eq!(version, env!("CARGO_PKG_VERSION"));
+            assert_eq!(
+                version.split(['-', '+']).next().unwrap(),
+                format!("{major}.{minor}.{patch}")
+            );
+        }
+    }
 }
 
 #[cfg(test)]

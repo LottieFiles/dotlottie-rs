@@ -9,7 +9,11 @@ mod fallback_font;
 
 #[cfg(feature = "tvg")]
 mod thorvg;
+#[cfg(feature = "experimental-scripting")]
+pub(crate) use thorvg::{tvg, AssetHook};
 
+#[cfg(feature = "experimental-scripting")]
+pub use backend::Overlay;
 pub(crate) use backend::Point;
 pub use backend::{
     Animation, AssetResolver, ColorSpace, Drawable, GlContext, GlDisplay, GlSurface, Marker,
@@ -112,6 +116,9 @@ pub trait LottieRenderer {
         target_type: WgpuTargetType,
     ) -> Result<(), Error>;
 
+    #[cfg(feature = "experimental-scripting")]
+    fn unload(&mut self) -> Result<(), Error>;
+
     fn load_data(&mut self, data: &str, asset_resolver: Option<AssetResolver>)
         -> Result<(), Error>;
 
@@ -190,6 +197,14 @@ pub trait LottieRenderer {
 
     fn updated(&self) -> bool;
 
+    /// # Safety
+    /// The paint must stay alive until it is replaced.
+    #[cfg(feature = "experimental-scripting")]
+    unsafe fn set_overlay(&mut self, overlay: Option<Overlay>) -> Result<(), Error>;
+
+    #[cfg(feature = "experimental-scripting")]
+    fn invalidate(&mut self);
+
     fn tween_to(&mut self, to: f32) -> Result<(), Error>;
 
     fn tween_go(&mut self, progress: f32) -> Result<(), Error>;
@@ -233,6 +248,8 @@ impl dyn LottieRenderer {
             slot_json_buffer: Vec::with_capacity(512),
             slot_values: BTreeMap::new(),
             default_slots: BTreeMap::new(),
+            #[cfg(feature = "experimental-scripting")]
+            overlay: None,
         })
     }
 }
@@ -260,6 +277,8 @@ struct LottieRendererImpl<R: Renderer> {
     /// Maps slot_id -> SlotType for value retrieval (get operations)
     slot_values: BTreeMap<String, SlotType>,
     default_slots: BTreeMap<String, SlotType>,
+    #[cfg(feature = "experimental-scripting")]
+    overlay: Option<Overlay>,
 }
 
 impl<R: Renderer> LottieRendererImpl<R> {
@@ -268,6 +287,8 @@ impl<R: Renderer> LottieRendererImpl<R> {
             self.renderer.clear().map_err(into_lottie::<R>)?;
             self.animation = None;
             self.background_shape = None;
+            #[cfg(feature = "experimental-scripting")]
+            self.push_overlay()?;
         }
         self.current_frame = 0.0;
         self.updated = false;
@@ -295,7 +316,10 @@ impl<R: Renderer> LottieRendererImpl<R> {
                 .map_err(into_lottie::<R>)?;
         }
 
-        if self.animation.is_some() || self.background_shape.is_some() {
+        let is_drawn = self.animation.is_some() || self.background_shape.is_some();
+        #[cfg(feature = "experimental-scripting")]
+        let is_drawn = is_drawn || self.overlay.is_some();
+        if is_drawn {
             self.updated = true;
         }
 
@@ -366,6 +390,23 @@ impl<R: Renderer> LottieRendererImpl<R> {
         Ok(background_shape)
     }
 
+    fn insert_background(&mut self) -> Result<(), Error> {
+        let lowest = self.animation.as_ref().map(Drawable::Animation);
+        #[cfg(feature = "experimental-scripting")]
+        let lowest = lowest.or(self.overlay.map(Drawable::Overlay));
+        let Some(lowest) = lowest.filter(|_| !self.background.is_transparent()) else {
+            return Ok(());
+        };
+        let background_shape = self.create_background_shape()?;
+        self.renderer
+            .insert(Drawable::Shape(&background_shape), lowest)
+            .map_err(into_lottie::<R>)?;
+        self.background_shape = Some(background_shape);
+        self.updated = true;
+
+        Ok(())
+    }
+
     fn setup_drawables(
         &mut self,
         background_shape: Option<&R::Shape>,
@@ -381,7 +422,24 @@ impl<R: Renderer> LottieRendererImpl<R> {
             .push(Drawable::Animation(animation))
             .map_err(into_lottie::<R>)?;
 
+        #[cfg(feature = "experimental-scripting")]
+        if let Some(overlay) = self.overlay {
+            self.renderer.remove(overlay).map_err(into_lottie::<R>)?;
+            self.push_overlay()?;
+        }
+
         Ok(())
+    }
+
+    #[cfg(feature = "experimental-scripting")]
+    fn push_overlay(&mut self) -> Result<(), Error> {
+        match self.overlay {
+            Some(overlay) => self
+                .renderer
+                .push(Drawable::Overlay(overlay))
+                .map_err(into_lottie::<R>),
+            None => Ok(()),
+        }
     }
 
     #[inline]
@@ -405,6 +463,10 @@ impl<R: Renderer> LottieRendererImpl<R> {
     /// Called once per render() — reduces 3N FFI calls to 3 constant.
     fn flush_slots(&mut self) -> Result<(), Error> {
         if !self.slots_dirty {
+            return Ok(());
+        }
+        #[cfg(feature = "experimental-scripting")]
+        if self.animation.is_none() {
             return Ok(());
         }
 
@@ -540,6 +602,17 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
         Ok(())
     }
 
+    #[cfg(feature = "experimental-scripting")]
+    fn unload(&mut self) -> Result<(), Error> {
+        self.clear()?;
+        self.picture_width = 0.0;
+        self.picture_height = 0.0;
+        self.insert_background()?;
+        self.updated = true;
+
+        Ok(())
+    }
+
     fn load_data(
         &mut self,
         data: &str,
@@ -660,19 +733,9 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
         if let Some(bg) = self.background_shape.as_mut() {
             bg.fill(color).map_err(into_lottie::<R>)?;
             self.updated = true;
-        } else if !color.is_transparent() && self.animation.is_some() {
+        } else {
             // Background shape was skipped at load (was transparent). Now need it.
-            // Insert before the animation to maintain correct z-order.
-            let background_shape = self.create_background_shape()?;
-            let animation = self.animation.as_ref().ok_or(Error::AnimationNotLoaded)?;
-            self.renderer
-                .insert(
-                    Drawable::Shape(&background_shape),
-                    Drawable::Animation(animation),
-                )
-                .map_err(into_lottie::<R>)?;
-            self.background_shape = Some(background_shape);
-            self.updated = true;
+            self.insert_background()?;
         }
 
         Ok(())
@@ -836,6 +899,32 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
             .map_err(into_lottie::<R>)
     }
 
+    #[cfg(feature = "experimental-scripting")]
+    unsafe fn set_overlay(&mut self, overlay: Option<Overlay>) -> Result<(), Error> {
+        if let Some(before) = self.overlay.take() {
+            self.renderer.remove(before).map_err(into_lottie::<R>)?;
+        }
+        self.overlay = overlay;
+        let mut drawn = self.push_overlay();
+        if drawn.is_ok() && self.background_shape.is_none() {
+            drawn = self.insert_background();
+        }
+        if let Err(error) = drawn {
+            if let Some(overlay) = self.overlay.take() {
+                let _ = self.renderer.remove(overlay);
+            }
+            return Err(error);
+        }
+        self.updated = true;
+
+        Ok(())
+    }
+
+    #[cfg(feature = "experimental-scripting")]
+    fn invalidate(&mut self) {
+        self.updated = true;
+    }
+
     fn updated(&self) -> bool {
         self.updated || (self.slots_dirty && self.animation.is_some())
     }
@@ -916,7 +1005,7 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
     }
 }
 
-fn multiply_matrices(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
+pub(crate) fn multiply_matrices(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
     [
         a[0] * b[0] + a[1] * b[3] + a[2] * b[6], // e11
         a[0] * b[1] + a[1] * b[4] + a[2] * b[7], // e12

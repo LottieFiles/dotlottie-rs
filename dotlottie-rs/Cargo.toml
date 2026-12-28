@@ -16,6 +16,7 @@ include = [
     "/build.rs",
     "/cbindgen.toml",
     "/src/**",
+    "/wit/script.wit",
     "/deps/thorvg/LICENSE",
     "/deps/thorvg/inc/**",
     "/deps/thorvg/src/**",
@@ -49,6 +50,7 @@ tracking_allocator = []
 dotlottie = ["dep:miniz_oxide"]
 state-machines = ["dotlottie"]
 theming = ["dotlottie"]
+experimental-scripting = ["tvg", "dotlottie", "dep:wasmtime", "dep:libc", "web-sys/GpuError", "web-sys/GpuErrorFilter"]
 wasm-bindgen-api = ["dep:console_error_panic_hook"]
 webgl = ["wasm-bindgen-api", "web-sys/WebGl2RenderingContext", "web-sys/WebGlBuffer", "web-sys/WebGlFramebuffer", "web-sys/WebGlProgram", "web-sys/WebGlRenderbuffer", "web-sys/WebGlShader", "web-sys/WebGlTexture", "web-sys/WebGlUniformLocation", "web-sys/WebGlVertexArrayObject"]
 webgpu = ["wasm-bindgen-api", "web-sys/GpuAdapter", "web-sys/GpuAddressMode", "web-sys/GpuBindGroup", "web-sys/GpuBindGroupDescriptor", "web-sys/GpuBindGroupEntry", "web-sys/GpuBindGroupLayout", "web-sys/GpuBindGroupLayoutDescriptor", "web-sys/GpuBindGroupLayoutEntry", "web-sys/GpuBlendComponent", "web-sys/GpuBlendFactor", "web-sys/GpuBlendOperation", "web-sys/GpuBlendState", "web-sys/GpuBuffer", "web-sys/GpuBufferBinding", "web-sys/GpuBufferBindingLayout", "web-sys/GpuBufferBindingType", "web-sys/GpuBufferDescriptor", "web-sys/GpuCanvasAlphaMode", "web-sys/GpuCanvasContext", "web-sys/GpuCanvasConfiguration", "web-sys/GpuColorDict", "web-sys/GpuColorTargetState", "web-sys/GpuCommandBuffer", "web-sys/GpuCommandBufferDescriptor", "web-sys/GpuCommandEncoder", "web-sys/GpuCommandEncoderDescriptor", "web-sys/GpuCompareFunction", "web-sys/GpuComputePassDescriptor", "web-sys/GpuComputePassEncoder", "web-sys/GpuComputePassTimestampWrites", "web-sys/GpuComputePipeline", "web-sys/GpuComputePipelineDescriptor", "web-sys/GpuCullMode", "web-sys/GpuDepthStencilState", "web-sys/GpuDevice", "web-sys/GpuExtent3dDict", "web-sys/GpuFilterMode", "web-sys/GpuFragmentState", "web-sys/GpuFrontFace", "web-sys/GpuIndexFormat", "web-sys/GpuLoadOp", "web-sys/GpuMipmapFilterMode", "web-sys/GpuMultisampleState", "web-sys/GpuPrimitiveState", "web-sys/GpuPrimitiveTopology", "web-sys/GpuPipelineLayout", "web-sys/GpuPipelineLayoutDescriptor", "web-sys/GpuProgrammableStage", "web-sys/GpuQuerySet", "web-sys/GpuQueue", "web-sys/GpuRenderPassColorAttachment", "web-sys/GpuRenderPassDepthStencilAttachment", "web-sys/GpuRenderPassDescriptor", "web-sys/GpuRenderPassEncoder", "web-sys/GpuRenderPassTimestampWrites", "web-sys/GpuRenderPipeline", "web-sys/GpuRenderPipelineDescriptor", "web-sys/GpuSampler", "web-sys/GpuSamplerBindingLayout", "web-sys/GpuSamplerBindingType", "web-sys/GpuSamplerDescriptor", "web-sys/GpuShaderModule", "web-sys/GpuShaderModuleDescriptor", "web-sys/GpuStencilFaceState", "web-sys/GpuStencilOperation", "web-sys/GpuStorageTextureAccess", "web-sys/GpuStorageTextureBindingLayout", "web-sys/GpuStoreOp", "web-sys/GpuTexelCopyBufferLayout", "web-sys/GpuTexelCopyTextureInfo", "web-sys/GpuTexture", "web-sys/GpuTextureAspect", "web-sys/GpuTextureBindingLayout", "web-sys/GpuTextureDescriptor", "web-sys/GpuTextureDimension", "web-sys/GpuTextureFormat", "web-sys/GpuTextureSampleType", "web-sys/GpuTextureView", "web-sys/GpuTextureViewDescriptor", "web-sys/GpuTextureViewDimension", "web-sys/GpuVertexAttribute", "web-sys/GpuVertexBufferLayout", "web-sys/GpuVertexFormat", "web-sys/GpuVertexState", "web-sys/GpuVertexStepMode"]
@@ -70,6 +72,10 @@ ndk-context = { version = "0.1", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rodio = { version = "0.23", optional = true, default-features = false, features = ["playback", "mp3"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
+wasmtime = { version = "50.0.4", optional = true, default-features = false, features = ["cranelift", "runtime", "std", "threads"] }
+libc = { version = "0.2", optional = true }
 
 [target.wasm32-unknown-unknown.dependencies]
 wasm-bindgen = "0.2.130"
@@ -109,6 +115,8 @@ winit = "0.30"
 glutin = "0.32"
 glutin-winit = "0.5"
 gl = "0.14"
+wat = "1"
+wit-parser = "0.264"
 
 [[example]]
 name = "opengl"

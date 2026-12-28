@@ -36,5 +36,7 @@ mod webgl_stubs;
 #[cfg(feature = "tvg-wg")]
 mod webgpu_stubs;
 
+#[cfg(feature = "experimental-scripting")]
+mod scripting;
 #[cfg(feature = "wasm-bindgen-api")]
 pub mod wasm_bindgen_api;

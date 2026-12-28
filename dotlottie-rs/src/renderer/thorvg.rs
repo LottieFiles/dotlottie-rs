@@ -21,7 +21,7 @@ use super::{AudioEvent, AudioResolver, AudioSource};
 #[allow(non_snake_case)]
 #[expect(non_camel_case_types)]
 #[expect(dead_code)]
-mod tvg {
+pub(crate) mod tvg {
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 }
 
@@ -342,6 +342,8 @@ impl Renderer for TvgRenderer {
             let raw_paint = match drawable {
                 Drawable::Animation(animation) => animation.raw_paint,
                 Drawable::Shape(shape) => shape.raw_shape,
+                #[cfg(feature = "experimental-scripting")]
+                Drawable::Overlay(overlay) => overlay.0.cast(),
             };
 
             unsafe { tvg::tvg_canvas_add(raw_canvas, raw_paint).into_result() }
@@ -350,15 +352,26 @@ impl Renderer for TvgRenderer {
         }
     }
 
+    #[cfg(feature = "experimental-scripting")]
+    fn remove(&mut self, overlay: super::Overlay) -> Result<(), TvgError> {
+        let raw_canvas = self.raw_canvas.ok_or(TvgError::InvalidArgument)?;
+
+        unsafe { tvg::tvg_canvas_remove(raw_canvas, overlay.0.cast()).into_result() }
+    }
+
     fn insert(&mut self, drawable: Drawable<Self>, at: Drawable<Self>) -> Result<(), TvgError> {
         if let Some(raw_canvas) = self.raw_canvas {
             let target = match drawable {
                 Drawable::Animation(animation) => animation.raw_paint,
                 Drawable::Shape(shape) => shape.raw_shape,
+                #[cfg(feature = "experimental-scripting")]
+                Drawable::Overlay(overlay) => overlay.0.cast(),
             };
             let at_paint = match at {
                 Drawable::Animation(animation) => animation.raw_paint,
                 Drawable::Shape(shape) => shape.raw_shape,
+                #[cfg(feature = "experimental-scripting")]
+                Drawable::Overlay(overlay) => overlay.0.cast(),
             };
 
             unsafe { tvg::tvg_canvas_insert(raw_canvas, target, at_paint).into_result() }
@@ -451,7 +464,7 @@ pub struct TvgAnimation {
     #[cfg(feature = "audio")]
     audio_resolver: Option<Box<AudioResolver>>,
     // Boxed for a stable address; installed pre-load and frozen by ThorVG.
-    asset_resolver: Option<Box<AssetResolverState>>,
+    asset_resolver: Option<AssetHook>,
 }
 
 struct AssetResolverState {
@@ -459,6 +472,38 @@ struct AssetResolverState {
     /// `src` -> registered font name; ThorVG re-asks every frame.
     loaded_fonts: Vec<(String, CString)>,
     failed_fonts: Vec<String>,
+}
+
+pub(crate) struct AssetHook(ptr::NonNull<AssetResolverState>);
+
+impl AssetHook {
+    pub(crate) fn new(resolver: AssetResolver) -> Self {
+        let state = Box::new(AssetResolverState {
+            resolver,
+            loaded_fonts: Vec::new(),
+            failed_fonts: Vec::new(),
+        });
+        Self(ptr::NonNull::from(Box::leak(state)))
+    }
+
+    pub(crate) unsafe fn set_on(&self, picture: tvg::Tvg_Paint) -> Result<(), TvgError> {
+        let state = self.0.as_ptr().cast();
+        unsafe {
+            tvg::tvg_picture_set_asset_resolver(
+                picture,
+                Some(asset_resolver_trampoline),
+                state,
+                false,
+            )
+        }
+        .into_result()
+    }
+}
+
+impl Drop for AssetHook {
+    fn drop(&mut self) {
+        drop(unsafe { Box::from_raw(self.0.as_ptr()) });
+    }
 }
 
 /// ThorVG stretches the picture to the asset's declared width/height.
@@ -845,23 +890,10 @@ impl Animation for TvgAnimation {
     }
 
     fn install_asset_resolver(&mut self, resolver: AssetResolver) -> Result<(), TvgError> {
-        let mut boxed = Box::new(AssetResolverState {
-            resolver,
-            loaded_fonts: Vec::new(),
-            failed_fonts: Vec::new(),
-        });
-        let data = (&mut *boxed) as *mut AssetResolverState as *mut std::ffi::c_void;
-        unsafe {
-            tvg::tvg_picture_set_asset_resolver(
-                self.raw_paint,
-                Some(asset_resolver_trampoline),
-                data,
-                false,
-            )
-        }
-        .into_result()?;
+        let hook = AssetHook::new(resolver);
+        unsafe { hook.set_on(self.raw_paint) }?;
         // Store only after success; a loaded picture keeps the old pointer.
-        self.asset_resolver = Some(boxed);
+        self.asset_resolver = Some(hook);
         Ok(())
     }
 

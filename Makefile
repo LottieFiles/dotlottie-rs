@@ -1,6 +1,6 @@
 BINDINGS_DIR ?= dotlottie-rs/build
 
-.PHONY: all help list-platforms setup clean test clippy fmt native native-opengl native-webgpu native-clean
+.PHONY: all help list-platforms setup clean test test-scripting clippy fmt native native-opengl native-webgpu native-clean
 
 # Must come before the includes so that it is the default target.
 all: help
@@ -85,6 +85,7 @@ help:
 	@echo ""
 	@echo "Development targets:"
 	@echo "  make test                       Run the tests on one thread"
+	@echo "  make test-scripting             Run the scripting tests, also in Chromium (PLAYWRIGHT=<folder with it>)"
 	@echo "  make clippy                     Run clippy on all targets"
 	@echo "  make fmt                        Run rustfmt"
 	@echo "  make list-platforms             List the supported platforms"
@@ -122,6 +123,10 @@ clean: native-clean
 
 test:
 	cargo test --manifest-path dotlottie-rs/Cargo.toml -- --test-threads=1
+
+test-scripting: wasm-scripting
+	cargo test --manifest-path dotlottie-rs/Cargo.toml --features experimental-scripting --lib -- --test-threads=1
+	node dotlottie-rs/tests/script/web/run.mjs
 
 clippy:
 	cargo clippy --manifest-path dotlottie-rs/Cargo.toml --all-targets -- -D clippy::print_stdout

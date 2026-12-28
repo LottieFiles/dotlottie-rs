@@ -28,10 +28,20 @@ impl core::fmt::Display for ParseError {
 impl<'a> Value<'a> {
     /// Parse a complete JSON document.
     pub fn parse(input: &'a str) -> Result<Value<'a>, ParseError> {
+        Self::read(input, false)
+    }
+
+    #[cfg(feature = "experimental-scripting")]
+    pub fn parse_strict(input: &'a str) -> Result<Value<'a>, ParseError> {
+        Self::read(input, true)
+    }
+
+    fn read(input: &'a str, is_strict: bool) -> Result<Value<'a>, ParseError> {
         let mut p = Parser {
             s: input.as_bytes(),
             src: input,
             i: 0,
+            is_strict,
         };
         p.skip_ws();
         let v = p.value(0)?;
@@ -255,6 +265,7 @@ struct Parser<'a> {
     s: &'a [u8],
     src: &'a str,
     i: usize,
+    is_strict: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -500,8 +511,12 @@ impl<'a> Parser<'a> {
             self.expect(b':', "expected ':'")?;
             self.skip_ws();
             let value = self.value(depth + 1)?;
+            let before = pairs.iter_mut().find(|(k, _)| *k == key);
+            if self.is_strict && (before.is_some() || key.contains('\0')) {
+                return Err(self.err("a repeated key"));
+            }
             // Last occurrence of a duplicate key wins, matching serde_json.
-            if let Some(slot) = pairs.iter_mut().find(|(k, _)| *k == key) {
+            if let Some(slot) = before {
                 slot.1 = value;
             } else {
                 pairs.push((key, value));
@@ -538,6 +553,19 @@ mod tests {
             Value::String(Cow::Borrowed(s)) => assert_eq!(s, "plain"),
             other => panic!("expected borrowed string, got {other:?}"),
         }
+    }
+
+    #[cfg(feature = "experimental-scripting")]
+    #[test]
+    fn a_strict_read_refuses_a_repeated_key() {
+        for twice in [r#"{"a":1,"a":2}"#, r#"{"a":1,"\u0061":2}"#] {
+            let value = Value::parse(twice).unwrap();
+            assert_eq!(value.get("a"), Some(&Value::Number(2.0)));
+            assert!(Value::parse_strict(twice).is_err(), "{twice}");
+        }
+        assert!(Value::parse(r#"{"a\u0000b":1}"#).is_ok());
+        assert!(Value::parse_strict(r#"{"a\u0000b":1}"#).is_err());
+        assert!(Value::parse_strict(r#"{"a":"a\u0000b","b":{"a":1}}"#).is_ok());
     }
 
     #[test]

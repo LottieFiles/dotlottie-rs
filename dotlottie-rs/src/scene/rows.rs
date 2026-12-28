@@ -27,13 +27,11 @@ impl<T> Rows<T> {
             self.rows[usize::from(index)] = row;
             return Ok(index);
         }
-        let one_more = |all: usize| (all < MAX_OF_ALL).then_some(all + 1);
-        if self.rows.len() == MAX_ROWS
-            || self
-                .of_all
-                .fetch_update(Relaxed, Relaxed, one_more)
-                .is_err()
-        {
+        if self.rows.len() == MAX_ROWS {
+            return Err(many);
+        }
+        if self.of_all.fetch_add(1, Relaxed) >= MAX_OF_ALL {
+            self.of_all.fetch_sub(1, Relaxed);
             return Err(many);
         }
         self.rows.push(row);

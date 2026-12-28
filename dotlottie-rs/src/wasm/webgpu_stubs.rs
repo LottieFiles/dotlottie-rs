@@ -1295,8 +1295,8 @@ fn convert_wgpu_bind_group_layout_entry(
 
 fn convert_wgpu_blend_state(state: &WGPUBlendState) -> GpuBlendState {
     GpuBlendState::new(
-        &convert_wgpu_blend_component(&state.color),
         &convert_wgpu_blend_component(&state.alpha),
+        &convert_wgpu_blend_component(&state.color),
     )
 }
 
@@ -1939,6 +1939,10 @@ unsafe extern "C" fn wgpuQueueWriteTexture(
     write_size: *const WGPUExtent3D,
 ) {
     let queue = &*queue;
+    #[cfg(feature = "experimental-scripting")]
+    if crate::gpu::lent::replace(&mut *(*destination).texture, data) {
+        return;
+    }
     let destination = &convert_wgpu_image_copy_texture(&*destination);
     let data_slice = unsafe { std::slice::from_raw_parts(data, data_size) };
     let data_layout = &convert_wgpu_texture_data_layout(&*data_layout);
@@ -2175,6 +2179,10 @@ unsafe extern "C" fn wgpuTextureCreateView(
 #[no_mangle]
 unsafe extern "C" fn wgpuTextureDestroy(texture: *mut GpuTexture) {
     let texture = &*texture;
+    #[cfg(feature = "experimental-scripting")]
+    if crate::gpu::lent::has(texture) {
+        return;
+    }
     texture.destroy();
 }
 

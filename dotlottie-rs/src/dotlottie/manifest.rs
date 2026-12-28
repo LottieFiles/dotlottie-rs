@@ -1,9 +1,13 @@
+#[cfg(feature = "experimental-scripting")]
+use super::script::{self, ManifestScript};
 use crate::json::{array_of, opt, write_seq, write_str, ObjWriter, Value};
 
 #[derive(Debug, Clone)]
 pub struct ManifestInitial {
     pub animation: Option<String>,
     pub state_machine: Option<String>,
+    #[cfg(feature = "experimental-scripting")]
+    pub script: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +41,8 @@ pub struct Manifest {
     pub animations: Vec<ManifestAnimation>,
     pub themes: Option<Vec<ManifestTheme>>,
     pub state_machines: Option<Vec<ManifestStateMachine>>,
+    #[cfg(feature = "experimental-scripting")]
+    pub scripts: Option<Vec<ManifestScript>>,
 }
 
 fn id_name<T>(v: &Value, make: impl Fn(String, Option<String>) -> T) -> Option<T> {
@@ -46,7 +52,7 @@ fn id_name<T>(v: &Value, make: impl Fn(String, Option<String>) -> T) -> Option<T
     ))
 }
 
-fn write_opt_str(out: &mut String, s: &Option<String>) {
+pub(super) fn write_opt_str(out: &mut String, s: &Option<String>) {
     match s {
         Some(s) => write_str(s, out),
         None => out.push_str("null"),
@@ -67,6 +73,8 @@ impl Manifest {
             Some(ManifestInitial {
                 animation: v.opt_str_field("animation")?,
                 state_machine: v.opt_str_field("stateMachine")?,
+                #[cfg(feature = "experimental-scripting")]
+                script: v.str_field("script").map(str::to_owned),
             })
         })?;
 
@@ -95,7 +103,22 @@ impl Manifest {
                     id_name(v, |id, name| ManifestStateMachine { id, name })
                 })
             })?,
+            #[cfg(feature = "experimental-scripting")]
+            scripts: root
+                .get("scripts")
+                .and_then(|scripts| crate::json::array_of_supported(scripts, script::read)),
         })
+    }
+
+    pub(super) fn initial_animation(&self) -> Option<&str> {
+        let initial = self.initial.as_ref();
+        let animation = initial.and_then(|initial| initial.animation.as_deref());
+        #[cfg(feature = "experimental-scripting")]
+        if animation.is_none() && self.has_script_alone() {
+            return Some("");
+        }
+
+        animation.or_else(|| self.animations.first().map(|first| first.id.as_str()))
     }
 
     pub fn to_json(&self) -> String {
@@ -111,6 +134,10 @@ impl Manifest {
                     let mut io = ObjWriter::new(out);
                     write_opt_str(io.field("animation"), &i.animation);
                     write_opt_str(io.field("stateMachine"), &i.state_machine);
+                    #[cfg(feature = "experimental-scripting")]
+                    if let Some(script) = &i.script {
+                        write_str(script, io.field("script"));
+                    }
                     io.finish();
                 }
             }
@@ -138,6 +165,10 @@ impl Manifest {
             self.state_machines.as_deref(),
             |s| (&s.id, &s.name),
         );
+        #[cfg(feature = "experimental-scripting")]
+        if let Some(scripts) = &self.scripts {
+            write_seq(o.field("scripts"), scripts, script::write);
+        }
         o.finish();
         out
     }

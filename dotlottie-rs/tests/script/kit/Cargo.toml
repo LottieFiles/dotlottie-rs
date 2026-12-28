@@ -1,0 +1,11 @@
+[package]
+name = "script-kit"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc", "bitflags"] }
+
+[workspace]

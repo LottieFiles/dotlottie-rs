@@ -1,6 +1,7 @@
 use std::ffi::{CStr, CString};
 use std::{fs, mem};
 
+use crate::assets::{Assets, UserAssetResolver};
 #[cfg(feature = "audio")]
 use crate::audio::AudioManager;
 use crate::event_queue::EventQueue;
@@ -21,6 +22,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 #[cfg(feature = "audio")]
 use std::sync::Arc;
+
+#[cfg(feature = "experimental-scripting")]
+mod scripting;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -191,9 +195,6 @@ impl From<Resume> for State {
     }
 }
 
-/// User-provided resolver for assets outside the dotLottie container.
-type UserAssetResolver = Rc<dyn Fn(&str) -> Option<Vec<u8>>>;
-
 /// Events emitted by the player, drained via [`Player::poll_event`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlayerEvent {
@@ -216,6 +217,8 @@ pub enum CompletionEvent {
 }
 
 pub struct Player {
+    #[cfg(feature = "experimental-scripting")]
+    scripting: scripting::Scripting,
     pub(crate) renderer: Box<dyn LottieRenderer>,
     pixels: Option<Pixels>,
     retired_pixels: Vec<Pixels>,
@@ -289,31 +292,21 @@ impl Player {
     }
 
     fn build_asset_resolver(&self) -> Option<crate::renderer::AssetResolver> {
-        #[cfg(feature = "dotlottie")]
-        let store = self.dotlottie_manager.as_ref().map(|dm| dm.assets());
-        #[cfg(feature = "dotlottie")]
-        let has_container = store.is_some();
-        #[cfg(not(feature = "dotlottie"))]
-        let has_container = false;
+        self.assets().resolver()
+    }
 
-        let user = self.asset_resolver.clone();
-        if !has_container && user.is_none() {
-            return None;
-        }
-
-        Some(Box::new(move |src: &str| {
+    fn assets(&self) -> Assets {
+        Assets {
             #[cfg(feature = "dotlottie")]
-            if let Some(store) = &store {
-                if let Some(bytes) = store.get(src) {
-                    return Some(bytes);
-                }
-            }
-            user.as_ref().and_then(|resolver| resolver(src))
-        }))
+            container: self.dotlottie_manager.as_ref().map(|dm| dm.assets()),
+            user: self.asset_resolver.clone(),
+        }
     }
 
     pub fn with_renderer<R: Renderer>(renderer: R) -> Self {
         Player {
+            #[cfg(feature = "experimental-scripting")]
+            scripting: Default::default(),
             pixels: None,
             retired_pixels: Vec::new(),
             renderer: <dyn LottieRenderer>::new(renderer),
@@ -357,6 +350,8 @@ impl Player {
         if let Some(am) = &self.audio {
             am.borrow_mut().set_volume(volume);
         }
+        #[cfg(feature = "experimental-scripting")]
+        self.set_script_volume(volume);
     }
 
     #[cfg(feature = "audio")]
@@ -882,6 +877,8 @@ impl Player {
     }
 
     pub fn render(&mut self) -> Result<()> {
+        #[cfg(feature = "experimental-scripting")]
+        self.fit_script();
         self.renderer.render()?;
 
         let frame_no = self.current_frame();
@@ -1305,6 +1302,8 @@ impl Player {
         {
             self.dotlottie_manager = None;
             self.animation_id = None;
+            #[cfg(feature = "experimental-scripting")]
+            self.unload_file_script();
         }
         #[cfg(feature = "theming")]
         {
@@ -1335,6 +1334,8 @@ impl Player {
         {
             self.dotlottie_manager = None;
             self.animation_id = None;
+            #[cfg(feature = "experimental-scripting")]
+            self.unload_file_script();
         }
         #[cfg(feature = "theming")]
         {
@@ -1363,6 +1364,10 @@ impl Player {
             self.theme_id = None;
         }
         let manager = DotLottieManager::new(file_data).map_err(archive_error)?;
+        #[cfg(feature = "experimental-scripting")]
+        if manager.active_animation_id().is_empty() {
+            return self.load_scripts_alone(manager);
+        }
 
         let (active_animation, active_animation_id) =
             if let Some(anim_id) = self.animation_id.as_deref().and_then(|c| c.to_str().ok()) {
@@ -1376,6 +1381,8 @@ impl Player {
 
         let animation_data = active_animation.map_err(animation_error)?;
 
+        #[cfg(feature = "experimental-scripting")]
+        self.unload_file_script();
         self.dotlottie_manager = Some(manager);
 
         let resolver = self.build_asset_resolver();
@@ -1395,6 +1402,11 @@ impl Player {
             }
         } else {
             self.event_queue.push(PlayerEvent::LoadError);
+        }
+
+        #[cfg(feature = "experimental-scripting")]
+        if result != Err(Error::InvalidAnimation) {
+            self.start_initial_script();
         }
 
         match result {
@@ -1919,6 +1931,9 @@ impl Player {
     /// frame was unchanged and rendering was skipped.
     pub fn tick(&mut self, dt: f32) -> Result<bool> {
         let dt = dt.max(0.0);
+
+        #[cfg(feature = "experimental-scripting")]
+        self.run_script(dt);
 
         if matches!(self.state, State::Tweening { .. }) {
             match self.tween_advance(dt) {

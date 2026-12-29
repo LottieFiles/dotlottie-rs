@@ -1,5 +1,5 @@
 use crate::Layout;
-use std::ffi::CStr;
+use std::ffi::{c_void, CStr};
 
 mod backend;
 pub mod slots;
@@ -17,7 +17,7 @@ pub use backend::Overlay;
 pub(crate) use backend::Point;
 pub use backend::{
     Animation, AssetResolver, ColorSpace, Drawable, GlContext, GlDisplay, GlSurface, Marker,
-    Renderer, Rgba, Segment, Shape, WgpuDevice, WgpuInstance, WgpuTarget, WgpuTargetType,
+    Renderer, Rgba, Segment, Shape, WgTarget, Window,
 };
 #[cfg(feature = "audio")]
 pub use backend::{AudioEvent, AudioResolver, AudioSource};
@@ -30,7 +30,9 @@ pub use slots::{
 #[cfg(feature = "tvg")]
 pub use thorvg::{TvgAnimation, TvgError, TvgRenderer, TvgShape};
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -105,16 +107,20 @@ pub trait LottieRenderer {
         height: u32,
     ) -> Result<(), Error>;
 
-    #[allow(clippy::too_many_arguments)]
-    fn set_wg_target(
+    /// # Safety
+    /// What the target points to must stay alive until another is set.
+    unsafe fn set_wg_target(
         &mut self,
-        device: &dyn WgpuDevice,
-        instance: &dyn WgpuInstance,
-        target: &dyn WgpuTarget,
+        target: WgTarget,
         width: u32,
         height: u32,
-        target_type: WgpuTargetType,
     ) -> Result<(), Error>;
+
+    fn wg_device(&self) -> *mut c_void;
+
+    fn is_lost(&self) -> bool;
+
+    fn renew(&mut self, let_go: &mut dyn FnMut()) -> Result<(), Error>;
 
     #[cfg(feature = "experimental-scripting")]
     fn unload(&mut self) -> Result<(), Error>;
@@ -250,6 +256,9 @@ impl dyn LottieRenderer {
             default_slots: BTreeMap::new(),
             #[cfg(feature = "experimental-scripting")]
             overlay: None,
+            quality: None,
+            viewport: None,
+            loaded: None,
         })
     }
 }
@@ -279,9 +288,50 @@ struct LottieRendererImpl<R: Renderer> {
     default_slots: BTreeMap<String, SlotType>,
     #[cfg(feature = "experimental-scripting")]
     overlay: Option<Overlay>,
+    quality: Option<u8>,
+    viewport: Option<[i32; 4]>,
+    loaded: Option<Loaded>,
+}
+
+struct Loaded {
+    data: Box<str>,
+    assets: Rc<RefCell<AssetResolver>>,
+}
+
+impl Loaded {
+    fn resolver(&self) -> AssetResolver {
+        let assets = self.assets.clone();
+
+        Box::new(move |name| (assets.borrow_mut())(name))
+    }
 }
 
 impl<R: Renderer> LottieRendererImpl<R> {
+    fn is_empty(&self) -> bool {
+        #[cfg(feature = "experimental-scripting")]
+        if self.overlay.is_some() {
+            return false;
+        }
+
+        self.animation.is_none() && self.background_shape.is_none()
+    }
+
+    fn show(&mut self, animation: R::Animation) -> Result<(), Error> {
+        let background_shape = if !self.background.is_transparent() {
+            Some(self.create_background_shape()?)
+        } else {
+            None
+        };
+
+        self.setup_drawables(background_shape.as_ref(), &animation)?;
+
+        self.animation = Some(animation);
+        self.background_shape = background_shape;
+        self.updated = true;
+
+        Ok(())
+    }
+
     fn clear(&mut self) -> Result<(), Error> {
         if self.animation.is_some() || self.background_shape.is_some() {
             self.renderer.clear().map_err(into_lottie::<R>)?;
@@ -292,6 +342,8 @@ impl<R: Renderer> LottieRendererImpl<R> {
         }
         self.current_frame = 0.0;
         self.updated = false;
+        self.quality = None;
+        self.loaded = None;
         self.batch_slot_code = None;
         self.slots_dirty = false;
         self.slot_json_buffer.clear();
@@ -581,24 +633,73 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
         Ok(())
     }
 
-    fn set_wg_target(
+    unsafe fn set_wg_target(
         &mut self,
-        device: &dyn WgpuDevice,
-        instance: &dyn WgpuInstance,
-        target: &dyn WgpuTarget,
+        target: WgTarget,
         width: u32,
         height: u32,
-        target_type: WgpuTargetType,
     ) -> Result<(), Error> {
-        self.renderer
-            .set_wg_target(device, instance, target, width, height, target_type)
-            .map_err(into_lottie::<R>)?;
+        unsafe { self.renderer.set_wg_target(target, width, height) }.map_err(into_lottie::<R>)?;
+        if matches!(target, WgTarget::Window(None)) {
+            return Ok(());
+        }
+        self.viewport = None;
+        if matches!(target, WgTarget::Window(_)) {
+            self.updated |= !self.is_empty();
+        }
         let changed = (self.width, self.height) != (width, height);
         self.width = width;
         self.height = height;
         if changed {
             self.resize()?;
         }
+        Ok(())
+    }
+
+    fn wg_device(&self) -> *mut c_void {
+        self.renderer.wg_device()
+    }
+
+    fn is_lost(&self) -> bool {
+        self.renderer.is_lost()
+    }
+
+    fn renew(&mut self, let_go: &mut dyn FnMut()) -> Result<(), Error> {
+        let segment = self.animation.as_ref().and_then(|it| it.segment().ok());
+        let (animation, background) = (&mut self.animation, &mut self.background_shape);
+        #[cfg(feature = "experimental-scripting")]
+        let overlay = &mut self.overlay;
+        let mut let_go = || {
+            (*animation, *background) = (None, None);
+            #[cfg(feature = "experimental-scripting")]
+            {
+                *overlay = None;
+            }
+            let_go();
+        };
+        self.renderer
+            .renew(&mut let_go, self.width, self.height)
+            .map_err(into_lottie::<R>)?;
+        if let Some([x, y, w, h]) = self.viewport {
+            let _ = self.renderer.set_viewport(x, y, w, h);
+        }
+        let Some(loaded) = self.loaded.take() else {
+            return Ok(());
+        };
+
+        let animation = self.load_animation(&loaded.data, loaded.resolver());
+        self.loaded = Some(loaded);
+        self.show(animation?)?;
+        if let Some(animation) = &mut self.animation {
+            animation.set_segment(segment);
+            if let Some(quality) = self.quality {
+                let _ = animation.set_quality(quality);
+            }
+        }
+        (self.batch_slot_code, self.slots_dirty) = (None, !self.slot_values.is_empty());
+        self.flush_slots()?;
+        let _ = self.set_frame(self.current_frame);
+
         Ok(())
     }
 
@@ -625,19 +726,20 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
         // Always install a resolver so unresolved images render the placeholder.
         let resolver = asset_resolver.unwrap_or_else(|| Box::new(|_: &str| None) as AssetResolver);
 
-        let animation = self.load_animation(data, resolver)?;
-
-        let background_shape = if !self.background.is_transparent() {
-            Some(self.create_background_shape()?)
+        let is_kept = !cfg!(target_arch = "wasm32") && !self.renderer.wg_device().is_null();
+        let (resolver, loaded) = if is_kept {
+            let loaded = Loaded {
+                data: data.into(),
+                assets: Rc::new(RefCell::new(resolver)),
+            };
+            (loaded.resolver(), Some(loaded))
         } else {
-            None
+            (resolver, None)
         };
 
-        self.setup_drawables(background_shape.as_ref(), &animation)?;
-
-        self.animation = Some(animation);
-        self.background_shape = background_shape;
-        self.updated = true;
+        let animation = self.load_animation(data, resolver)?;
+        self.show(animation)?;
+        self.loaded = loaded;
 
         self.store_default_slots(default_slots);
 
@@ -692,6 +794,9 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
         self.flush_slots()?;
 
         if self.updated {
+            if !self.renderer.acquire() {
+                return Ok(());
+            }
             // Sync before update to ensure previous frame's rendering is complete
             // This is crucial for async renderers like WebGL
             self.renderer.sync().map_err(into_lottie::<R>)?;
@@ -699,6 +804,7 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
             self.renderer.update().map_err(into_lottie::<R>)?;
             self.renderer.draw(true).map_err(into_lottie::<R>)?;
             self.renderer.sync().map_err(into_lottie::<R>)?;
+            self.renderer.present();
 
             self.updated = false;
 
@@ -712,7 +818,10 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
     fn set_viewport(&mut self, x: i32, y: i32, w: i32, h: i32) -> Result<(), Error> {
         self.renderer
             .set_viewport(x, y, w, h)
-            .map_err(into_lottie::<R>)
+            .map_err(into_lottie::<R>)?;
+        self.viewport = Some([x, y, w, h]);
+
+        Ok(())
     }
 
     fn set_frame(&mut self, no: f32) -> Result<(), Error> {
@@ -896,7 +1005,10 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
     fn set_quality(&mut self, quality: u8) -> Result<(), Error> {
         self.get_animation_mut()?
             .set_quality(quality)
-            .map_err(into_lottie::<R>)
+            .map_err(into_lottie::<R>)?;
+        self.quality = Some(quality);
+
+        Ok(())
     }
 
     #[cfg(feature = "experimental-scripting")]

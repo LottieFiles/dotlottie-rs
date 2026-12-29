@@ -1,17 +1,11 @@
-use std::cell::RefCell;
-
-use web_sys::GpuTexture;
-
-thread_local! {
-    static ALL: RefCell<Vec<(*const u32, GpuTexture)>> = const { RefCell::new(Vec::new()) };
-}
+use super::sys::{with_lent, Texture};
 
 pub(super) struct Lent(Box<u32>);
 
 impl Lent {
-    pub(super) fn new(texture: &GpuTexture) -> Self {
+    pub(super) fn new(texture: &Texture) -> Self {
         let lent = Self(Box::new(0));
-        ALL.with_borrow_mut(|all| all.push((lent.token(), texture.clone())));
+        with_lent(|all| all.push((lent.token().addr(), texture.clone())));
 
         lent
     }
@@ -23,14 +17,14 @@ impl Lent {
 
 impl Drop for Lent {
     fn drop(&mut self) {
-        ALL.with_borrow_mut(|all| all.retain(|(token, _)| *token != self.token()));
+        with_lent(|all| all.retain(|(token, _)| *token != self.token().addr()));
     }
 }
 
-pub(crate) fn replace(texture: &mut GpuTexture, token: *const u8) -> bool {
-    let lent = ALL.with_borrow(|all| {
+pub(crate) fn replace(texture: &mut Texture, token: *const u8) -> bool {
+    let lent = with_lent(|all| {
         let mut all = all.iter();
-        let found = all.find(|(of, _)| of.cast() == token);
+        let found = all.find(|(of, _)| *of == token.addr());
         found.map(|(_, lent)| lent.clone())
     });
     let Some(lent) = lent else {
@@ -43,6 +37,6 @@ pub(crate) fn replace(texture: &mut GpuTexture, token: *const u8) -> bool {
     true
 }
 
-pub(crate) fn has(texture: &GpuTexture) -> bool {
-    ALL.with_borrow(|all| all.iter().any(|(_, lent)| lent == texture))
+pub(crate) fn has(texture: &Texture) -> bool {
+    with_lent(|all| all.iter().any(|(_, lent)| lent == texture))
 }

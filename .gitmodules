@@ -9,3 +9,7 @@
 	path = dotlottie-rs/deps/simde
 	url = https://github.com/simd-everywhere/simde-no-tests.git
 	shallow = true
+[submodule "dotlottie-rs/deps/webgpu-headers"]
+	path = dotlottie-rs/deps/webgpu-headers
+	url = https://github.com/webgpu-native/webgpu-headers.git
+	shallow = true

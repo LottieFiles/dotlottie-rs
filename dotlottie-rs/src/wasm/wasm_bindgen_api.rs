@@ -60,50 +60,6 @@ impl crate::GlContext for StoredGlContext {
     }
 }
 
-// ─── WgpuPtr helpers ────────────────────────────────────────────────────────
-
-#[cfg(feature = "webgpu")]
-struct WgpuDevicePtr(usize);
-#[cfg(feature = "webgpu")]
-impl crate::WgpuDevice for WgpuDevicePtr {
-    fn as_ptr(&self) -> *mut std::ffi::c_void {
-        self.0 as *mut std::ffi::c_void
-    }
-    unsafe fn from_ptr(ptr: *mut std::ffi::c_void) -> Self {
-        WgpuDevicePtr(ptr as usize)
-    }
-}
-
-// In browser WebGPU there is no JS GPUInstance object.  ThorVG only stores
-// the instance pointer for equality comparison (to detect device changes), so
-// any stable non-null sentinel works.
-#[cfg(feature = "webgpu")]
-static WGPU_INSTANCE_SENTINEL: u8 = 0;
-
-#[cfg(feature = "webgpu")]
-struct WgpuSentinelInstance;
-#[cfg(feature = "webgpu")]
-impl crate::WgpuInstance for WgpuSentinelInstance {
-    fn as_ptr(&self) -> *mut std::ffi::c_void {
-        &raw const WGPU_INSTANCE_SENTINEL as *mut std::ffi::c_void
-    }
-    unsafe fn from_ptr(_ptr: *mut std::ffi::c_void) -> Self {
-        WgpuSentinelInstance
-    }
-}
-
-#[cfg(feature = "webgpu")]
-struct WgpuSurfacePtr(usize);
-#[cfg(feature = "webgpu")]
-impl crate::WgpuTarget for WgpuSurfacePtr {
-    fn as_ptr(&self) -> *mut std::ffi::c_void {
-        self.0 as *mut std::ffi::c_void
-    }
-    unsafe fn from_ptr(ptr: *mut std::ffi::c_void) -> Self {
-        WgpuSurfacePtr(ptr as usize)
-    }
-}
-
 // ─── Exported enums ───────────────────────────────────────────────────────────
 
 /// Playback direction / bounce mode.
@@ -349,16 +305,15 @@ impl DotLottiePlayerWasm {
         if self.wg_device_ptr == 0 || self.wg_surface_ptr == 0 {
             return false;
         }
-        self.player
-            .set_wg_target(
-                &WgpuDevicePtr(self.wg_device_ptr),
-                &WgpuSentinelInstance,
-                &WgpuSurfacePtr(self.wg_surface_ptr),
+        unsafe {
+            self.player.set_wg_surface(
+                self.wg_device_ptr as *mut std::ffi::c_void,
+                self.wg_surface_ptr as *mut std::ffi::c_void,
                 width,
                 height,
-                crate::WgpuTargetType::Surface,
             )
-            .is_ok()
+        }
+        .is_ok()
     }
 
     /// Set up (or resize) the software rendering target.

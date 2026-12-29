@@ -4,47 +4,47 @@ use std::rc::Rc;
 use js_sys::{JsNullable, Number};
 use web_sys::*;
 
-use super::rules::{HALF, MAX_VALUES};
-use super::verdict::{Mistakes, Verdict};
-use super::web::{Canvas, Look, Material, Mesh, Shader};
+use crate::gpu::rules::{HALF, MAX_VALUES};
+use crate::gpu::some::{Canvas, Look, Material, Mesh, Shader};
+use crate::gpu::verdict::{Mistakes, Verdict};
 use crate::scene::Refused;
 
-pub(super) const SLOTS: usize = 8;
-pub(super) const VALUES_ROOM: usize = 1 << 20;
-pub(super) const VALUES_STEP: usize = 256;
-pub(super) const DEPTH: GpuTextureFormat = GpuTextureFormat::Depth24plus;
+pub(in crate::gpu) const SLOTS: usize = 8;
+pub(in crate::gpu) const VALUES_ROOM: usize = 1 << 20;
+pub(in crate::gpu) const VALUES_STEP: usize = 256;
+pub(in crate::gpu) const DEPTH: GpuTextureFormat = GpuTextureFormat::Depth24plus;
 const _: () = assert!(4 * MAX_VALUES <= VALUES_ROOM);
 const GROUPS: usize = 8;
 const MAX_PASSES: usize = 100;
 const MAX_WAITING: usize = 32 << 20;
 
 mod stage {
-    pub(super) const VERTEX: u32 = 1;
-    pub(super) const FRAGMENT: u32 = 2;
+    pub(in crate::gpu) const VERTEX: u32 = 1;
+    pub(in crate::gpu) const FRAGMENT: u32 = 2;
 }
 
 mod texture {
-    pub(super) const COPY_FROM: u32 = 1;
-    pub(super) const COPY_TO: u32 = 2;
-    pub(super) const BOUND: u32 = 4;
-    pub(super) const DRAWN_ON: u32 = 16;
+    pub(in crate::gpu) const COPY_FROM: u32 = 1;
+    pub(in crate::gpu) const COPY_TO: u32 = 2;
+    pub(in crate::gpu) const BOUND: u32 = 4;
+    pub(in crate::gpu) const DRAWN_ON: u32 = 16;
 }
 
 mod buffer {
-    pub(super) const COPY_TO: u32 = 8;
-    pub(super) const INDICES: u32 = 16;
-    pub(super) const CORNERS: u32 = 32;
-    pub(super) const UNIFORM: u32 = 64;
+    pub(in crate::gpu) const COPY_TO: u32 = 8;
+    pub(in crate::gpu) const INDICES: u32 = 16;
+    pub(in crate::gpu) const CORNERS: u32 = 32;
+    pub(in crate::gpu) const UNIFORM: u32 = 64;
 }
 
 const FILL: &str = "@vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     return vec4f(select(-1.0, 3.0, i == 2u), select(-1.0, 3.0, i == 1u), 0.0, 1.0); }";
 
-pub(super) fn made<T, E>(made: Result<T, E>) -> Result<T, Refused> {
+pub(in crate::gpu) fn made<T, E>(made: Result<T, E>) -> Result<T, Refused> {
     made.map_err(|_| "what the browser cannot do")
 }
 
-pub(super) const fn color_format(format: u32) -> GpuTextureFormat {
+pub(in crate::gpu) const fn color_format(format: u32) -> GpuTextureFormat {
     if format == HALF {
         GpuTextureFormat::Rgba16float
     } else {
@@ -52,7 +52,7 @@ pub(super) const fn color_format(format: u32) -> GpuTextureFormat {
     }
 }
 
-pub(super) struct Pipeline {
+pub(in crate::gpu) struct Pipeline {
     look: Look,
     layout: Vec<u8>,
     raw: GpuRenderPipeline,
@@ -61,7 +61,7 @@ pub(super) struct Pipeline {
     drawn: Option<Rc<Verdict>>,
 }
 
-pub(super) type Pipelines = RefCell<Vec<Pipeline>>;
+pub(in crate::gpu) type Pipelines = RefCell<Vec<Pipeline>>;
 
 impl Pipeline {
     fn is_bad(&self) -> bool {
@@ -73,14 +73,14 @@ impl Pipeline {
     }
 }
 
-pub(super) struct Group {
+pub(in crate::gpu) struct Group {
     raw: GpuBindGroup,
     bound: usize,
     images: [u32; SLOTS],
 }
 
 impl Group {
-    pub(super) fn has(&self, image: &Image) -> bool {
+    pub(in crate::gpu) fn has(&self, image: &Image) -> bool {
         self.images.contains(&image.nth)
     }
 }
@@ -93,8 +93,8 @@ struct Bound {
 }
 
 #[derive(Clone)]
-pub(super) struct Image {
-    pub(super) texture: GpuTexture,
+pub(in crate::gpu) struct Image {
+    pub(in crate::gpu) texture: GpuTexture,
     view: GpuTextureView,
     nth: u32,
 }
@@ -105,15 +105,15 @@ struct Pass {
     has_depth: bool,
 }
 
-pub(super) struct Chosen {
+pub(in crate::gpu) struct Chosen {
     nth: usize,
     raw: GpuRenderPipeline,
     bound: usize,
-    pub(super) is_open: bool,
+    pub(in crate::gpu) is_open: bool,
 }
 
-pub(super) struct Device {
-    pub(super) raw: GpuDevice,
+pub(in crate::gpu) struct Device {
+    pub(in crate::gpu) raw: GpuDevice,
     queue: GpuQueue,
     bounds: Vec<Bound>,
     sampler: GpuSampler,
@@ -125,7 +125,7 @@ pub(super) struct Device {
     pass: Option<Pass>,
     passes: usize,
     waiting: usize,
-    pub(super) mistakes: Mistakes,
+    pub(in crate::gpu) mistakes: Mistakes,
 }
 
 fn extent([w, h]: [u32; 2]) -> GpuExtent3dDict {
@@ -135,7 +135,7 @@ fn extent([w, h]: [u32; 2]) -> GpuExtent3dDict {
     extent
 }
 
-pub(super) fn image(
+pub(in crate::gpu) fn image(
     device: &GpuDevice,
     size: [u32; 2],
     format: GpuTextureFormat,
@@ -195,7 +195,7 @@ fn corners(layout: &[u8]) -> GpuVertexBufferLayout {
 }
 
 impl Device {
-    pub(super) fn new(raw: GpuDevice, mistakes: Mistakes) -> Result<Self, Refused> {
+    pub(in crate::gpu) fn new(raw: GpuDevice, mistakes: Mistakes) -> Result<Self, Refused> {
         let sampled = GpuSamplerDescriptor::new();
         sampled.set_mag_filter(GpuFilterMode::Linear);
         sampled.set_min_filter(GpuFilterMode::Linear);
@@ -219,7 +219,7 @@ impl Device {
         })
     }
 
-    pub(super) fn image(
+    pub(in crate::gpu) fn image(
         &self,
         size: [u32; 2],
         format: GpuTextureFormat,
@@ -230,13 +230,13 @@ impl Device {
         Ok((image?, verdict))
     }
 
-    pub(super) fn module(&self, name: &str, code: &str) -> (GpuShaderModule, Rc<Verdict>) {
+    pub(in crate::gpu) fn module(&self, name: &str, code: &str) -> (GpuShaderModule, Rc<Verdict>) {
         let make = || module(&self.raw, name, code);
 
         self.mistakes.check(&self.raw, name, make)
     }
 
-    pub(super) fn buffers(
+    pub(in crate::gpu) fn buffers(
         &mut self,
         corners: &[u8],
         indices: &[u8],
@@ -258,7 +258,7 @@ impl Device {
         Ok((buffers?, verdict))
     }
 
-    pub(super) fn write(
+    pub(in crate::gpu) fn write(
         &mut self,
         image: &Image,
         size: [u32; 2],
@@ -273,6 +273,10 @@ impl Device {
         self.has_written(pixels.len());
 
         Ok(())
+    }
+
+    pub(in crate::gpu) fn screen(&self) -> GpuTextureFormat {
+        GpuTextureFormat::Bgra8unorm
     }
 
     fn has_written(&mut self, bytes: usize) {
@@ -367,7 +371,7 @@ impl Device {
         raw
     }
 
-    pub(super) fn pipeline(
+    pub(in crate::gpu) fn pipeline(
         &mut self,
         shader: &Shader,
         look: Look,
@@ -443,17 +447,17 @@ impl Device {
             .get_or_insert_with(|| self.raw.create_command_encoder())
     }
 
-    pub(super) fn end_pass(&mut self) {
+    pub(in crate::gpu) fn end_pass(&mut self) {
         if let Some(pass) = self.pass.take() {
             pass.raw.end();
         }
     }
 
-    pub(super) fn has_room(&self, values: usize) -> bool {
+    pub(in crate::gpu) fn has_room(&self, values: usize) -> bool {
         self.written.len() + values <= VALUES_ROOM
     }
 
-    pub(super) fn submit(&mut self) -> Result<(), Refused> {
+    pub(in crate::gpu) fn submit(&mut self) -> Result<(), Refused> {
         self.end_pass();
         let Some(encoder) = self.encoder.take() else {
             return Ok(());
@@ -522,7 +526,7 @@ impl Device {
         Ok(raw)
     }
 
-    pub(super) fn clear(
+    pub(in crate::gpu) fn clear(
         &mut self,
         at: usize,
         canvas: &mut Canvas,
@@ -532,7 +536,12 @@ impl Device {
             .map(drop)
     }
 
-    pub(super) fn copy(&mut self, from: &Image, to: &Image, size: [u32; 2]) -> Result<(), Refused> {
+    pub(in crate::gpu) fn copy(
+        &mut self,
+        from: &Image,
+        to: &Image,
+        size: [u32; 2],
+    ) -> Result<(), Refused> {
         self.end_pass();
         let [from, to] = [from, to].map(|of| GpuTexelCopyTextureInfo::new(&of.texture));
         let copy = GpuCommandEncoder::copy_texture_to_texture_with_gpu_extent_3d_dict;
@@ -540,7 +549,7 @@ impl Device {
         made(copy(self.encoder(), &from, &to, &extent(size)))
     }
 
-    pub(super) fn draw(
+    pub(in crate::gpu) fn draw(
         &mut self,
         (at, canvas): (usize, &mut Canvas),
         (material, images): (&mut Material, &[Option<Image>; SLOTS]),

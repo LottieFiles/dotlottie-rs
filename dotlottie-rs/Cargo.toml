@@ -36,6 +36,8 @@ include = [
     "/deps/simde/COPYING",
     "/deps/simde/*.h",
     "/deps/simde/wasm/simd128.h",
+    "/deps/webgpu-headers/LICENSE",
+    "/deps/webgpu-headers/webgpu.h",
 ]
 
 [package.metadata.docs.rs]
@@ -51,7 +53,7 @@ c_api = ["dep:bitflags", "dep:cbindgen"]
 tvg = []
 tvg-log = []
 tvg-cpu = ["tvg"]
-tvg-wg = ["tvg"]
+tvg-wg = ["tvg", "dep:wgpu"]
 tvg-gl = ["tvg"]
 tvg-lottie-expressions = []
 tvg-jpg = []
@@ -89,6 +91,7 @@ ndk-context = { version = "0.1", optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rodio = { version = "0.23", optional = true, default-features = false, features = ["playback", "mp3"] }
 libc = { version = "0.2", optional = true }
+wgpu = { version = "29.0.4", optional = true, default-features = false, features = ["dx12", "metal", "parking_lot", "std", "vulkan", "wgsl"] }
 
 [target.'cfg(all(not(script_wamr), any(target_os = "macos", target_os = "linux", target_os = "windows")))'.dependencies]
 wasmtime = { version = "50.0.4", optional = true, default-features = false, features = ["cranelift", "runtime", "std", "threads"] }

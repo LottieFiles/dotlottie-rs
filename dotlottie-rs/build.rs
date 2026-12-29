@@ -1,129 +1,3 @@
-mod wgpu_native {
-    use std::env;
-    use std::fs;
-    use std::io;
-    use std::path::PathBuf;
-    const WGPU_NATIVE_VERSION: &str = "v29.0.1.1";
-
-    /// wgpu-native is linked *dynamically* only on the Apple platforms where we ship
-    /// a shared `WgpuNative` framework: macOS and iOS (device + simulator); every
-    /// non-Apple platform links statically. Mac Catalyst is excluded — it builds
-    /// software-only (no `tvg-wg`), so it never links wgpu at all; the `macabi`
-    /// guard keeps it out of the dynamic path defensively.
-    pub fn links_dynamically(target: &str) -> bool {
-        (target.contains("apple-darwin") || target.contains("apple-ios"))
-            && !target.contains("macabi")
-    }
-
-    fn artifact_name(target: &str) -> Option<&'static str> {
-        match target {
-            // macOS
-            "aarch64-apple-darwin" => Some("wgpu-macos-aarch64-release"),
-            "x86_64-apple-darwin" => Some("wgpu-macos-x86_64-release"),
-            // iOS
-            "aarch64-apple-ios" => Some("wgpu-ios-aarch64-release"),
-            "aarch64-apple-ios-sim" => Some("wgpu-ios-aarch64-simulator-release"),
-            "x86_64-apple-ios" => Some("wgpu-ios-x86_64-simulator-release"),
-            // Linux
-            "aarch64-unknown-linux-gnu" => Some("wgpu-linux-aarch64-release"),
-            "x86_64-unknown-linux-gnu" => Some("wgpu-linux-x86_64-release"),
-            // Android
-            "aarch64-linux-android" => Some("wgpu-android-aarch64-release"),
-            "x86_64-linux-android" => Some("wgpu-android-x86_64-release"),
-            "i686-linux-android" => Some("wgpu-android-i686-release"),
-            "armv7-linux-androideabi" => Some("wgpu-android-armv7-release"),
-            _ => None,
-        }
-    }
-
-    /// Returns the persistent cache directory: `$CARGO_HOME/wgpu-native-cache/{version}/`.
-    fn cache_dir() -> PathBuf {
-        let cargo_home = env::var("CARGO_HOME").unwrap_or_else(|_| {
-            let home = env::var("HOME").expect("Neither CARGO_HOME nor HOME is set");
-            format!("{home}/.cargo")
-        });
-        PathBuf::from(cargo_home)
-            .join("wgpu-native-cache")
-            .join(WGPU_NATIVE_VERSION)
-    }
-
-    fn download_file(url: &str, dest: &std::path::Path) -> io::Result<()> {
-        let response = minreq::get(url)
-            .send()
-            .map_err(|e| io::Error::other(format!("Download failed: {url}: {e}")))?;
-        if response.status_code < 200 || response.status_code >= 300 {
-            return Err(io::Error::other(format!(
-                "Download failed: {url}: HTTP {}",
-                response.status_code
-            )));
-        }
-        fs::write(dest, response.as_bytes())?;
-        Ok(())
-    }
-
-    fn extract_zip(zip_path: &std::path::Path, dest_dir: &std::path::Path) -> io::Result<()> {
-        fs::create_dir_all(dest_dir)?;
-        let file = fs::File::open(zip_path)?;
-        let mut archive = zip::ZipArchive::new(file)
-            .map_err(|e| io::Error::other(format!("Failed to read zip: {e}")))?;
-        archive
-            .extract(dest_dir)
-            .map_err(|e| io::Error::other(format!("Failed to extract zip: {e}")))?;
-        Ok(())
-    }
-
-    /// Main entry point. Returns `(include_path, lib_path)`.
-    ///
-    /// Priority chain:
-    /// 1. `WGPU_NATIVE_INCLUDE` + `WGPU_NATIVE_LIB` env vars
-    /// 2. Cached download at `$CARGO_HOME/wgpu-native-cache/{version}/{artifact}/`
-    /// 3. Fresh download from GitHub
-    ///
-    pub fn ensure_available(target: &str) -> io::Result<(PathBuf, PathBuf)> {
-        println!("cargo:rerun-if-env-changed=WGPU_NATIVE_INCLUDE");
-        println!("cargo:rerun-if-env-changed=WGPU_NATIVE_LIB");
-
-        // Priority 1: env var overrides
-        if let (Ok(inc), Ok(lib)) = (env::var("WGPU_NATIVE_INCLUDE"), env::var("WGPU_NATIVE_LIB")) {
-            return Ok((PathBuf::from(inc), PathBuf::from(lib)));
-        }
-
-        let artifact = artifact_name(target).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("No wgpu-native artifact for target: {target}"),
-            )
-        })?;
-
-        let cache = cache_dir().join(artifact);
-
-        let dylib_required = links_dynamically(target);
-        // Priority 2: cached download
-        let cache_complete = cache.join("include/webgpu/webgpu.h").exists()
-            && cache.join("lib/libwgpu_native.a").exists()
-            && (!dylib_required || cache.join("lib/libwgpu_native.dylib").exists());
-        if cache_complete {
-            return Ok((cache.join("include"), cache.join("lib")));
-        }
-
-        // Priority 3: download
-        let url = format!(
-            "https://github.com/gfx-rs/wgpu-native/releases/download/{WGPU_NATIVE_VERSION}/{artifact}.zip"
-        );
-
-        let download_dir = cache_dir();
-        fs::create_dir_all(&download_dir)?;
-        let zip_path = download_dir.join(format!("{artifact}.zip"));
-
-        download_file(&url, &zip_path)?;
-        extract_zip(&zip_path, &cache)?;
-
-        let _ = fs::remove_file(&zip_path);
-
-        Ok((cache.join("include"), cache.join("lib")))
-    }
-}
-
 mod thorvg {
     use std::env;
     use std::fs::{self, OpenOptions};
@@ -131,8 +5,7 @@ mod thorvg {
     use std::path::{Path, PathBuf};
 
     const EMSCRIPTEN_VERSION: &str = "3.1.70";
-    // ffi/webgpu-headers submodule rev of the pinned wgpu-native release
-    const WEBGPU_HEADERS_REV: &str = "673658b";
+    const WEBGPU_HEADER: &str = "deps/webgpu-headers/webgpu.h";
 
     /// Returns the C++ standard library that needs to be linked for the current platform.
     ///
@@ -288,21 +161,6 @@ mod thorvg {
                 }\n\
                 #endif\n",
             )?;
-        }
-
-        // WebGPU headers are keyed by rev so a WEBGPU_HEADERS_REV bump refreshes a cached OUT_DIR
-        let webgpu_header_dir = emscripten_dir.join("system/include/webgpu");
-        let rev_marker = webgpu_header_dir.join(".rev");
-        if fs::read_to_string(&rev_marker).ok().as_deref() != Some(WEBGPU_HEADERS_REV) {
-            fs::create_dir_all(&webgpu_header_dir)?;
-            let webgpu_url = format!(
-                "https://raw.githubusercontent.com/webgpu-native/webgpu-headers/{WEBGPU_HEADERS_REV}/webgpu.h"
-            );
-            let wgpu_resp = minreq::get(&webgpu_url)
-                .send()
-                .map_err(|e| io::Error::other(format!("Failed to download webgpu.h: {e}")))?;
-            fs::write(webgpu_header_dir.join("webgpu.h"), wgpu_resp.as_bytes())?;
-            fs::write(&rev_marker, WEBGPU_HEADERS_REV)?;
         }
 
         // The source tree ships version.h as an #error; emscripten's arm_neon.h includes it.
@@ -610,37 +468,11 @@ namespace tvg
             cc_build.flag("-fno-exceptions").flag("-fno-rtti");
         }
 
-        // wgpu-native — not used for wasm32-unknown-unknown
-        if cfg!(feature = "tvg-wg") && !is_wasm_unknown {
-            let (wgpu_include_path, wgpu_lib_path) =
-                crate::wgpu_native::ensure_available(&target_triple)
-                    .expect("Failed to obtain wgpu-native. Set WGPU_NATIVE_LIB and WGPU_NATIVE_INCLUDE env vars, or check your network connection.");
-
-            cc_build.include(&wgpu_include_path);
-
-            let abs_lib_path = wgpu_lib_path
-                .canonicalize()
-                .expect("Failed to canonicalize wgpu lib path");
-
-            println!("cargo:rustc-link-search=native={}", abs_lib_path.display());
-            if crate::wgpu_native::links_dynamically(&target_triple) {
-                println!("cargo:rustc-link-lib=dylib=wgpu_native");
-            } else {
-                println!("cargo:rustc-link-lib=static=wgpu_native");
-            }
-
-            if target_triple.contains("apple") || target_triple.contains("ios") {
-                println!("cargo:rustc-link-lib=framework=Metal");
-                println!("cargo:rustc-link-lib=framework=QuartzCore");
-                println!("cargo:rustc-link-lib=framework=Foundation");
-                if target_triple.contains("darwin") {
-                    println!("cargo:rustc-link-lib=framework=AppKit");
-                } else {
-                    println!("cargo:rustc-link-lib=framework=UIKit");
-                }
-            } else if target_triple.contains("linux") && !target_triple.contains("android") {
-                println!("cargo:rustc-link-lib=vulkan");
-            }
+        if cfg!(feature = "tvg-wg") {
+            let webgpu_dir = out_dir.join("webgpu");
+            fs::create_dir_all(&webgpu_dir)?;
+            fs::copy(WEBGPU_HEADER, webgpu_dir.join("webgpu.h"))?;
+            println!("cargo:rerun-if-changed={WEBGPU_HEADER}");
         }
 
         if cfg!(feature = "tvg-gl") {
@@ -697,6 +529,18 @@ namespace tvg
             .generate()
             .expect("Failed to generate bindings");
         bindings.write_to_file(PathBuf::from(env::var("OUT_DIR").unwrap()).join("bindings.rs"))?;
+
+        if cfg!(feature = "tvg-wg") && !is_wasm_unknown {
+            bindgen::Builder::default()
+                .header(WEBGPU_HEADER)
+                .allowlist_item("(WGPU|wgpu).*")
+                .prepend_enum_name(false)
+                .derive_default(false)
+                .layout_tests(false)
+                .generate()
+                .expect("Failed to bind webgpu.h")
+                .write_to_file(out_dir.join("webgpu.rs"))?;
+        }
 
         // cbindgen — only for native builds with c_api feature
         #[cfg(feature = "c_api")]

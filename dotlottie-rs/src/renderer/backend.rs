@@ -1,5 +1,6 @@
 use core::error;
-use std::ffi::{CStr, CString};
+use std::ffi::{c_ulong, c_void, CStr, CString};
+use std::ptr::{null_mut, NonNull};
 
 // A 2D vector for representing a point
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -81,11 +82,31 @@ pub enum ColorSpace {
     ARGB8888S,
 }
 
-#[derive(Debug, Copy, Clone)]
-#[repr(C)]
-pub enum WgpuTargetType {
-    Surface = 0,
-    Texture = 1,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Window {
+    MetalLayer(NonNull<c_void>),
+    Android(NonNull<c_void>),
+    Windows(NonNull<c_void>),
+    Wayland {
+        surface: NonNull<c_void>,
+        display: NonNull<c_void>,
+    },
+    Xlib {
+        window: c_ulong,
+        display: NonNull<c_void>,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum WgTarget {
+    Window(Option<Window>),
+    #[cfg(target_arch = "wasm32")]
+    Surface {
+        device: *mut c_void,
+        surface: *mut c_void,
+    },
 }
 
 /// Trait for OpenGL display types that can be used with the renderer.
@@ -147,69 +168,6 @@ pub trait GlContext {
     /// # Safety
     /// The pointer must be valid for the lifetime of the resulting wrapper
     /// and point to a valid OpenGL context.
-    unsafe fn from_ptr(ptr: *mut std::ffi::c_void) -> Self
-    where
-        Self: Sized;
-}
-
-/// Trait for WebGPU device types that can be used with the renderer.
-///
-/// Implement this trait for your WebGPU device wrapper type.
-pub trait WgpuDevice {
-    /// Returns the raw WebGPU device pointer.
-    ///
-    /// # Safety
-    /// The returned pointer must be valid for the lifetime of the device
-    /// and point to a valid WebGPU device, or be null to let ThorVG create its own.
-    fn as_ptr(&self) -> *mut std::ffi::c_void;
-
-    /// Creates a wrapper from a raw pointer.
-    ///
-    /// # Safety
-    /// The pointer must be valid for the lifetime of the resulting wrapper
-    /// and point to a valid WebGPU device, or be null.
-    unsafe fn from_ptr(ptr: *mut std::ffi::c_void) -> Self
-    where
-        Self: Sized;
-}
-
-/// Trait for WebGPU instance types that can be used with the renderer.
-///
-/// Implement this trait for your WebGPU instance wrapper type.
-pub trait WgpuInstance {
-    /// Returns the raw WebGPU instance pointer.
-    ///
-    /// # Safety
-    /// The returned pointer must be valid for the lifetime of the instance
-    /// and point to a valid WebGPU instance.
-    fn as_ptr(&self) -> *mut std::ffi::c_void;
-
-    /// Creates a wrapper from a raw pointer.
-    ///
-    /// # Safety
-    /// The pointer must be valid for the lifetime of the resulting wrapper
-    /// and point to a valid WebGPU instance.
-    unsafe fn from_ptr(ptr: *mut std::ffi::c_void) -> Self
-    where
-        Self: Sized;
-}
-
-/// Trait for WebGPU render target types that can be used with the renderer.
-///
-/// Implement this trait for your WebGPU surface/target wrapper type.
-pub trait WgpuTarget {
-    /// Returns the raw WebGPU target pointer.
-    ///
-    /// # Safety
-    /// The returned pointer must be valid for the lifetime of the target
-    /// and point to a valid WebGPU render target.
-    fn as_ptr(&self) -> *mut std::ffi::c_void;
-
-    /// Creates a wrapper from a raw pointer.
-    ///
-    /// # Safety
-    /// The pointer must be valid for the lifetime of the resulting wrapper
-    /// and point to a valid WebGPU render target.
     unsafe fn from_ptr(ptr: *mut std::ffi::c_void) -> Self
     where
         Self: Sized;
@@ -364,19 +322,37 @@ pub trait Renderer: Sized + 'static {
         height: u32,
     ) -> Result<(), Self::Error>;
 
-    /// Sets a WebGPU rendering target.
-    ///
-    /// All handles must remain valid for the lifetime of rendering operations.
-    #[allow(clippy::too_many_arguments)]
-    fn set_wg_target(
+    /// # Safety
+    /// What the target points to must stay alive until another is set.
+    unsafe fn set_wg_target(
         &mut self,
-        device: &dyn WgpuDevice,
-        instance: &dyn WgpuInstance,
-        target: &dyn WgpuTarget,
+        target: WgTarget,
         width: u32,
         height: u32,
-        target_type: WgpuTargetType,
     ) -> Result<(), Self::Error>;
+
+    fn wg_device(&self) -> *mut c_void {
+        null_mut()
+    }
+
+    fn acquire(&mut self) -> bool {
+        true
+    }
+
+    fn present(&mut self) {}
+
+    fn is_lost(&self) -> bool {
+        false
+    }
+
+    fn renew(
+        &mut self,
+        _let_go: &mut dyn FnMut(),
+        _width: u32,
+        _height: u32,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
 
     fn clear(&self) -> Result<(), Self::Error>;
 

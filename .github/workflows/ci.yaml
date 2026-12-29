@@ -37,7 +37,7 @@ jobs:
               cargo test --manifest-path=./dotlottie-rs/Cargo.toml --features="dev,experimental-scripting" --lib -- --test-threads=1
             native: true
           - name: Lint scripting
-            cmd: cargo clippy --manifest-path=./dotlottie-rs/Cargo.toml --features="dev,experimental-scripting" --all-targets -- -D clippy::print_stdout
+            cmd: cargo clippy --manifest-path=./dotlottie-rs/Cargo.toml --features="dev,experimental-scripting,tvg-wg" --all-targets -- -D clippy::print_stdout
             native: true
             rustflags: "-Dwarnings"
           - name: Package

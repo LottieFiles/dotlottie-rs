@@ -343,7 +343,7 @@ fn what_the_linker_adds_has_no_name_in_a_script() {
         let wasm = wat::parse_str(text).unwrap();
         assert!(
             matches!(
-                link::link(&wasm, false, true),
+                link::link(&wasm, link::Sharing::Imported { is_shared: false }, true),
                 Err(ScriptError::Unsupported(_))
             ),
             "{body}"
@@ -352,7 +352,7 @@ fn what_the_linker_adds_has_no_name_in_a_script() {
     let table = r#"(table 1 funcref) (elem (i32.const 0) func 2)"#;
     let wasm = script("", table, "(i32.const 0)");
     assert!(matches!(
-        link::link(&wasm, false, true),
+        link::link(&wasm, link::Sharing::Imported { is_shared: false }, true),
         Err(ScriptError::Unsupported(_))
     ));
     let text = format!(
@@ -361,7 +361,12 @@ fn what_the_linker_adds_has_no_name_in_a_script() {
             (i32.const 0)))"#
     );
     assert_eq!(
-        link::link(&wat::parse_str(text).unwrap(), false, true).err(),
+        link::link(
+            &wat::parse_str(text).unwrap(),
+            link::Sharing::Imported { is_shared: false },
+            true
+        )
+        .err(),
         Some(ScriptError::Unsupported(
             "a hook of another type than the contract's"
         ))
@@ -369,15 +374,18 @@ fn what_the_linker_adds_has_no_name_in_a_script() {
     let taken = r#"(global (export "dotlottie:fuel") i32 (i32.const 0))"#;
     let wasm = script("", taken, "(i32.const 0)");
     assert!(matches!(
-        link::link(&wasm, false, true),
+        link::link(&wasm, link::Sharing::Imported { is_shared: false }, true),
         Err(ScriptError::Unsupported(_))
     ));
 }
 
 #[test]
 fn a_module_that_is_not_a_script_is_refused() {
-    let load =
-        |wasm: &[u8]| check::check(wasm).and_then(|()| link::link(wasm, false, true).map(drop));
+    let load = |wasm: &[u8]| {
+        check::check(wasm).and_then(|()| {
+            link::link(wasm, link::Sharing::Imported { is_shared: false }, true).map(drop)
+        })
+    };
 
     assert!(matches!(load(b"not wasm"), Err(ScriptError::Malformed(_))));
     assert!(matches!(
@@ -405,7 +413,12 @@ fn a_broken_module_does_not_panic_the_linker() {
          (memory.fill (i32.const 16) (i32.const 5) (i32.const 8))
          (i32x4.extract_lane 2 (v128.load (i32.const 64)))",
     );
-    let load = |wasm: &[u8]| drop(check::check(wasm).and_then(|()| link::link(wasm, false, true)));
+    let load =
+        |wasm: &[u8]| {
+            drop(check::check(wasm).and_then(|()| {
+                link::link(wasm, link::Sharing::Imported { is_shared: false }, true)
+            }))
+        };
     for len in 0..good.len() {
         load(&good[..len]);
     }
@@ -533,6 +546,34 @@ fn call_of(nth: usize, function: &Function, args: &str) -> String {
         Some(_) => format!("{call} (drop)"),
         None => call,
     }
+}
+
+#[cfg(script_wamr)]
+#[test]
+fn the_engine_runs_a_call_as_one() {
+    let (imports, functions) = every_function();
+    let mut body = String::new();
+    let (mut calls, mut with_lists) = (0, 0);
+    for (nth, (function, types)) in functions.iter().enumerate() {
+        let args: String = types.iter().map(|of| format!("({of}.const 0)")).collect();
+        body += &format!("(loop {})", call_of(nth, function, &args));
+        match function.how {
+            How::Tape | How::Set if types.len() > function.params.len() => with_lists += 1,
+            How::Tape | How::Set | How::New | How::Ask | How::Copy => calls += 1,
+            How::Take => calls += 2,
+            How::Peek | How::Get | How::Changed | How::Root | How::Same => {}
+        }
+    }
+    let wasm = script(&imports, "", &format!("{body} (i32.const 0)"));
+    let _player = player();
+    super::runtime::counts::merged();
+    let _ = load_within(0, &wasm);
+    calls += 1;
+    assert_eq!(super::runtime::counts::merged(), [0, calls, with_lists]);
+
+    let _ = Script::load(&wasm, [1.0, 1.0], Assets::default());
+    let burns = 5 + functions.len() as u32;
+    assert_eq!(super::runtime::counts::merged(), [burns, calls, with_lists]);
 }
 
 #[test]

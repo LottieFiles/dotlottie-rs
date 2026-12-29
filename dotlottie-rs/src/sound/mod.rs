@@ -3,19 +3,30 @@ use std::sync::atomic::AtomicUsize;
 use crate::assets::Assets;
 use crate::scene::{Refused, Rows};
 
+#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+#[cfg_attr(test, allow(dead_code))]
+mod device;
 mod file;
+#[cfg(all(feature = "audio", not(target_arch = "wasm32")))]
+mod mixer;
+/// cbindgen:ignore
 #[cfg(target_arch = "wasm32")]
-#[path = "page.rs"]
-mod output;
+mod page;
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "silent.rs"]
-mod output;
+#[cfg(any(test, not(feature = "audio")))]
+mod silent;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
-pub(crate) use output::Output;
+#[cfg(all(feature = "audio", not(any(test, target_arch = "wasm32"))))]
+pub(crate) use device::Output;
 #[cfg(target_arch = "wasm32")]
-pub use output::ScriptAudio;
+pub(crate) use page::Output;
+#[cfg(target_arch = "wasm32")]
+pub use page::ScriptAudio;
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(test, not(feature = "audio")))]
+pub(crate) use silent::Output;
 
 const MAX_PLAYING: usize = 32;
 const SLOT_BITS: u32 = MAX_PLAYING.ilog2();
@@ -88,12 +99,12 @@ impl Record {
     #[cfg(any(test, target_arch = "wasm32"))]
     pub(crate) const WORDS: usize = size_of::<Self>() / 4;
 
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "audio", not(target_arch = "wasm32"))))]
     pub(crate) const fn slot(&self) -> usize {
         self.bits as usize % MAX_PLAYING
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "audio", not(target_arch = "wasm32"))))]
     pub(crate) const fn is(&self, what: u32) -> bool {
         self.bits & what != 0
     }

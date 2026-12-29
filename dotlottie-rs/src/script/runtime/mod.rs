@@ -1,23 +1,34 @@
 use std::sync::atomic::AtomicU32;
 
-#[cfg(not(any(
-    all(target_arch = "wasm32", feature = "webgpu"),
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows"
-)))]
-compile_error!("`experimental-scripting` is for the web with `webgpu`, macOS, Linux and Windows");
+#[cfg(all(target_arch = "wasm32", not(feature = "webgpu")))]
+compile_error!("`experimental-scripting` is for the web with `webgpu`");
 
 #[cfg(target_arch = "wasm32")]
 #[path = "web.rs"]
 mod engine;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(
+        script_wamr,
+        target_os = "android",
+        all(target_vendor = "apple", not(target_os = "macos"))
+    )
+))]
+#[path = "wamr.rs"]
+mod engine;
+
+#[cfg(all(
+    not(script_wamr),
+    any(target_os = "macos", target_os = "linux", target_os = "windows")
+))]
 #[path = "wasmtime.rs"]
 mod engine;
 
+#[cfg(all(script_wamr, test))]
+pub(crate) use engine::counts;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use engine::set_threads_url;
-pub(crate) use engine::{can_share, workers, Program, Vm};
+pub(crate) use engine::{sharing, workers, Program, Vm};
 
 pub(crate) static THREADS: AtomicU32 = AtomicU32::new(super::link::MAX_LANES);

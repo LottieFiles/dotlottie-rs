@@ -13,7 +13,7 @@ use wasm_bindgen::prelude::*;
 use crate::scene::Refused;
 use crate::script::{
     host::{Answer, Host, Memory, Taken, OUTSIDE},
-    link::{stacks, Script, FLUSH, FUEL, MEMORY, PLACE, REFUEL},
+    link::{stacks, Script, Sharing, FLUSH, FUEL, MEMORY, PLACE, REFUEL},
     mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE, TAPE_END, TAPE_LEN},
     ScriptError,
 };
@@ -24,9 +24,14 @@ mod lanes;
 #[path = "web_crew.rs"]
 pub(crate) mod workers;
 
-pub(crate) use lanes::can_share;
-use lanes::Lanes;
+use lanes::{can_share, Lanes};
 pub(crate) use workers::Program;
+
+pub(crate) fn sharing() -> Sharing {
+    Sharing::Imported {
+        is_shared: can_share(),
+    }
+}
 
 const SIMD: &[u8] =
     b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0\x03\x02\x01\0\x0a\x09\x01\x07\0\x41\0\xfd\x0f\x1a\x0b";

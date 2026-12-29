@@ -159,7 +159,7 @@ impl Script {
             gpu,
         } = given;
         check::check(wasm)?;
-        let linked = link::link(wasm, runtime::can_share(), limit != 0)?;
+        let linked = link::link(wasm, runtime::sharing(), limit != 0)?;
         let sounds = Sounds::new(assets.clone(), output);
         let scene = Scene::new(assets).map_err(ScriptError::Refused)?;
         let mut host = Host::new(scene, sounds, log, seed);

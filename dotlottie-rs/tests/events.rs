@@ -88,8 +88,6 @@ mod tests {
         let _ = player.stop();
 
         expected_events.push("on_pause".to_string());
-        // Stop set_frame to 0.0 before seding stop event
-        expected_events.push("on_frame: 0".to_string());
         expected_events.push("on_stop".to_string());
 
         drain(&mut player, &mut events);

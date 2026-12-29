@@ -321,9 +321,6 @@ pub trait Animation: Default {
     fn set_segment(&mut self, segment: Option<Segment>);
 
     fn segment(&self) -> Result<Segment, Self::Error>;
-
-    /// The segment that was set, or `None` when the whole animation plays.
-    fn explicit_segment(&self) -> Option<Segment>;
 }
 
 pub trait Renderer: Sized + 'static {

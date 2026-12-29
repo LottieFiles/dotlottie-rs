@@ -226,9 +226,6 @@ pub trait LottieRenderer {
     fn set_segment(&mut self, segment: Option<Segment>) -> Result<(), Error>;
 
     fn segment(&self) -> Result<Segment, Error>;
-
-    /// The segment that was set, or `None` when the whole animation plays.
-    fn explicit_segment(&self) -> Option<Segment>;
 }
 
 impl dyn LottieRenderer {
@@ -1005,10 +1002,6 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
 
     fn segment(&self) -> Result<Segment, Error> {
         self.get_animation()?.segment().map_err(into_lottie::<R>)
-    }
-
-    fn explicit_segment(&self) -> Option<Segment> {
-        self.animation.as_ref()?.explicit_segment()
     }
 }
 

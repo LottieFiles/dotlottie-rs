@@ -129,13 +129,13 @@ mod tests {
                     assert_eq!(player.current_frame(), start_frame);
                 }
                 Mode::Reverse => {
-                    assert_eq!(player.current_frame(), end_frame);
+                    assert_eq!(player.current_frame(), end_frame - 1.0);
                 }
                 Mode::Bounce => {
                     assert_eq!(player.current_frame(), start_frame);
                 }
                 Mode::ReverseBounce => {
-                    assert_eq!(player.current_frame(), end_frame);
+                    assert_eq!(player.current_frame(), end_frame - 1.0);
                 }
             }
 

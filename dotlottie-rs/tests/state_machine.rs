@@ -1409,6 +1409,24 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_animation_follows_the_same_rule() {
+        let mut player = load_lottie(PIGEON);
+        let whole = player.segment().unwrap();
+        assert_eq!((whole.start, whole.end), (0.0, 111.0));
+        assert!(player.set_frame(111.0).is_err());
+
+        player.set_loop(true);
+        player.play().unwrap();
+        let (frames, loops, _) = run_ticks(&mut player, 888, 10.0);
+        assert_eq!((last_shown(&frames), loops), (110.75, 2));
+
+        player.set_segment(Some(whole)).unwrap();
+        player.set_loop(false);
+        run_ticks(&mut player, 500, 10.0);
+        assert_eq!(player.current_frame(), 110.0);
+    }
+
+    #[test]
     fn no_mode_shows_the_end() {
         for mode in [
             Mode::Forward,
@@ -1473,6 +1491,21 @@ mod tests {
             assert!(frames.iter().all(|frame| *frame == 30.0), "{mode:?}");
             assert_eq!(completes, 1, "{mode:?}");
         }
+    }
+
+    #[test]
+    fn a_looping_still_is_not_redrawn() {
+        let still = r#"{"v":"5.7.0","fr":30,"ip":0,"op":1,"w":10,"h":10,"layers":[
+            {"ty":1,"ind":1,"ip":0,"op":1,"st":0,"sw":10,"sh":10,"sc":"ff0000","ks":{}}]}"#;
+        let mut player = Player::new();
+        player
+            .set_sw_target(100, 100, ColorSpace::ABGR8888)
+            .unwrap();
+        player.load_animation_data(still).unwrap();
+        player.set_loop(true);
+        player.play().unwrap();
+
+        assert!((0..50).all(|_| player.tick(16.0) == Ok(false)));
     }
 
     #[test]

@@ -226,7 +226,7 @@ pub struct Player {
     tween_outcome: Option<TweenOutcome>,
     elapsed_frames: f32,
     current_loop_count: u32,
-    /// The last tick wrapped a looping segment back to its start.
+    /// The last tick wrapped a loop back to its start.
     loop_ended: bool,
     #[cfg(feature = "dotlottie")]
     dotlottie_manager: Option<DotLottieManager>,
@@ -495,29 +495,22 @@ impl Player {
     /// The last frame playback rests on or turns at.
     #[inline]
     pub(crate) fn end_frame(&self) -> f32 {
-        match self.explicit_segment() {
-            Some(seg) => seg.last_frame(),
-            None => self.renderer.segment().map_or(0.0, |seg| seg.end),
-        }
+        self.renderer.segment().map_or(0.0, |seg| seg.last_frame())
     }
 
-    pub(crate) fn explicit_segment(&self) -> Option<crate::Segment> {
-        self.renderer.explicit_segment()
-    }
-
-    /// Where a segment wraps when another forward cycle follows. Everything before
+    /// Where playback wraps when another forward cycle follows. Everything before
     /// it is shown, so interpolated frames past `end_frame` are not lost.
     fn wrap_end(&self) -> Option<f32> {
-        let seg = self.explicit_segment()?;
+        let seg = self.renderer.segment().ok()?;
         let another_cycle = self.loop_animation
             && (self.loop_count == 0 || self.current_loop_count + 1 < self.loop_count);
 
-        (self.mode == Mode::Forward && another_cycle && seg.end > seg.start).then_some(seg.end)
+        (self.mode == Mode::Forward && another_cycle && !self.holds_one_frame()).then_some(seg.end)
     }
 
-    /// A segment of one frame or less, where playback has nowhere to go.
+    /// One frame or less to play, so playback has nowhere to go.
     fn holds_one_frame(&self) -> bool {
-        self.explicit_segment().is_some() && self.end_frame() <= self.start_frame()
+        self.end_frame() <= self.start_frame()
     }
 
     #[inline]
@@ -886,7 +879,7 @@ impl Player {
     /// Does NOT update `elapsed_frames`.
     fn apply_frame(&mut self, no: f32) -> Result<()> {
         let end = self.renderer.segment().map_or(0.0, |seg| seg.end);
-        if no < self.start_frame() || no > end {
+        if no < self.start_frame() || no > end || no >= self.total_frames() {
             return Err(Error::InvalidParameter);
         }
 
@@ -949,7 +942,7 @@ impl Player {
         Ok(())
     }
 
-    /// A segment of one frame has nothing new to render, so its cycle ends here.
+    /// One frame has nothing new to render, so its cycle ends here.
     fn finish_held_cycle(&mut self) {
         let endless = self.loop_animation && self.loop_count == 0;
         let ended = self.loop_ended || (self.holds_one_frame() && !endless);

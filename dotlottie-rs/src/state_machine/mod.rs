@@ -407,7 +407,7 @@ impl<'a> StateMachineEngine<'a> {
             cached_autoplay: player.autoplay(),
             cached_use_frame_interpolation: player.use_frame_interpolation(),
             cached_background: player.background(),
-            cached_segment: player.explicit_segment(),
+            cached_segment: player.segment().ok(),
             cached_marker: player.active_marker().map(CStr::to_owned),
             cached_layout: player.layout(),
             player, // `player` Moved. Don't use after this point

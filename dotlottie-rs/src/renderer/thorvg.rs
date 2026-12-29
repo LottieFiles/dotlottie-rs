@@ -1055,7 +1055,7 @@ impl Animation for TvgAnimation {
             Some(seg) => Ok(seg),
             None => Ok(Segment {
                 start: 0.0,
-                end: self.total_frames - 1.0,
+                end: self.total_frames,
             }),
         }
     }

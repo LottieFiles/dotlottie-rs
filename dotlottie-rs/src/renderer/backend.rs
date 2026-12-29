@@ -8,11 +8,18 @@ pub struct Point {
     pub y: f32,
 }
 
-/// A frame range within a Lottie animation.
+/// A frame range within a Lottie animation. Playback never shows the `end` frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Segment {
     pub start: f32,
     pub end: f32,
+}
+
+impl Segment {
+    /// The frame playback rests on, or turns at, when it reaches the end.
+    pub(crate) fn last_frame(&self) -> f32 {
+        (self.end - 1.0).max(self.start)
+    }
 }
 
 /// A named marker within a Lottie animation.

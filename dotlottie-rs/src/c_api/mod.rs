@@ -495,7 +495,8 @@ pub unsafe extern "C" fn dotlottie_set_background(
 ///
 /// # Parameters
 /// - `ptr`: Pointer to the Player instance
-/// - `segment`: Pointer to an array of 2 floats [start_frame, end_frame], or NULL to clear
+/// - `segment`: Pointer to an array of 2 floats [start_frame, end_frame], or NULL to clear.
+///   Playback never shows `end_frame`: it stops one frame before it.
 ///
 /// # Returns
 /// - `DotLottieResult::Success` on success

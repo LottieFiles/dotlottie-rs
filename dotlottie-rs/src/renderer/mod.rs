@@ -989,13 +989,15 @@ impl<R: Renderer> LottieRenderer for LottieRendererImpl<R> {
     }
 
     fn set_segment(&mut self, segment: Option<Segment>) -> Result<(), Error> {
-        if let Some(Segment { start, end }) = segment {
-            if start >= end {
-                return Err(Error::InvalidArgument);
-            }
+        if segment.is_some_and(|seg| seg.start > seg.end) {
+            return Err(Error::InvalidArgument);
         }
         if let Some(a) = self.animation.as_mut() {
-            a.set_segment(segment);
+            let total = a.get_total_frame().map_err(into_lottie::<R>)?;
+            a.set_segment(segment.map(|seg| Segment {
+                start: seg.start.min((total - 1.0).max(0.0)),
+                end: seg.end.min(total),
+            }));
         }
         Ok(())
     }

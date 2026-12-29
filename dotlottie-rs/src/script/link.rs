@@ -19,6 +19,7 @@ pub(crate) const STACK: &str = "dotlottie:stack";
 pub(crate) const PLACE: &str = "dotlottie:place";
 pub(crate) const MESSAGE: &str = "dotlottie:message";
 pub(crate) const ROOM: &str = "dotlottie:room";
+#[cfg_attr(any(script_wamr, target_os = "macos"), allow(dead_code))]
 pub(crate) const MEMORY: (&str, &str) = ("dotlottie", "memory");
 const STACK_POINTER: &str = "__stack_pointer";
 pub(crate) const MAX_LANES: u32 = 8;
@@ -40,6 +41,13 @@ pub(crate) fn stack_overflow(stack: u32, top: u32) -> Option<ScriptError> {
 
 pub(crate) fn out_of_stack() -> ScriptError {
     ScriptError::Trap("a job needs more than its 64 KiB of stack".into())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(dead_code, reason = "each engine has one way")]
+pub(crate) enum Sharing {
+    Lent,
+    Imported { is_shared: bool },
 }
 
 pub(crate) struct Script {
@@ -1603,7 +1611,7 @@ fn exports(
     Ok((out, update, job))
 }
 
-pub(crate) fn link(wasm: &[u8], is_shared: bool, is_limited: bool) -> Linked<Script> {
+pub(crate) fn link(wasm: &[u8], sharing: Sharing, is_limited: bool) -> Linked<Script> {
     let sections = sections(wasm)?;
     let body = |wanted: u8| {
         let found = sections.iter().find(|(id, _)| *id == wanted);
@@ -1731,6 +1739,10 @@ pub(crate) fn link(wasm: &[u8], is_shared: bool, is_limited: bool) -> Linked<Scr
     let flush = signatures.len() as u32;
     let [refuel, updating] = [flush + 1, flush + 2];
     let (exported, update, job) = exports(body(section::EXPORT), &module, start, &changing, is)?;
+    let imported = match sharing {
+        Sharing::Imported { is_shared } if has_jobs => Some(is_shared),
+        _ => None,
+    };
     let mut jobs = None;
     if has_jobs {
         let mut memory = body(section::MEMORY);
@@ -1740,7 +1752,7 @@ pub(crate) fn link(wasm: &[u8], is_shared: bool, is_limited: bool) -> Linked<Scr
         let [least, most] = limits(&mut memory, MAX_PAGES)?;
         jobs = Some([least, most].map(|pages| pages + module.hidden_pages()));
     }
-    let (placed, place) = data(body(section::DATA), has_jobs)?;
+    let (placed, place) = data(body(section::DATA), imported.is_some())?;
     let mut place = has_jobs.then_some(place);
     let has_count = sections.iter().any(|(id, _)| *id == section::DATA_COUNT);
 
@@ -1759,7 +1771,7 @@ pub(crate) fn link(wasm: &[u8], is_shared: bool, is_limited: bool) -> Linked<Scr
             put_section(&mut out, section::GLOBAL, &globals);
         }
         let mut linked = Vec::with_capacity(body.0.len() + 16);
-        if *id == section::CODE && has_jobs && !has_count {
+        if *id == section::CODE && imported.is_some() && !has_count {
             let mut count = Vec::new();
             put(&mut count, Reader(&placed).u32()?);
             put_section(&mut out, section::DATA_COUNT, &count);
@@ -1777,14 +1789,14 @@ pub(crate) fn link(wasm: &[u8], is_shared: bool, is_limited: bool) -> Linked<Scr
             }
             section::IMPORT => {
                 let count = module.imports.len() as u32;
-                put(&mut linked, count + u32::from(has_jobs));
+                put(&mut linked, count + u32::from(imported.is_some()));
                 for _ in &module.imports {
                     put_name(&mut linked, FLUSH.0);
                     put_name(&mut linked, FLUSH.1);
                     linked.push(check::FUNC);
                     put(&mut linked, flush);
                 }
-                if let Some([least, most]) = jobs {
+                if let (Some(is_shared), Some([least, most])) = (imported, jobs) {
                     put_name(&mut linked, MEMORY.0);
                     put_name(&mut linked, MEMORY.1);
                     linked.extend([check::MEMORY, 1 | u8::from(is_shared) << 1]);
@@ -1827,7 +1839,7 @@ pub(crate) fn link(wasm: &[u8], is_shared: bool, is_limited: bool) -> Linked<Scr
                 }
                 let [least, most] = limits(&mut body, MAX_PAGES)?;
                 let pages = least + module.hidden_pages();
-                if has_jobs {
+                if imported.is_some() {
                     continue;
                 }
                 linked.extend([1, 1]);

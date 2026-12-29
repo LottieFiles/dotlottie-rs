@@ -1,8 +1,13 @@
-use super::{link::link, Script, ScriptError};
+use super::{
+    link::{link, Sharing},
+    Script, ScriptError,
+};
 use crate::assets::Assets;
 use crate::{ColorSpace, Player};
 
 const AT: u32 = 60_000;
+
+const APART: Sharing = Sharing::Imported { is_shared: false };
 
 fn script(more: &str, job: &str, body: &str) -> Vec<u8> {
     script_in([5, 20], more, job, body)
@@ -218,7 +223,7 @@ fn jobs_need_a_job() {
             (func (export "dotlottie:script/lifecycle@0.1.0#init") (param f32 f32))
             (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32)))"#
         );
-        link(&wat::parse_str(text).unwrap(), false, true).map(drop)
+        link(&wat::parse_str(text).unwrap(), APART, true).map(drop)
     };
     let job = r#"(func (export "dotlottie:script/work@0.1.0#job") (param i32))"#;
     assert_eq!(module(""), Err(ScriptError::MissingExport("work.job")));
@@ -300,7 +305,7 @@ fn the_stack_pointer_is_found() {
             (func (export "dotlottie:script/lifecycle@0.1.0#update") (param f32)
                 (local $a i32) {body}))"#
         );
-        let script = link(&wat::parse_str(text).unwrap(), false, true)?;
+        let script = link(&wat::parse_str(text).unwrap(), APART, true)?;
         let name = super::link::STACK.as_bytes();
         let at = script.code.windows(name.len()).position(|at| at == name);
         Ok(at.map(|at| script.code[at + name.len() + 1]))
@@ -361,7 +366,7 @@ fn many_globals_do_not_hold_up_the_linker() {
     );
     let wasm = wat::parse_str(text).unwrap();
     let start = std::time::Instant::now();
-    let ran = link(&wasm, false, true).map(drop);
+    let ran = link(&wasm, APART, true).map(drop);
     assert!(matches!(ran, Err(ScriptError::Unsupported(_))), "{ran:?}");
     assert!(start.elapsed().as_secs_f32() < 1.0, "{:?}", start.elapsed());
 }
@@ -376,9 +381,11 @@ fn a_script_without_jobs_is_linked_as_ever() {
             (drop (memory.grow (i32.const 1)))))"#,
     )
     .unwrap();
-    let [apart, shared] = [false, true].map(|is_shared| link(&wasm, is_shared, true).unwrap());
+    let ways = [APART, Sharing::Imported { is_shared: true }, Sharing::Lent];
+    let [apart, shared, lent] = ways.map(|sharing| link(&wasm, sharing, true).unwrap());
     assert_eq!(apart.jobs, None);
     assert_eq!(apart.code, shared.code);
+    assert_eq!(apart.code, lent.code);
 }
 
 fn counting(count: u32, turns: u32) -> Vec<u8> {

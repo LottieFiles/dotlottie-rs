@@ -2,9 +2,9 @@ use crate::scene::{Refused, NOT_FINITE};
 
 pub(crate) const GONE: Refused = "a thing of the GPU that is no more";
 pub(crate) const NOT_SHOWN: Refused = "a surface to show that is not of colors";
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", feature = "tvg-wg"))]
 pub(crate) const MAX_VALUES: usize = 4096;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", feature = "tvg-wg"))]
 pub(crate) const COLOR: u32 = 0;
 pub(crate) const HALF: u32 = 1;
 pub(crate) const MAX_SIDE: u32 = 4096;
@@ -44,7 +44,7 @@ fn check_finite(numbers: &[u8]) -> Result<(), Refused> {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", feature = "tvg-wg"))]
 pub(crate) fn check_values(values: &[u8]) -> Result<(), Refused> {
     if values.len() > 4 * MAX_VALUES {
         return Err("more than 4,096 numbers for a shader");

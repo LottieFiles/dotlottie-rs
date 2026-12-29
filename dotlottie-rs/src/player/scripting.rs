@@ -7,8 +7,16 @@ use crate::{
     ManifestInputValue, ManifestScript,
 };
 
+#[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+enum From {
+    File(String),
+    Data(Box<[u8]>, [f32; 2]),
+}
+
 pub(super) struct Scripting {
     script: Option<Script>,
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    from: Option<From>,
     error: Option<ScriptError>,
     log: (Log, CString),
     seed: Option<u32>,
@@ -17,6 +25,7 @@ pub(super) struct Scripting {
     autoplays: bool,
     kept_inputs: Kept,
     volume: f32,
+    #[cfg(target_arch = "wasm32")]
     gpu: Source,
     #[cfg(target_arch = "wasm32")]
     audio: Option<crate::sound::ScriptAudio>,
@@ -26,6 +35,8 @@ impl Default for Scripting {
     fn default() -> Self {
         Self {
             script: None,
+            #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+            from: None,
             error: None,
             log: Default::default(),
             seed: None,
@@ -34,6 +45,7 @@ impl Default for Scripting {
             autoplays: true,
             kept_inputs: Kept::default(),
             volume: 1.0,
+            #[cfg(target_arch = "wasm32")]
             gpu: Source::default(),
             #[cfg(target_arch = "wasm32")]
             audio: None,
@@ -47,6 +59,20 @@ impl Scripting {
         return Output::on(self.audio.clone(), self.volume);
         #[cfg(not(target_arch = "wasm32"))]
         Output::new(self.volume)
+    }
+
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    pub(super) fn let_go(&mut self) {
+        let Some(script) = self.script.take() else {
+            return;
+        };
+        let Some(inputs) = script.inputs() else {
+            return;
+        };
+        let ids = (0..).map_while(|number| Some((inputs.id(number)?, inputs.value(number)?)));
+        for (id, value) in ids.filter(|(_, value)| !matches!(value, InputValue::Trigger(_))) {
+            self.kept_inputs.set(id, value);
+        }
     }
 }
 
@@ -80,6 +106,10 @@ impl Player {
         let started = self.start_file_script(id);
         self.scripting.error = started.as_ref().err().cloned();
         self.scripting.is_of_file = true;
+        #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+        {
+            self.scripting.from = Some(From::File(id.to_owned()));
+        }
 
         started
     }
@@ -148,8 +178,40 @@ impl Player {
         self.unload_script();
         let started = self.start_script(wasm, width, height, Box::default());
         self.scripting.error = started.as_ref().err().cloned();
+        #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+        {
+            self.scripting.from = Some(From::Data(wasm.into(), [width, height]));
+        }
 
         started
+    }
+
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    pub(super) fn restart_script(&mut self) {
+        let from = self.scripting.from.take();
+        let started = match &from {
+            Some(From::File(id)) => self.start_file_script(id),
+            Some(From::Data(wasm, [width, height])) => {
+                self.start_script(wasm, *width, *height, Box::default())
+            }
+            None => Ok(()),
+        };
+        self.scripting.error = started.err();
+        self.scripting.from = from;
+    }
+
+    fn gpu(&self) -> Source {
+        #[cfg(target_arch = "wasm32")]
+        return self.scripting.gpu.clone();
+        #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+        {
+            if self.losses.are_too_many() {
+                return None;
+            }
+            unsafe { crate::webgpu::native::share(self.renderer.wg_device()) }
+        }
+        #[cfg(not(any(feature = "tvg-wg", target_arch = "wasm32")))]
+        Source::default()
     }
 
     fn start_script(
@@ -175,7 +237,7 @@ impl Player {
             log: self.scripting.log.0.clone(),
             seed: self.scripting.seed.unwrap_or_else(script::random),
             limit: self.scripting.limit,
-            gpu: self.scripting.gpu.clone(),
+            gpu: self.gpu(),
         };
         let mut script = Script::load_on(wasm, size, given, &matrix, canvas)?;
         let overlay = script.scene(|scene| Overlay(scene.paint().cast()));
@@ -207,6 +269,11 @@ impl Player {
     pub fn unload_script(&mut self) {
         self.scripting.error = None;
         self.scripting.is_of_file = false;
+        #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+        {
+            self.scripting.from = None;
+            self.losses.count = 0;
+        }
         self.drop_script();
     }
 

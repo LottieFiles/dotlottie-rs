@@ -1,10 +1,8 @@
 use std::rc::Rc;
 
-use web_sys::{GpuDevice, GpuTextureFormat};
-
-use super::device::{image, Device, Image, SLOTS};
 use super::rules::{pixel_bytes, COLOR};
-use super::web::{Canvas, Look, Material, Shader};
+use super::some::{Canvas, Look, Material, Shader};
+use super::sys::{held, image, Device, Held, Image, SLOTS};
 use crate::renderer::tvg;
 use crate::scene::Refused;
 
@@ -21,7 +19,7 @@ pub(super) struct Easel {
     image: Box<Image>,
     size: [u32; 2],
     material: Option<Material>,
-    _device: Box<GpuDevice>,
+    _device: Held,
 }
 
 impl Easel {
@@ -29,9 +27,9 @@ impl Easel {
         BYTES_A_PIXEL * pixel_bytes(size, COLOR)
     }
 
-    pub(super) fn new(device: &GpuDevice, size: [u32; 2]) -> Result<Self, Refused> {
-        let device = Box::new(device.clone());
-        let image = Box::new(image(&device, size, GpuTextureFormat::Bgra8unorm)?);
+    pub(super) fn new(device: &Device, size: [u32; 2]) -> Result<Self, Refused> {
+        let image = Box::new(image(&device.raw, size, device.screen())?);
+        let device = held(device);
         let raw = unsafe {
             let raw = tvg::tvg_wgcanvas_create(tvg::Tvg_Engine_Option_TVG_ENGINE_OPTION_DEFAULT);
             tvg::tvg_wgcanvas_set_target(

@@ -20,6 +20,24 @@ include = [
     "/deps/thorvg/LICENSE",
     "/deps/thorvg/inc/**",
     "/deps/thorvg/src/**",
+    "/deps/wamr/LICENSE",
+    "/deps/wamr/core/*.h",
+    "/deps/wamr/core/iwasm/aot/aot_runtime.h",
+    "/deps/wamr/core/iwasm/common/*.[ch]",
+    "/deps/wamr/core/iwasm/common/arch/invokeNative_{aarch64,em64}_simd.s",
+    "/deps/wamr/core/iwasm/compilation/aot.h",
+    "/deps/wamr/core/iwasm/include/*.h",
+    "/deps/wamr/core/iwasm/interpreter/*.[ch]",
+    "/deps/wamr/core/shared/mem-alloc/**/*.[ch]",
+    "/deps/wamr/core/shared/platform/{android,darwin,include}/*.[ch]",
+    "/deps/wamr/core/shared/platform/common/memory/*.[ch]",
+    "/deps/wamr/core/shared/platform/common/posix/*.[ch]",
+    "/deps/wamr/core/shared/utils/*.[ch]",
+    "/deps/simde/COPYING",
+    "/deps/simde/*.h",
+    "/deps/simde/wasm/simd128.h",
+    "/deps/webgpu-headers/LICENSE",
+    "/deps/webgpu-headers/webgpu.h",
 ]
 
 [package.metadata.docs.rs]
@@ -35,7 +53,7 @@ c_api = ["dep:bitflags", "dep:cbindgen"]
 tvg = []
 tvg-log = []
 tvg-cpu = ["tvg"]
-tvg-wg = ["tvg"]
+tvg-wg = ["tvg", "dep:wgpu"]
 tvg-gl = ["tvg"]
 tvg-lottie-expressions = []
 tvg-jpg = []
@@ -72,10 +90,11 @@ ndk-context = { version = "0.1", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rodio = { version = "0.23", optional = true, default-features = false, features = ["playback", "mp3"] }
-
-[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
-wasmtime = { version = "50.0.4", optional = true, default-features = false, features = ["cranelift", "runtime", "std", "threads"] }
 libc = { version = "0.2", optional = true }
+wgpu = { version = "29.0.4", optional = true, default-features = false, features = ["dx12", "metal", "parking_lot", "std", "vulkan", "wgsl"] }
+
+[target.'cfg(all(not(script_wamr), any(target_os = "linux", target_os = "windows", all(target_os = "macos", script_wasmtime))))'.dependencies]
+wasmtime = { version = "50.0.4", optional = true, default-features = false, features = ["cranelift", "runtime", "std", "threads"] }
 
 [target.wasm32-unknown-unknown.dependencies]
 wasm-bindgen = "0.2.130"
@@ -137,3 +156,6 @@ required-features = ["state-machines"]
 [[bench]]
 name = "benchmarks"
 harness = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(script_wamr)", "cfg(script_wasmtime)"] }

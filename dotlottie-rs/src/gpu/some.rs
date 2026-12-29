@@ -1,20 +1,20 @@
 use std::rc::Rc;
 
-use web_sys::{GpuBuffer, GpuDevice, GpuShaderModule};
-
-use super::device::{color_format, Device, Group, Image, Pipelines, DEPTH, SLOTS, VALUES_STEP};
 use super::easel::Easel;
 use super::lent::Lent;
 use super::rules::{
     check_mesh, check_pixels, check_surface, check_values, pixel_bytes, pixel_count, pixel_work,
     put, Kept, COLOR, GONE, MAX_VALUES, NOT_SHOWN,
 };
+use super::sys::{
+    color_format, Buffer, Device, Group, Image, Module, Pipelines, Raw, DEPTH, SLOTS, VALUES_STEP,
+};
 use super::verdict::{Mistakes, Verdict};
 use super::wgsl::Uses;
 use crate::renderer::tvg::Tvg_Paint;
 use crate::scene::{Refused, Scene};
 
-pub(crate) type Source = Option<GpuDevice>;
+pub(crate) type Source = Option<Raw>;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Look {
@@ -26,7 +26,7 @@ pub(super) struct Look {
 
 pub(super) struct Shader {
     pub(super) name: String,
-    pub(super) raw: GpuShaderModule,
+    pub(super) raw: Module,
     pub(super) bindings: u32,
     pub(super) values: usize,
     pub(super) pipelines: Pipelines,
@@ -91,7 +91,7 @@ impl Material {
 }
 
 pub(super) struct Mesh {
-    pub(super) buffers: Option<[GpuBuffer; 2]>,
+    pub(super) buffers: Option<[Buffer; 2]>,
     pub(super) count: u32,
     layout: Vec<u8>,
     bytes: u64,
@@ -469,7 +469,7 @@ impl Gpu {
         device.submit()?;
         let easel = match &mut self.easel {
             Some(easel) => easel,
-            none => none.insert(Easel::new(&device.raw, size)?),
+            none => none.insert(Easel::new(device, size)?),
         };
         easel.draw(paint)?;
 
@@ -522,6 +522,14 @@ impl Gpu {
         }
 
         Ok(())
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) fn texture(&self, at: u32) -> &super::sys::Texture {
+        let surface = self.surfaces[at as usize].as_ref();
+        let canvas = surface.and_then(|surface| surface.canvas.as_ref());
+
+        &canvas.expect("it is there").now.texture
     }
 
     pub(crate) fn drop_shader(&mut self, at: u32) {

@@ -25,6 +25,8 @@ use std::sync::Arc;
 
 #[cfg(feature = "experimental-scripting")]
 mod scripting;
+#[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+mod window;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -219,6 +221,8 @@ pub enum CompletionEvent {
 pub struct Player {
     #[cfg(feature = "experimental-scripting")]
     scripting: scripting::Scripting,
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    losses: window::Losses,
     pub(crate) renderer: Box<dyn LottieRenderer>,
     pixels: Option<Pixels>,
     retired_pixels: Vec<Pixels>,
@@ -309,6 +313,8 @@ impl Player {
         Player {
             #[cfg(feature = "experimental-scripting")]
             scripting: Default::default(),
+            #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+            losses: Default::default(),
             pixels: None,
             retired_pixels: Vec::new(),
             renderer: <dyn LottieRenderer>::new(renderer),
@@ -940,14 +946,19 @@ impl Player {
         });
     }
 
+    fn is_drawn(&self) -> bool {
+        !self.renderer.updated()
+    }
+
     pub fn render(&mut self) -> Result<()> {
         #[cfg(feature = "experimental-scripting")]
         self.fit_script();
         self.renderer.render()?;
 
-        let frame_no = self.current_frame();
-
-        self.event_queue.push(PlayerEvent::Render { frame_no });
+        if self.is_drawn() {
+            let frame_no = self.current_frame();
+            self.event_queue.push(PlayerEvent::Render { frame_no });
+        }
 
         // Completion logic only applies during active playback — not when the
         // caller renders manually (e.g. scrubbing while paused/stopped).
@@ -1313,23 +1324,32 @@ impl Player {
 
     /// Set WebGPU rendering target.
     ///
-    /// All WebGPU objects must remain valid while the player is using them.
-    #[allow(clippy::too_many_arguments)]
-    pub fn set_wg_target<
-        D: crate::renderer::WgpuDevice,
-        I: crate::renderer::WgpuInstance,
-        T: crate::renderer::WgpuTarget,
-    >(
+    /// # Safety
+    /// What the window points to must stay alive until another is set, or the player is dropped.
+    #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+    pub unsafe fn set_wg_target(
         &mut self,
-        device: &D,
-        instance: &I,
-        target: &T,
+        window: Option<crate::Window>,
         width: u32,
         height: u32,
-        target_type: crate::renderer::WgpuTargetType,
     ) -> Result<()> {
-        self.renderer
-            .set_wg_target(device, instance, target, width, height, target_type)?;
+        let target = crate::renderer::WgTarget::Window(window);
+        unsafe { self.renderer.set_wg_target(target, width, height)? };
+
+        Ok(())
+    }
+
+    #[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+    pub(crate) unsafe fn set_wg_surface(
+        &mut self,
+        device: *mut std::ffi::c_void,
+        surface: *mut std::ffi::c_void,
+        width: u32,
+        height: u32,
+    ) -> Result<()> {
+        let target = crate::renderer::WgTarget::Surface { device, surface };
+        unsafe { self.renderer.set_wg_target(target, width, height)? };
+
         Ok(())
     }
 
@@ -2021,6 +2041,10 @@ impl Player {
     pub fn tick(&mut self, dt: f32) -> Result<bool> {
         let dt = dt.max(0.0);
 
+        #[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+        if !self.recover(dt) {
+            return Ok(false);
+        }
         #[cfg(feature = "experimental-scripting")]
         self.run_script(dt);
 
@@ -2028,7 +2052,7 @@ impl Player {
             match self.tween_advance(dt) {
                 Ok(_) => {
                     self.render()?;
-                    Ok(true)
+                    Ok(self.is_drawn())
                 }
                 Err(e) => Err(e),
             }
@@ -2047,7 +2071,7 @@ impl Player {
                 let _ = self.apply_frame(next_frame);
             }
             self.render()?;
-            Ok(true)
+            Ok(self.is_drawn())
         }
     }
 

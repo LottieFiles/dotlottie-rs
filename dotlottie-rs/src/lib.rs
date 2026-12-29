@@ -4,6 +4,7 @@ mod audio;
 #[cfg(feature = "dotlottie")]
 pub mod dotlottie;
 mod event_queue;
+/// cbindgen:ignore
 #[cfg(feature = "experimental-scripting")]
 mod gpu;
 pub(crate) mod json;
@@ -24,6 +25,9 @@ pub mod string;
 #[cfg(feature = "theming")]
 pub mod theme;
 mod tween;
+/// cbindgen:ignore
+#[cfg(all(feature = "tvg-wg", not(target_arch = "wasm32")))]
+mod webgpu;
 
 #[cfg(feature = "c_api")]
 pub mod c_api;
@@ -59,7 +63,7 @@ pub use renderer::{
     ColorSpace, ColorValue, Drawable, GlContext, GlDisplay, GlSurface, GradientSlot, GradientStop,
     ImageSlot, LottieKeyframe, LottieProperty, Marker, PositionSlot, Renderer, Rgba, ScalarSlot,
     ScalarValue, Segment, Shape, SlotType, TextCaps, TextDocument, TextJustify, TextKeyframe,
-    TextSlot, VectorSlot, WgpuDevice, WgpuInstance, WgpuTarget, WgpuTargetType,
+    TextSlot, VectorSlot, Window,
 };
 #[cfg(feature = "tvg")]
 pub use renderer::{TvgAnimation, TvgRenderer, TvgShape};

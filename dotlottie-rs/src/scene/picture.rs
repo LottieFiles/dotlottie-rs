@@ -45,7 +45,7 @@ pub(super) struct Picture {
     natural: [f32; 2],
     size: Option<[f32; 2]>,
     pixels: Option<Rc<Vec<u32>>>,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", feature = "tvg-wg"))]
     token: *const u32,
 }
 
@@ -56,7 +56,7 @@ impl Picture {
         natural: [0.0; 2],
         size: None,
         pixels: None,
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", feature = "tvg-wg"))]
         token: ptr::null(),
     };
 
@@ -75,7 +75,7 @@ impl Picture {
 
     fn forget(&mut self) {
         (self.file, self.pixels) = (None, None);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", feature = "tvg-wg"))]
         {
             self.token = ptr::null();
         }
@@ -318,7 +318,7 @@ impl Scene {
         self.picture(id).map(drop)
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", feature = "tvg-wg"))]
     pub(crate) unsafe fn show_token(
         &mut self,
         id: u32,
@@ -337,7 +337,7 @@ impl Scene {
         Ok(())
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", feature = "tvg-wg"))]
     pub(crate) fn shows(&self, token: *const u32) -> bool {
         self.pictures.iter().any(|picture| picture.token == token)
     }

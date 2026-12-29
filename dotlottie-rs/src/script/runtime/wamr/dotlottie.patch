@@ -1,0 +1,336 @@
+diff --git a/core/iwasm/interpreter/wasm_interp_fast.c b/core/iwasm/interpreter/wasm_interp_fast.c
+index 1c744f9..716d9bb 100644
+--- a/core/iwasm/interpreter/wasm_interp_fast.c
++++ b/core/iwasm/interpreter/wasm_interp_fast.c
+@@ -919,6 +919,11 @@ copy_stack_values(WASMModuleInstance *module, uint32 *frame_lp, uint32 arity,
+         else {
+             tmp_buf[buf_index] = frame_lp[src];
+             tmp_buf[buf_index + 1] = frame_lp[src + 1];
++            /* dotlottie: these two were left out */
++            if (cell == 4) {
++                tmp_buf[buf_index + 2] = frame_lp[src + 2];
++                tmp_buf[buf_index + 3] = frame_lp[src + 3];
++            }
+ #if WASM_ENABLE_GC != 0
+             tmp_ref_buf[buf_index] = frame_ref[src];
+             tmp_ref_buf[buf_index + 1] = frame_ref[src + 1];
+@@ -943,6 +948,10 @@ copy_stack_values(WASMModuleInstance *module, uint32 *frame_lp, uint32 arity,
+         else {
+             frame_lp[dst] = tmp_buf[buf_index];
+             frame_lp[dst + 1] = tmp_buf[buf_index + 1];
++            if (cell == 4) {
++                frame_lp[dst + 2] = tmp_buf[buf_index + 2];
++                frame_lp[dst + 3] = tmp_buf[buf_index + 3];
++            }
+ #if WASM_ENABLE_GC != 0
+             frame_ref[dst] = tmp_ref_buf[buf_index];
+             frame_ref[dst + 1] = tmp_ref_buf[buf_index + 1];
+@@ -1477,6 +1486,9 @@ wasm_interp_dump_op_count()
+ 
+ #if WASM_ENABLE_LABELS_AS_VALUES != 0
+ static void **global_handle_table;
++#include "dotlottie_ops.h"
++static void *dotlottie_labels[DL_OP_COUNT];
++static void *dotlottie_simd_labels[256];
+ #endif
+ 
+ static inline uint8 *
+@@ -1590,6 +1602,19 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
+ #undef HANDLE_OPCODE
+     if (exec_env == NULL) {
+         global_handle_table = (void **)handle_table;
++        dotlottie_labels[DL_OP_BURN] = &&DL_BURN;
++        dotlottie_labels[DL_OP_RECORD_0 + 0] = &&DL_RECORD_0;
++        dotlottie_labels[DL_OP_RECORD_0 + 1] = &&DL_RECORD_1;
++        dotlottie_labels[DL_OP_RECORD_0 + 2] = &&DL_RECORD_2;
++        dotlottie_labels[DL_OP_RECORD_0 + 3] = &&DL_RECORD_3;
++        dotlottie_labels[DL_OP_RECORD_0 + 4] = &&DL_RECORD_4;
++        dotlottie_labels[DL_OP_RECORD_0 + 5] = &&DL_RECORD_5;
++        dotlottie_labels[DL_OP_RECORD_0 + 6] = &&DL_RECORD_6;
++        dotlottie_labels[DL_OP_RECORD_0 + 7] = &&DL_RECORD_7;
++        dotlottie_labels[DL_OP_RECORD_0 + 8] = &&DL_RECORD_8;
++        dotlottie_labels[DL_OP_LISTS] = &&DL_LISTS;
++        /* made by build.rs, which gives each `case SIMD_..` below a label */
++#include "dotlottie_simd.h"
+         return;
+     }
+ #endif
+@@ -1631,6 +1656,8 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
+                 HANDLE_OP_END();
+             }
+ 
++#include "dotlottie_interp.h"
++
+             HANDLE_OP(WASM_OP_ELSE)
+             {
+                 frame_ip = (uint8 *)LOAD_PTR(frame_ip);
+@@ -5057,6 +5084,11 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
+                     PUT_I64_TO_ADDR((uint32 *)(frame_lp + local_offset),
+                                     GET_I64_FROM_ADDR(frame_lp + addr1));
+                 }
++                /* dotlottie: one that is far away was refused */
++                else if (local_type == VALUE_TYPE_V128) {
++                    PUT_V128_TO_ADDR(frame_lp + local_offset,
++                                     GET_V128_FROM_ADDR(frame_lp + addr1));
++                }
+ #if WASM_ENABLE_GC != 0
+                 else if (wasm_is_type_reftype(local_type)) {
+                     PUT_REF_TO_ADDR((uint32 *)(frame_lp + local_offset),
+@@ -5868,14 +5900,15 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
+     ({                                                                  \
+         bh_assert(sizeof(V128) == sizeof(simde_v128_t));                \
+         simde_v128_t se_v;                                              \
+-        bh_memcpy_s(&se_v, sizeof(simde_v128_t), &(s_v), sizeof(V128)); \
++        /* dotlottie: these two called bh_memcpy_s, which is not inlined */ \
++        memcpy(&se_v, &(s_v), sizeof(V128));                                \
+         se_v;                                                           \
+     })
+ 
+ #define SIMDE_V128_TO_SIMD_V128(sv, v)                                \
+     do {                                                              \
+         bh_assert(sizeof(V128) == sizeof(simde_v128_t));              \
+-        bh_memcpy_s(&(v), sizeof(V128), &(sv), sizeof(simde_v128_t)); \
++        memcpy(&(v), &(sv), sizeof(V128));                            \
+     } while (0)
+ 
+             HANDLE_OP(WASM_OP_SIMD_PREFIX)
+@@ -7833,6 +7866,18 @@ wasm_interp_get_handle_table(void)
+     wasm_interp_call_func_bytecode(&module, NULL, NULL, NULL);
+     return global_handle_table;
+ }
++
++void **
++wasm_interp_get_dotlottie_labels(void)
++{
++    return dotlottie_labels;
++}
++
++void **
++wasm_interp_get_dotlottie_simd_labels(void)
++{
++    return dotlottie_simd_labels;
++}
+ #endif
+ 
+ #if WASM_ENABLE_GC != 0
+diff --git a/core/iwasm/interpreter/wasm_loader.c b/core/iwasm/interpreter/wasm_loader.c
+index 1d2ad4b..113abd0 100644
+--- a/core/iwasm/interpreter/wasm_loader.c
++++ b/core/iwasm/interpreter/wasm_loader.c
+@@ -8762,7 +8762,9 @@ wasm_loader_push_frame_ref(WASMLoaderContext *ctx, uint8 type, char *error_buf,
+ 
+     if (ctx->stack_cell_num > ctx->max_stack_cell_num) {
+         ctx->max_stack_cell_num = ctx->stack_cell_num;
+-        if (ctx->max_stack_cell_num > UINT16_MAX) {
++        /* dotlottie: was UINT16_MAX. The stack is walked at each block and each
++           write of a local, so a deep one takes minutes to load. */
++        if (ctx->max_stack_cell_num > 4096) {
+             set_error_buf(error_buf, error_buf_size,
+                           "operand stack depth limit exceeded");
+             return false;
+@@ -9949,6 +9951,13 @@ cmp_i32_const(const void *p_i32_const1, const void *p_i32_const2)
+     return (i32_const1 < i32_const2) ? -1 : (i32_const1 > i32_const2) ? 1 : 0;
+ }
+ 
++/* dotlottie: a frame has the constants of vectors first, then those of 64 bits,
++   then those of 32. Upstream had vectors and 64 bits in one place, and did not
++   put any vector there yet. */
++#define DL_CONST_CELLS(ctx)                               \
++    ((ctx)->v128_const_num * 4 + (ctx)->i64_const_num * 2 \
++     + (ctx)->i32_const_num)
++
+ static int
+ cmp_v128_const(const void *p_v128_const1, const void *p_v128_const2)
+ {
+@@ -9985,7 +9994,7 @@ wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
+              * dynamic_offset advances identically in both passes. If it is
+              * not in the table, return inline (0); Pass 2's bsearch will
+              * also miss it and inline it, keeping the passes in sync. */
+-            if (ctx->i64_const_num * 2 + ctx->i32_const_num > INT16_MAX - 2) {
++            if (DL_CONST_CELLS(ctx) > INT16_MAX - 2) {
+                 for (uint32 i = 0; i < ctx->i64_const_num; i++) {
+                     if (ctx->i64_consts[i] == *(int64 *)value) {
+                         *offset = -1;
+@@ -10016,7 +10025,7 @@ wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
+         }
+         else if (type == VALUE_TYPE_V128) {
+             /* No slot left, emit const instead */
+-            if (ctx->v128_const_num * 4 > INT16_MAX - 2) {
++            if (DL_CONST_CELLS(ctx) > INT16_MAX - 4) {
+                 for (uint32 i = 0; i < ctx->v128_const_num; i++) {
+                     if (memcmp(&ctx->v128_consts[i], value, sizeof(V128))
+                         == 0) {
+@@ -10053,7 +10062,7 @@ wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
+             bh_assert(type == VALUE_TYPE_I32 || type == VALUE_TYPE_F32);
+ 
+             /* No slot left, emit const instead */
+-            if (ctx->i64_const_num * 2 + ctx->i32_const_num > INT16_MAX - 1) {
++            if (DL_CONST_CELLS(ctx) > INT16_MAX - 1) {
+                 for (uint32 i = 0; i < ctx->i32_const_num; i++) {
+                     if (ctx->i32_consts[i] == *(int32 *)value) {
+                         *offset = -1;
+@@ -10110,8 +10119,8 @@ wasm_loader_get_const_offset(WASMLoaderContext *ctx, uint8 type, void *value,
+             }
+ 
+             /* constant index is encoded as negative value */
+-            *offset = -(int32)(ctx->v128_const_num)
+-                      + (int32)(v128_const - ctx->v128_consts);
++            *offset = -(int32)DL_CONST_CELLS(ctx)
++                      + (int32)(v128_const - ctx->v128_consts) * 4;
+         }
+ 
+         else {
+@@ -11601,6 +11610,9 @@ read_leb_quick(uint8 **p_buf, uint32 maxbits, bool sign)
+ #define pb_read_leb_mem_offset pb_read_leb_uint32
+ #endif
+ 
++#include "dotlottie_ops.h"
++#include "dotlottie_loader.h"
++
+ #endif /* end of WASM_ENABLE_FAST_INTERP != 0 */
+ 
+ static bool
+@@ -11643,6 +11655,8 @@ wasm_loader_prepare_bytecode(WASMModule *module, WASMFunction *func,
+      * the end opcode and then raising the exception.
+      */
+     bool pending_exception = false;
++    DLState dotlottie = { 0 };
++    void **dl_simd_labels = wasm_interp_get_dotlottie_simd_labels();
+ 
+     LOG_OP("\nProcessing func | [%d] params | [%d] locals | [%d] return\n",
+            func->param_cell_num, func->local_cell_num, func->ret_cell_num);
+@@ -11807,6 +11821,10 @@ re_scan:
+     while (p < p_end) {
+         opcode = *p++;
+ #if WASM_ENABLE_FAST_INTERP != 0
++        if (!dl_read(loader_ctx, module, &dotlottie, param_count + local_count,
++                     local_offsets, &p, p_end, &opcode, &last_op, error_buf,
++                     error_buf_size))
++            goto fail;
+         p_org = p;
+         disable_emit = false;
+         emit_label(opcode);
+@@ -13362,6 +13380,9 @@ re_scan:
+                         if (wasm_is_type_reftype(type))
+                             opcode_tmp = WASM_OP_SELECT_T;
+ #endif
++                    }
++                    /* dotlottie: this was not done for a v128 */
++                    {
+ #if WASM_ENABLE_LABELS_AS_VALUES != 0
+ #if WASM_CPU_SUPPORTS_UNALIGNED_ADDR_ACCESS != 0
+                         *(void **)(p_code_compiled_tmp - sizeof(void *)) =
+@@ -13842,7 +13863,11 @@ re_scan:
+                         loader_ctx->frame_offset -= 2;
+                         loader_ctx->dynamic_offset -= 2;
+                     }
+-                    else {
++                    else if (preserve_local
++                             || !dl_merge(loader_ctx, last_op,
++                                          dotlottie.vector_left_one,
++                                          local_type, (int16)local_offset,
++                                          false)) {
+                         if (is_32bit_type(local_type)) {
+                             emit_label(EXT_OP_SET_LOCAL_FAST);
+                             emit_byte(loader_ctx, (uint8)local_offset);
+@@ -13924,6 +13949,11 @@ re_scan:
+                         &preserve_local, error_buf, error_buf_size)))
+                     goto fail;
+ 
++                if (!preserve_local && !cur_block->is_stack_polymorphic
++                    && dl_merge(loader_ctx, last_op, dotlottie.vector_left_one,
++                                local_type, (int16)local_offset, true))
++                    break;
++
+                 if (local_offset < 256
+ #if WASM_ENABLE_GC != 0
+                     && !wasm_is_type_reftype(local_type)
+@@ -15988,7 +16018,15 @@ re_scan:
+                 pb_read_leb_uint32(p, p_end, opcode1);
+ 
+ #if WASM_ENABLE_FAST_INTERP != 0
+-                emit_byte(loader_ctx, opcode1);
++                skip_label();
++                /* dotlottie: straight to the instruction. What is not one is
++                   refused below. */
++                wasm_loader_emit_ptr(loader_ctx,
++                                     dl_simd_labels[opcode1 & 0xff]);
++                dotlottie.vector_left_one =
++                    opcode1 != SIMD_v128_store
++                    && !(opcode1 >= SIMD_v128_store8_lane
++                         && opcode1 <= SIMD_v128_store64_lane);
+ #endif
+ 
+                 /* follow the order of enum WASMSimdEXTOpcode in wasm_opcode.h
+@@ -16063,8 +16101,20 @@ re_scan:
+                         CHECK_BUF1(p, p_end, 16);
+ #if WASM_ENABLE_FAST_INTERP != 0
+                         wasm_runtime_read_v128(p, &high, &low);
+-                        emit_uint64(loader_ctx, high);
+-                        emit_uint64(loader_ctx, low);
++                        /* dotlottie: kept in the frame, as numbers are */
++                        V128 v128_const;
++                        v128_const.i64x2[0] = (int64)high;
++                        v128_const.i64x2[1] = (int64)low;
++                        skip_label();
++                        disable_emit = true;
++                        GET_CONST_OFFSET(VALUE_TYPE_V128, v128_const);
++                        if (operand_offset == 0) {
++                            disable_emit = false;
++                            wasm_loader_emit_ptr(loader_ctx,
++                                                 dl_simd_labels[opcode1]);
++                            emit_uint64(loader_ctx, high);
++                            emit_uint64(loader_ctx, low);
++                        }
+ #endif
+                         p += 16;
+                         PUSH_V128();
+@@ -16865,24 +16915,20 @@ re_scan:
+                   loader_malloc((uint64)sizeof(uint32) * func->const_cell_num,
+                                 error_buf, error_buf_size)))
+             goto fail;
++        uint8 *consts = func->consts;
++        if (loader_ctx->v128_const_num > 0) {
++            memcpy(consts, loader_ctx->v128_consts,
++                   sizeof(V128) * loader_ctx->v128_const_num);
++            consts += sizeof(V128) * loader_ctx->v128_const_num;
++        }
+         if (loader_ctx->i64_const_num > 0) {
+-            bh_memcpy_s(func->consts,
+-                        (uint32)sizeof(int64) * loader_ctx->i64_const_num,
+-                        loader_ctx->i64_consts,
+-                        (uint32)sizeof(int64) * loader_ctx->i64_const_num);
++            memcpy(consts, loader_ctx->i64_consts,
++                   sizeof(int64) * loader_ctx->i64_const_num);
++            consts += sizeof(int64) * loader_ctx->i64_const_num;
+         }
+         if (loader_ctx->i32_const_num > 0) {
+-            bh_memcpy_s(func->consts
+-                            + sizeof(int64) * loader_ctx->i64_const_num,
+-                        (uint32)sizeof(int32) * loader_ctx->i32_const_num,
+-                        loader_ctx->i32_consts,
+-                        (uint32)sizeof(int32) * loader_ctx->i32_const_num);
+-        }
+-        if (loader_ctx->v128_const_num > 0) {
+-            bh_memcpy_s(func->consts,
+-                        (uint32)sizeof(V128) * loader_ctx->v128_const_num,
+-                        loader_ctx->v128_consts,
+-                        (uint32)sizeof(V128) * loader_ctx->v128_const_num);
++            memcpy(consts, loader_ctx->i32_consts,
++                   sizeof(int32) * loader_ctx->i32_const_num);
+         }
+     }
+ 
+diff --git a/core/shared/platform/common/posix/posix_memmap.c b/core/shared/platform/common/posix/posix_memmap.c
+--- a/core/shared/platform/common/posix/posix_memmap.c
++++ b/core/shared/platform/common/posix/posix_memmap.c
+@@ -43,7 +43,8 @@ os_mmap(void *hint, size_t size, int prot, int flags, os_file_handle file)
+     int map_prot = PROT_NONE;
+ #if (defined(__APPLE__) || defined(__MACH__)) && defined(__arm64__) \
+     && defined(TARGET_OS_OSX) && TARGET_OS_OSX != 0
+-    int map_flags = MAP_ANONYMOUS | MAP_PRIVATE | MAP_JIT;
++    /* dotlottie: without MAP_JIT, which a hardened macOS app may not use */
++    int map_flags = MAP_ANONYMOUS | MAP_PRIVATE;
+ #else
+     int map_flags = MAP_ANONYMOUS | MAP_PRIVATE;
+ #endif

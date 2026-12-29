@@ -29,6 +29,183 @@ pub enum DotLottieResult {
     AnimationNotFound = 9,
     /// The animation data is not Lottie JSON the renderer can load.
     InvalidAnimation = 10,
+    InvalidScript = 11,
+    SimdUnsupported = 12,
+    ScriptNotFound = 13,
+    ScriptTimeout = 14,
+}
+
+/// cbindgen:prefix-with-name=true
+#[repr(C)]
+pub enum DotLottieInputKind {
+    PointerMove = 1,
+    PointerDown = 2,
+    PointerUp = 3,
+    PointerLeave = 4,
+    PointerCancel = 5,
+    Wheel = 6,
+    KeyDown = 7,
+    KeyUp = 8,
+    Text = 9,
+    Blur = 10,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct DotLottieInputEvent {
+    pub kind: u8,
+    pub modifiers: u8,
+    pub pointer: u16,
+    pub code: u32,
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub pressure: f32,
+    pub age: f32,
+}
+
+#[cfg(feature = "experimental-scripting")]
+impl From<DotLottieInputEvent> for crate::InputEvent {
+    fn from(event: DotLottieInputEvent) -> Self {
+        Self {
+            kind: event.kind,
+            modifiers: event.modifiers,
+            pointer: event.pointer,
+            code: event.code,
+            x: event.x,
+            y: event.y,
+            dx: event.dx,
+            dy: event.dy,
+            pressure: event.pressure,
+            age: event.age,
+        }
+    }
+}
+
+/// cbindgen:prefix-with-name=true
+#[repr(C)]
+pub enum DotLottieScriptInputKind {
+    Number = 0,
+    Boolean = 1,
+    Color = 2,
+    Choice = 3,
+    Text = 4,
+    Trigger = 5,
+    Numbers = 6,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DotLottieScriptText {
+    pub data: *const c_char,
+    pub len: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DotLottieScriptNumbers {
+    pub data: *const f32,
+    pub len: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union DotLottieScriptInputData {
+    pub number: f32,
+    pub boolean: bool,
+    pub color: u32,
+    pub choice: u32,
+    pub text: DotLottieScriptText,
+    pub trigger: u32,
+    pub numbers: DotLottieScriptNumbers,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DotLottieScriptInput {
+    pub kind: u32,
+    pub data: DotLottieScriptInputData,
+}
+
+#[cfg(feature = "experimental-scripting")]
+impl DotLottieScriptInput {
+    pub(crate) unsafe fn read<'a>(&self) -> Option<crate::InputValue<'a>> {
+        use crate::InputValue;
+
+        unsafe fn list<'a, T>(data: *const T, len: usize) -> Option<&'a [T]> {
+            if len == 0 {
+                return Some(&[]);
+            }
+            let is_there = !data.is_null() && data.is_aligned();
+            is_there.then(|| unsafe { std::slice::from_raw_parts(data, len) })
+        }
+
+        unsafe {
+            Some(match self.kind {
+                0 => InputValue::Number(self.data.number),
+                1 => InputValue::Boolean((&raw const self.data.boolean).cast::<u8>().read() != 0),
+                2 => InputValue::Color(self.data.color),
+                3 => InputValue::Choice(self.data.choice),
+                4 => {
+                    let text = list(self.data.text.data.cast::<u8>(), self.data.text.len)?;
+                    InputValue::Text(std::str::from_utf8(text).ok()?)
+                }
+                5 => InputValue::Trigger(self.data.trigger),
+                6 => InputValue::Numbers(list(self.data.numbers.data, self.data.numbers.len)?),
+                _ => return None,
+            })
+        }
+    }
+}
+
+#[cfg(feature = "experimental-scripting")]
+impl From<crate::InputValue<'_>> for DotLottieScriptInput {
+    fn from(value: crate::InputValue<'_>) -> Self {
+        use crate::InputValue;
+        use {DotLottieScriptInputData as Data, DotLottieScriptInputKind as Kind};
+
+        let (kind, data) = match value {
+            InputValue::Number(number) => (Kind::Number, Data { number }),
+            InputValue::Boolean(boolean) => (Kind::Boolean, Data { boolean }),
+            InputValue::Color(color) => (Kind::Color, Data { color }),
+            InputValue::Choice(choice) => (Kind::Choice, Data { choice }),
+            InputValue::Text(text) => {
+                let text = DotLottieScriptText {
+                    data: text.as_ptr().cast(),
+                    len: text.len(),
+                };
+                (Kind::Text, Data { text })
+            }
+            InputValue::Trigger(trigger) => (Kind::Trigger, Data { trigger }),
+            InputValue::Numbers(numbers) => {
+                let numbers = DotLottieScriptNumbers {
+                    data: numbers.as_ptr(),
+                    len: numbers.len(),
+                };
+                (Kind::Numbers, Data { numbers })
+            }
+        };
+
+        Self {
+            kind: kind as u32,
+            data,
+        }
+    }
+}
+
+#[cfg(feature = "experimental-scripting")]
+impl From<crate::ScriptError> for DotLottieResult {
+    fn from(err: crate::ScriptError) -> Self {
+        use crate::ScriptError;
+        match err {
+            ScriptError::SimdUnsupported => DotLottieResult::SimdUnsupported,
+            ScriptError::NoTarget => DotLottieResult::InsufficientCondition,
+            ScriptError::NotFound(_) => DotLottieResult::ScriptNotFound,
+            ScriptError::OutOfFuel => DotLottieResult::ScriptTimeout,
+            _ => DotLottieResult::InvalidScript,
+        }
+    }
 }
 
 impl From<PlayerError> for DotLottieResult {
@@ -148,20 +325,15 @@ pub type DotLottieAssetResolver = Option<
 pub type DotLottieAssetResolverFinalizer =
     Option<unsafe extern "C" fn(data: *const u8, size: usize, user_data: *mut std::ffi::c_void)>;
 
+/// cbindgen:prefix-with-name=true
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
-pub enum DotLottieWgpuTargetType {
-    Surface = 0,
-    Texture = 1,
-}
-
-impl DotLottieWgpuTargetType {
-    pub fn to_wgpu_target_type(&self) -> crate::renderer::WgpuTargetType {
-        match self {
-            DotLottieWgpuTargetType::Surface => crate::renderer::WgpuTargetType::Surface,
-            DotLottieWgpuTargetType::Texture => crate::renderer::WgpuTargetType::Texture,
-        }
-    }
+pub enum DotLottieWindowKind {
+    MetalLayer = 0,
+    Android = 1,
+    Windows = 2,
+    Wayland = 3,
+    Xlib = 4,
 }
 
 // Input events for state machine (pointer interactions)

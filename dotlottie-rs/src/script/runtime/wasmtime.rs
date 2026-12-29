@@ -9,8 +9,8 @@ use crate::scene::Refused;
 use crate::script::{
     host::{close, drain, open, tell, Host, OUTSIDE},
     link::{
-        kept, stack_overflow, stack_top, stacks, Script, FUEL, INITIALIZE, JOB, MESSAGE, PLACE,
-        REFUEL, ROOM, STACK, START, UPDATE,
+        kept, stack_overflow, stack_top, stacks, Script, Sharing, FUEL, INITIALIZE, JOB, MESSAGE,
+        PLACE, REFUEL, ROOM, STACK, START, UPDATE,
     },
     mailbox, ScriptError,
 };
@@ -25,8 +25,8 @@ use workers::Answers;
 
 const MAX_STACK: usize = 256 << 10;
 
-pub(crate) const fn can_share() -> bool {
-    true
+pub(crate) const fn sharing() -> Sharing {
+    Sharing::Imported { is_shared: true }
 }
 
 enum Bytes {

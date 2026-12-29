@@ -325,6 +325,7 @@ pub type DotLottieAssetResolver = Option<
 pub type DotLottieAssetResolverFinalizer =
     Option<unsafe extern "C" fn(data: *const u8, size: usize, user_data: *mut std::ffi::c_void)>;
 
+/// cbindgen:prefix-with-name=true
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub enum DotLottieWindowKind {

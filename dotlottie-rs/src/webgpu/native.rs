@@ -359,7 +359,7 @@ impl Device {
 
 impl Drop for Device {
     fn drop(&mut self) {
-        if self.is_lost() {
+        if self.is_lost() || cfg!(panic = "abort") {
             return;
         }
         let end = || unsafe {

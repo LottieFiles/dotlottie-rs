@@ -4,6 +4,7 @@ mod audio;
 #[cfg(feature = "dotlottie")]
 pub mod dotlottie;
 mod event_queue;
+/// cbindgen:ignore
 #[cfg(feature = "experimental-scripting")]
 mod gpu;
 pub(crate) mod json;

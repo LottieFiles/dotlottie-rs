@@ -9,14 +9,23 @@ mod engine;
 
 #[cfg(all(
     not(target_arch = "wasm32"),
-    any(script_wamr, target_os = "android", target_os = "ios")
+    any(
+        script_wamr,
+        target_os = "android",
+        target_os = "ios",
+        all(target_os = "macos", not(script_wasmtime))
+    )
 ))]
 #[path = "wamr.rs"]
 mod engine;
 
 #[cfg(all(
     not(script_wamr),
-    any(target_os = "macos", target_os = "linux", target_os = "windows")
+    any(
+        target_os = "linux",
+        target_os = "windows",
+        all(target_os = "macos", script_wasmtime)
+    )
 ))]
 #[path = "wasmtime.rs"]
 mod engine;

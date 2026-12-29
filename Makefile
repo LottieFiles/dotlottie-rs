@@ -125,7 +125,7 @@ test:
 	cargo test --manifest-path dotlottie-rs/Cargo.toml -- --test-threads=1
 
 test-scripting: wasm-scripting
-	cargo test --manifest-path dotlottie-rs/Cargo.toml --features experimental-scripting,tvg-wg --lib -- --test-threads=1
+	RUSTFLAGS="--cfg script_wasmtime" cargo test --manifest-path dotlottie-rs/Cargo.toml --target-dir dotlottie-rs/target/wasmtime --features experimental-scripting,tvg-wg --lib -- --test-threads=1
 	RUSTFLAGS="--cfg script_wamr" cargo test --manifest-path dotlottie-rs/Cargo.toml --target-dir dotlottie-rs/target/wamr --features experimental-scripting,tvg-wg --lib -- --test-threads=1
 	node dotlottie-rs/tests/script/web/run.mjs
 

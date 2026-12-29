@@ -93,7 +93,7 @@ rodio = { version = "0.23", optional = true, default-features = false, features 
 libc = { version = "0.2", optional = true }
 wgpu = { version = "29.0.4", optional = true, default-features = false, features = ["dx12", "metal", "parking_lot", "std", "vulkan", "wgsl"] }
 
-[target.'cfg(all(not(script_wamr), any(target_os = "macos", target_os = "linux", target_os = "windows")))'.dependencies]
+[target.'cfg(all(not(script_wamr), any(target_os = "linux", target_os = "windows", all(target_os = "macos", script_wasmtime))))'.dependencies]
 wasmtime = { version = "50.0.4", optional = true, default-features = false, features = ["cranelift", "runtime", "std", "threads"] }
 
 [target.wasm32-unknown-unknown.dependencies]
@@ -158,4 +158,4 @@ name = "benchmarks"
 harness = false
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(script_wamr)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(script_wamr)", "cfg(script_wasmtime)"] }

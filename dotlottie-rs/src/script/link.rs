@@ -19,7 +19,7 @@ pub(crate) const STACK: &str = "dotlottie:stack";
 pub(crate) const PLACE: &str = "dotlottie:place";
 pub(crate) const MESSAGE: &str = "dotlottie:message";
 pub(crate) const ROOM: &str = "dotlottie:room";
-#[cfg_attr(script_wamr, allow(dead_code))]
+#[cfg_attr(any(script_wamr, target_os = "macos"), allow(dead_code))]
 pub(crate) const MEMORY: (&str, &str) = ("dotlottie", "memory");
 const STACK_POINTER: &str = "__stack_pointer";
 pub(crate) const MAX_LANES: u32 = 8;

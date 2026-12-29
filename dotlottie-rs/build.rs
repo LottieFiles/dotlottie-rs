@@ -594,7 +594,6 @@ mod wamr {
         "shared/mem-alloc/mem_alloc.c",
         "shared/platform/common/memory/mremap.c",
         "shared/platform/common/posix/posix_blocking_op.c",
-        "shared/platform/common/posix/posix_memmap.c",
         "shared/platform/common/posix/posix_thread.c",
         "shared/platform/common/posix/posix_time.c",
         "shared/utils/bh_assert.c",
@@ -646,7 +645,9 @@ mod wamr {
             && !is("CARGO_CFG_TARGET_ARCH", "wasm32")
             && (env::var("CARGO_CFG_SCRIPT_WAMR").is_ok()
                 || is("CARGO_CFG_TARGET_OS", "android")
-                || is("CARGO_CFG_TARGET_OS", "ios"))
+                || is("CARGO_CFG_TARGET_OS", "ios")
+                || is("CARGO_CFG_TARGET_OS", "macos")
+                    && env::var("CARGO_CFG_SCRIPT_WASMTIME").is_err())
     }
 
     pub fn build() -> io::Result<()> {

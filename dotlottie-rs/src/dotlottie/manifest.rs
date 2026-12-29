@@ -27,7 +27,7 @@ pub struct ManifestAnimation {
     pub id: String,
     pub name: Option<String>,
     pub themes: Option<Vec<String>>,
-    pub background: Option<String>,
+    pub background: Option<u32>,
     pub initial_theme: Option<String>,
 }
 
@@ -85,7 +85,7 @@ impl Manifest {
                 themes: opt(a.get("themes"), |t| {
                     array_of(t, |s| s.as_str().map(str::to_owned))
                 })?,
-                background: a.opt_str_field("background")?,
+                background: a.u32_field("background"),
                 initial_theme: a.opt_str_field("initialTheme")?,
             })
         })?;
@@ -153,7 +153,13 @@ impl Manifest {
                     Some(themes) => write_seq(out, themes, |t, out| write_str(t, out)),
                 }
             }
-            write_opt_str(ao.field("background"), &a.background);
+            {
+                let out = ao.field("background");
+                match a.background {
+                    None => out.push_str("null"),
+                    Some(color) => out.push_str(&color.to_string()),
+                }
+            }
             write_opt_str(ao.field("initialTheme"), &a.initial_theme);
             ao.finish();
         });
@@ -195,7 +201,7 @@ fn write_id_name_list<T>(
 mod tests {
     use super::*;
 
-    const FULL: &str = r##"{"version":"2","generator":"g","initial":{"animation":"a1","stateMachine":"sm1"},"animations":[{"id":"a1","name":"First","themes":["t1"],"background":"#fff","initialTheme":"t1"},{"id":"a2","name":null,"themes":null,"background":null,"initialTheme":null}],"themes":[{"id":"t1","name":"Light"}],"stateMachines":[{"id":"sm1","name":null}]}"##;
+    const FULL: &str = r##"{"version":"2","generator":"g","initial":{"animation":"a1","stateMachine":"sm1"},"animations":[{"id":"a1","name":"First","themes":["t1"],"background":4126537471,"initialTheme":"t1"},{"id":"a2","name":null,"themes":null,"background":null,"initialTheme":null}],"themes":[{"id":"t1","name":"Light"}],"stateMachines":[{"id":"sm1","name":null}]}"##;
 
     #[test]
     fn manifest_round_trips_byte_equal() {
@@ -224,6 +230,18 @@ mod tests {
             m.to_json(),
             r##"{"version":null,"generator":null,"initial":null,"animations":[{"id":"a","name":null,"themes":null,"background":null,"initialTheme":null}],"themes":null,"stateMachines":null}"##
         );
+    }
+
+    #[test]
+    fn background_that_is_not_a_number_is_ignored() {
+        let background = |json: &str| {
+            let manifest = format!(r##"{{"animations":[{{"id":"a","background":{json}}}]}}"##);
+            Manifest::from_json(&manifest).map(|m| m.animations[0].background)
+        };
+        assert_eq!(background("4126537471"), Some(Some(4126537471)));
+        for json in [r##""#fff""##, "true", "null"] {
+            assert_eq!(background(json), Some(None), "{json}");
+        }
     }
 
     #[test]

@@ -1001,7 +1001,7 @@ pub unsafe extern "C" fn wgpuQueueWriteTexture(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) mod bench {
     use super::*;
 

@@ -68,7 +68,7 @@ impl Player {
         true
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn lose_gpu(&mut self) {
         crate::webgpu::native::bench::lose(unsafe { &*self.renderer.wg_device().cast() });
     }

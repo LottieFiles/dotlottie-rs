@@ -1,6 +1,7 @@
 use std::ffi::{CStr, CString};
 use std::{fs, mem};
 
+use crate::assets::{Assets, UserAssetResolver};
 #[cfg(feature = "audio")]
 use crate::audio::AudioManager;
 use crate::event_queue::EventQueue;
@@ -21,6 +22,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 #[cfg(feature = "audio")]
 use std::sync::Arc;
+
+#[cfg(feature = "experimental-scripting")]
+mod scripting;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -191,9 +195,6 @@ impl From<Resume> for State {
     }
 }
 
-/// User-provided resolver for assets outside the dotLottie container.
-type UserAssetResolver = Rc<dyn Fn(&str) -> Option<Vec<u8>>>;
-
 /// Events emitted by the player, drained via [`Player::poll_event`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlayerEvent {
@@ -216,6 +217,8 @@ pub enum CompletionEvent {
 }
 
 pub struct Player {
+    #[cfg(feature = "experimental-scripting")]
+    scripting: scripting::Scripting,
     pub(crate) renderer: Box<dyn LottieRenderer>,
     pixels: Option<Pixels>,
     retired_pixels: Vec<Pixels>,
@@ -223,6 +226,8 @@ pub struct Player {
     tween_outcome: Option<TweenOutcome>,
     elapsed_frames: f32,
     current_loop_count: u32,
+    /// The last tick ended a cycle; the next one starts over.
+    loop_ended: bool,
     #[cfg(feature = "dotlottie")]
     dotlottie_manager: Option<DotLottieManager>,
     #[cfg(feature = "audio")]
@@ -289,31 +294,21 @@ impl Player {
     }
 
     fn build_asset_resolver(&self) -> Option<crate::renderer::AssetResolver> {
-        #[cfg(feature = "dotlottie")]
-        let store = self.dotlottie_manager.as_ref().map(|dm| dm.assets());
-        #[cfg(feature = "dotlottie")]
-        let has_container = store.is_some();
-        #[cfg(not(feature = "dotlottie"))]
-        let has_container = false;
+        self.assets().resolver()
+    }
 
-        let user = self.asset_resolver.clone();
-        if !has_container && user.is_none() {
-            return None;
-        }
-
-        Some(Box::new(move |src: &str| {
+    fn assets(&self) -> Assets {
+        Assets {
             #[cfg(feature = "dotlottie")]
-            if let Some(store) = &store {
-                if let Some(bytes) = store.get(src) {
-                    return Some(bytes);
-                }
-            }
-            user.as_ref().and_then(|resolver| resolver(src))
-        }))
+            container: self.dotlottie_manager.as_ref().map(|dm| dm.assets()),
+            user: self.asset_resolver.clone(),
+        }
     }
 
     pub fn with_renderer<R: Renderer>(renderer: R) -> Self {
         Player {
+            #[cfg(feature = "experimental-scripting")]
+            scripting: Default::default(),
             pixels: None,
             retired_pixels: Vec::new(),
             renderer: <dyn LottieRenderer>::new(renderer),
@@ -321,6 +316,7 @@ impl Player {
             tween_outcome: None,
             elapsed_frames: 0.0,
             current_loop_count: 0,
+            loop_ended: false,
             mode: Mode::Forward,
             loop_animation: false,
             loop_count: 0,
@@ -357,6 +353,8 @@ impl Player {
         if let Some(am) = &self.audio {
             am.borrow_mut().set_volume(volume);
         }
+        #[cfg(feature = "experimental-scripting")]
+        self.set_script_volume(volume);
     }
 
     #[cfg(feature = "audio")]
@@ -494,9 +492,25 @@ impl Player {
         self.renderer.segment().map_or(0.0, |seg| seg.start)
     }
 
+    /// The last frame playback rests on or turns at.
     #[inline]
     pub(crate) fn end_frame(&self) -> f32 {
-        self.renderer.segment().map_or(0.0, |seg| seg.end)
+        self.renderer.segment().map_or(0.0, |seg| seg.last_frame())
+    }
+
+    /// Where playback wraps when another forward cycle follows. Everything before
+    /// it is shown, so interpolated frames past `end_frame` are not lost.
+    fn wrap_end(&self) -> Option<f32> {
+        let seg = self.renderer.segment().ok()?;
+        let another_cycle = self.loop_animation
+            && (self.loop_count == 0 || self.current_loop_count + 1 < self.loop_count);
+
+        (self.mode == Mode::Forward && another_cycle && !self.holds_one_frame()).then_some(seg.end)
+    }
+
+    /// One frame or less to play, so playback has nowhere to go.
+    fn holds_one_frame(&self) -> bool {
+        self.end_frame() <= self.start_frame()
     }
 
     #[inline]
@@ -544,7 +558,7 @@ impl Player {
             State::Stopped | State::Paused => {}
         }
 
-        if self.is_complete() && matches!(self.state, State::Stopped) {
+        if matches!(self.state, State::Stopped) && self.is_at_end() {
             self.elapsed_frames = 0.0;
             match self.mode {
                 Mode::Forward | Mode::Bounce => {
@@ -616,6 +630,7 @@ impl Player {
         }
 
         self.state = State::Stopped;
+        self.loop_ended = false;
 
         let start_frame = self.start_frame();
         let end_frame = self.end_frame();
@@ -662,6 +677,8 @@ impl Player {
     }
 
     fn next_frame(&mut self) -> f32 {
+        self.loop_ended = false;
+
         if !matches!(self.state, State::Playing) {
             return self.current_frame();
         }
@@ -669,11 +686,20 @@ impl Player {
         let start_frame = self.start_frame();
         let end_frame = self.end_frame();
 
+        if self.holds_one_frame() {
+            self.advance_held_cycle();
+            return start_frame;
+        }
+
         // elapsed_frames is already in frame-space (scaled by fps in advance_frames)
         let mut next_frame = match self.direction {
             Direction::Forward => start_frame + self.elapsed_frames,
             Direction::Reverse => end_frame - self.elapsed_frames,
         };
+
+        if let Some(wrap_end) = self.wrap_end() {
+            return self.next_looped_frame(next_frame, start_frame, wrap_end);
+        }
 
         // Apply frame interpolation
         next_frame = if self.use_frame_interpolation {
@@ -696,6 +722,37 @@ impl Player {
         };
 
         next_frame
+    }
+
+    /// The frame never changes here, so a cycle is timed: it lasts one frame.
+    fn advance_held_cycle(&mut self) {
+        if self.elapsed_frames >= 1.0 {
+            if self.should_increment_loop() {
+                self.current_loop_count += 1;
+            }
+            self.elapsed_frames = 0.0;
+            self.loop_ended = true;
+        }
+    }
+
+    fn next_looped_frame(&mut self, next_frame: f32, start_frame: f32, wrap_end: f32) -> f32 {
+        // Dividing keeps whole frames exact, so a frame just below the end can't be
+        // rounded up to it by the renderer.
+        let next_frame = (next_frame * 1000.0).round() / 1000.0;
+
+        // Within one rounding step of the end there is nothing left to show.
+        if next_frame > wrap_end - 0.0015 {
+            self.current_loop_count += 1;
+            self.elapsed_frames = 0.0;
+            self.loop_ended = true;
+        }
+
+        let (next_frame, last) = if self.use_frame_interpolation {
+            (next_frame, wrap_end - 0.001)
+        } else {
+            (next_frame.round(), wrap_end.ceil() - 1.0)
+        };
+        next_frame.min(last).max(start_frame)
     }
 
     #[inline]
@@ -837,7 +894,8 @@ impl Player {
     /// Internal: set the renderer frame and push events.
     /// Does NOT update `elapsed_frames`.
     fn apply_frame(&mut self, no: f32) -> Result<()> {
-        if no < self.start_frame() || no > self.end_frame() {
+        let end = self.renderer.segment().map_or(0.0, |seg| seg.end);
+        if no < self.start_frame() || no > end || no >= self.total_frames() {
             return Err(Error::InvalidParameter);
         }
 
@@ -855,6 +913,7 @@ impl Player {
     /// Playback will continue from this frame on the next `tick()`.
     pub fn set_frame(&mut self, no: f32) -> Result<()> {
         self.apply_frame(no)?;
+        self.loop_ended = false;
         self.elapsed_frames = match self.direction {
             Direction::Forward => no - self.start_frame(),
             Direction::Reverse => self.end_frame() - no,
@@ -882,6 +941,8 @@ impl Player {
     }
 
     pub fn render(&mut self) -> Result<()> {
+        #[cfg(feature = "experimental-scripting")]
+        self.fit_script();
         self.renderer.render()?;
 
         let frame_no = self.current_frame();
@@ -891,41 +952,45 @@ impl Player {
         // Completion logic only applies during active playback — not when the
         // caller renders manually (e.g. scrubbing while paused/stopped).
         if matches!(self.state, State::Playing) && self.is_complete() {
-            if self.loop_animation {
-                let count_complete =
-                    self.loop_count > 0 && self.current_loop_count() >= self.loop_count;
-
-                if count_complete {
-                    // Put the animation in a stop state, otherwise we can keep looping if we call tick()
-                    // Do it before emiting complete, otherwise it will pause the animation at the wrong stages in state machines
-                    let _ = self.stop();
-                }
-
-                // The resolver won't re-announce layers that stay in range
-                // across the wrap, so resync to the new cycle's start.
-                #[cfg(feature = "audio")]
-                if !count_complete {
-                    let wrap_frame = match self.mode {
-                        Mode::Forward | Mode::Bounce => self.start_frame(),
-                        Mode::Reverse | Mode::ReverseBounce => self.end_frame(),
-                    };
-                    self.audio_set_playhead(wrap_frame);
-                    self.audio_sync();
-                }
-
-                self.emit_on_loop();
-
-                if count_complete {
-                    self.emit_on_complete();
-                    self.reset_current_loop_count();
-                }
-            } else {
-                self.state = State::Stopped;
-                self.emit_on_complete();
-            }
+            self.finish_cycle();
         }
 
         Ok(())
+    }
+
+    fn finish_cycle(&mut self) {
+        if self.loop_animation {
+            let count_complete =
+                self.loop_count > 0 && self.current_loop_count() >= self.loop_count;
+
+            if count_complete {
+                // Put the animation in a stop state, otherwise we can keep looping if we call tick()
+                // Do it before emiting complete, otherwise it will pause the animation at the wrong stages in state machines
+                let _ = self.stop();
+            }
+
+            // The resolver won't re-announce layers that stay in range
+            // across the wrap, so resync to the new cycle's start.
+            #[cfg(feature = "audio")]
+            if !count_complete {
+                let wrap_frame = match self.mode {
+                    Mode::Forward | Mode::Bounce => self.start_frame(),
+                    Mode::Reverse | Mode::ReverseBounce => self.end_frame(),
+                };
+                self.audio_set_playhead(wrap_frame);
+                self.audio_sync();
+            }
+
+            self.emit_on_loop();
+
+            if count_complete {
+                self.emit_on_complete();
+                self.reset_current_loop_count();
+            }
+        } else {
+            self.state = State::Stopped;
+            self.emit_on_complete();
+        }
     }
 
     pub fn total_frames(&self) -> f32 {
@@ -971,10 +1036,12 @@ impl Player {
 
             if let Some(seg) = seg {
                 let _ = self.renderer.set_segment(Some(seg));
+                let seg = self.renderer.segment().unwrap_or(seg);
                 self.active_marker = Some(name.to_owned());
+                self.loop_ended = false;
 
                 let frame = self.current_frame();
-                if frame < seg.start || frame > seg.end {
+                if frame < seg.start || frame >= seg.end {
                     self.elapsed_frames = 0.0;
                     let _ = self.apply_frame(seg.start);
                     #[cfg(feature = "audio")]
@@ -1098,11 +1165,16 @@ impl Player {
         self.use_frame_interpolation
     }
 
+    /// Plays only the frames from `start` up to, but not including, `end`.
     pub fn set_segment(&mut self, segment: Option<crate::Segment>) -> Result<()> {
+        if segment.is_some_and(|seg| seg.start >= seg.end) {
+            return Err(Error::InvalidParameter);
+        }
         self.renderer
             .set_segment(segment)
             .map_err(|_| Error::InvalidParameter)?;
         self.active_marker = None;
+        self.loop_ended = false;
         Ok(())
     }
 
@@ -1269,6 +1341,7 @@ impl Player {
         self.state = State::Idle;
         self.elapsed_frames = 0.0;
         self.current_loop_count = 0;
+        self.loop_ended = false;
 
         let loaded = loader(&mut *self.renderer);
         let laid_out = self.renderer.set_layout(&self.layout);
@@ -1305,6 +1378,8 @@ impl Player {
         {
             self.dotlottie_manager = None;
             self.animation_id = None;
+            #[cfg(feature = "experimental-scripting")]
+            self.unload_file_script();
         }
         #[cfg(feature = "theming")]
         {
@@ -1335,6 +1410,8 @@ impl Player {
         {
             self.dotlottie_manager = None;
             self.animation_id = None;
+            #[cfg(feature = "experimental-scripting")]
+            self.unload_file_script();
         }
         #[cfg(feature = "theming")]
         {
@@ -1363,6 +1440,10 @@ impl Player {
             self.theme_id = None;
         }
         let manager = DotLottieManager::new(file_data).map_err(archive_error)?;
+        #[cfg(feature = "experimental-scripting")]
+        if manager.active_animation_id().is_empty() {
+            return self.load_scripts_alone(manager);
+        }
 
         let (active_animation, active_animation_id) =
             if let Some(anim_id) = self.animation_id.as_deref().and_then(|c| c.to_str().ok()) {
@@ -1376,6 +1457,8 @@ impl Player {
 
         let animation_data = active_animation.map_err(animation_error)?;
 
+        #[cfg(feature = "experimental-scripting")]
+        self.unload_file_script();
         self.dotlottie_manager = Some(manager);
 
         let resolver = self.build_asset_resolver();
@@ -1395,6 +1478,11 @@ impl Player {
             }
         } else {
             self.event_queue.push(PlayerEvent::LoadError);
+        }
+
+        #[cfg(feature = "experimental-scripting")]
+        if result != Err(Error::InvalidAnimation) {
+            self.start_initial_script();
         }
 
         match result {
@@ -1459,6 +1547,18 @@ impl Player {
             return false;
         }
 
+        if self.loop_ended {
+            return true;
+        }
+
+        if self.holds_one_frame() {
+            return matches!(self.state, State::Stopped);
+        }
+
+        self.wrap_end().is_none() && self.is_at_end()
+    }
+
+    fn is_at_end(&self) -> bool {
         match self.mode {
             Mode::Forward => self.current_frame() >= self.end_frame(),
             Mode::Reverse => self.current_frame() <= self.start_frame(),
@@ -1817,6 +1917,7 @@ impl Player {
         self.renderer.tween_go(0.0)?;
 
         self.tween_outcome = None;
+        self.loop_ended = false;
         self.state = State::Tweening { tween, resume };
         Ok(())
     }
@@ -1920,6 +2021,9 @@ impl Player {
     pub fn tick(&mut self, dt: f32) -> Result<bool> {
         let dt = dt.max(0.0);
 
+        #[cfg(feature = "experimental-scripting")]
+        self.run_script(dt);
+
         if matches!(self.state, State::Tweening { .. }) {
             match self.tween_advance(dt) {
                 Ok(_) => {
@@ -1933,6 +2037,9 @@ impl Player {
             let next_frame = self.next_frame();
 
             if next_frame == self.current_frame() && !self.renderer.updated() {
+                if self.loop_ended {
+                    self.finish_cycle();
+                }
                 return Ok(false);
             }
 

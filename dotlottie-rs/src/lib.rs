@@ -1,13 +1,23 @@
+mod assets;
 #[cfg(feature = "audio")]
 mod audio;
 #[cfg(feature = "dotlottie")]
 pub mod dotlottie;
 mod event_queue;
+#[cfg(feature = "experimental-scripting")]
+mod gpu;
 pub(crate) mod json;
 mod layout;
 mod pixels;
 pub mod player;
 pub mod renderer;
+#[cfg(feature = "experimental-scripting")]
+mod scene;
+/// cbindgen:ignore
+#[cfg(feature = "experimental-scripting")]
+mod script;
+#[cfg(feature = "experimental-scripting")]
+mod sound;
 #[cfg(feature = "state-machines")]
 pub mod state_machine;
 pub mod string;
@@ -38,6 +48,8 @@ pub use dotlottie::{
     DotLottieManager, Manifest, ManifestAnimation, ManifestInitial, ManifestStateMachine,
     ManifestTheme,
 };
+#[cfg(feature = "experimental-scripting")]
+pub use dotlottie::{ManifestInput, ManifestInputOption, ManifestInputValue, ManifestScript};
 pub use layout::{Fit, Layout};
 #[cfg(feature = "tvg")]
 pub use player::{set_threads, threads};
@@ -51,6 +63,8 @@ pub use renderer::{
 };
 #[cfg(feature = "tvg")]
 pub use renderer::{TvgAnimation, TvgRenderer, TvgShape};
+#[cfg(feature = "experimental-scripting")]
+pub use script::{set_script_threads, InputEvent, InputValue, ScriptError};
 #[cfg(feature = "state-machines")]
 pub use state_machine::events::{Event, EventKind, StateMachineEvent, StateMachineInternalEvent};
 #[cfg(feature = "state-machines")]

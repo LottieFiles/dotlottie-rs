@@ -1,0 +1,36 @@
+[package]
+name = "script-guest"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[[example]]
+name = "system"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "hoard"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "crew"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "shade"
+crate-type = ["cdylib"]
+
+[dependencies]
+script-kit = { path = "../kit" }
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]

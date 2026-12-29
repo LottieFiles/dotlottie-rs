@@ -31,6 +31,15 @@ jobs:
             cmd: cargo clippy --manifest-path=./dotlottie-rs/Cargo.toml --features="dev" --all-targets -- -D clippy::print_stdout
             native: true
             rustflags: "-Dwarnings"
+          - name: Test scripting
+            cmd: >-
+              rustup target add wasm32-unknown-unknown &&
+              cargo test --manifest-path=./dotlottie-rs/Cargo.toml --features="dev,experimental-scripting" --lib -- --test-threads=1
+            native: true
+          - name: Lint scripting
+            cmd: cargo clippy --manifest-path=./dotlottie-rs/Cargo.toml --features="dev,experimental-scripting" --all-targets -- -D clippy::print_stdout
+            native: true
+            rustflags: "-Dwarnings"
           - name: Package
             cmd: >-
               cargo package --manifest-path=./dotlottie-rs/Cargo.toml --features="c_api" &&
@@ -118,6 +127,10 @@ jobs:
             os: ubuntu-latest
             platform: wasm
             target: wasm-webgpu
+          - name: WASM scripting
+            os: ubuntu-latest
+            platform: wasm
+            target: wasm-scripting
     steps:
       - uses: actions/checkout@v5
         with:

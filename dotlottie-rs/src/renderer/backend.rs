@@ -8,11 +8,18 @@ pub struct Point {
     pub y: f32,
 }
 
-/// A frame range within a Lottie animation.
+/// A frame range within a Lottie animation. Playback never shows the `end` frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Segment {
     pub start: f32,
     pub end: f32,
+}
+
+impl Segment {
+    /// The frame playback rests on, or turns at, when it reaches the end.
+    pub(crate) fn last_frame(&self) -> f32 {
+        (self.end - 1.0).max(self.start)
+    }
 }
 
 /// A named marker within a Lottie animation.
@@ -211,7 +218,13 @@ pub trait WgpuTarget {
 pub enum Drawable<'d, R: Renderer> {
     Shape(&'d R::Shape),
     Animation(&'d R::Animation),
+    #[cfg(feature = "experimental-scripting")]
+    Overlay(Overlay),
 }
+
+#[cfg(feature = "experimental-scripting")]
+#[derive(Clone, Copy, Debug)]
+pub struct Overlay(pub(crate) *mut std::ffi::c_void);
 
 pub trait Shape: Default {
     type Error: error::Error;
@@ -368,6 +381,9 @@ pub trait Renderer: Sized + 'static {
     fn clear(&self) -> Result<(), Self::Error>;
 
     fn push(&mut self, drawable: Drawable<Self>) -> Result<(), Self::Error>;
+
+    #[cfg(feature = "experimental-scripting")]
+    fn remove(&mut self, overlay: Overlay) -> Result<(), Self::Error>;
 
     /// Insert `drawable` immediately before `at` in the scene.
     fn insert(&mut self, drawable: Drawable<Self>, at: Drawable<Self>) -> Result<(), Self::Error>;

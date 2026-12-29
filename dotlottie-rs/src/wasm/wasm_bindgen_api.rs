@@ -229,7 +229,7 @@ pub struct DotLottiePlayerWasm {
     /// dropped first (it holds a raw mutable pointer into `player`).
     #[cfg(feature = "state-machines")]
     state_machine: Option<crate::StateMachineEngine<'static>>,
-    player: std::mem::ManuallyDrop<Player>,
+    pub(super) player: std::mem::ManuallyDrop<Player>,
     width: u32,
     height: u32,
     #[cfg(feature = "webgl")]
@@ -290,6 +290,8 @@ impl DotLottiePlayerWasm {
                 drop(Box::from_raw(self.wg_device_ptr as *mut web_sys::GpuDevice));
             }
         }
+        #[cfg(feature = "experimental-scripting")]
+        self.player.set_script_gpu(Some(device.clone()));
         self.wg_device_ptr = Box::into_raw(Box::new(device)) as usize;
     }
 

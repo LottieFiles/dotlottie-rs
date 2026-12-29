@@ -791,7 +791,7 @@ impl<'a> StateMachineEngine<'a> {
 
                                 marker_lookup.map(|m| {
                                     if is_reverse {
-                                        m.segment.end.min(self.player.total_frames() - 1.0)
+                                        m.segment.last_frame().min(self.player.total_frames() - 1.0)
                                     } else {
                                         m.segment.start
                                     }

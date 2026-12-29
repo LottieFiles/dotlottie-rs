@@ -226,7 +226,7 @@ pub struct Player {
     tween_outcome: Option<TweenOutcome>,
     elapsed_frames: f32,
     current_loop_count: u32,
-    /// The last tick wrapped a loop back to its start.
+    /// The last tick ended a cycle; the next one starts over.
     loop_ended: bool,
     #[cfg(feature = "dotlottie")]
     dotlottie_manager: Option<DotLottieManager>,
@@ -558,7 +558,7 @@ impl Player {
             State::Stopped | State::Paused => {}
         }
 
-        if self.is_complete() && matches!(self.state, State::Stopped) {
+        if matches!(self.state, State::Stopped) && self.is_at_end() {
             self.elapsed_frames = 0.0;
             match self.mode {
                 Mode::Forward | Mode::Bounce => {
@@ -686,6 +686,11 @@ impl Player {
         let start_frame = self.start_frame();
         let end_frame = self.end_frame();
 
+        if self.holds_one_frame() {
+            self.advance_held_cycle();
+            return start_frame;
+        }
+
         // elapsed_frames is already in frame-space (scaled by fps in advance_frames)
         let mut next_frame = match self.direction {
             Direction::Forward => start_frame + self.elapsed_frames,
@@ -719,24 +724,35 @@ impl Player {
         next_frame
     }
 
+    /// The frame never changes here, so a cycle is timed: it lasts one frame.
+    fn advance_held_cycle(&mut self) {
+        if self.elapsed_frames >= 1.0 {
+            if self.should_increment_loop() {
+                self.current_loop_count += 1;
+            }
+            self.elapsed_frames = 0.0;
+            self.loop_ended = true;
+        }
+    }
+
     fn next_looped_frame(&mut self, next_frame: f32, start_frame: f32, wrap_end: f32) -> f32 {
         // Dividing keeps whole frames exact, so a frame just below the end can't be
         // rounded up to it by the renderer.
         let next_frame = (next_frame * 1000.0).round() / 1000.0;
 
-        if next_frame >= wrap_end {
+        // Within one rounding step of the end there is nothing left to show.
+        if next_frame > wrap_end - 0.0015 {
             self.current_loop_count += 1;
             self.elapsed_frames = 0.0;
             self.loop_ended = true;
-            return start_frame;
         }
 
-        let next_frame = if self.use_frame_interpolation {
-            next_frame
+        let (next_frame, last) = if self.use_frame_interpolation {
+            (next_frame, wrap_end - 0.001)
         } else {
-            next_frame.round().min(wrap_end.ceil() - 1.0)
+            (next_frame.round(), wrap_end.ceil() - 1.0)
         };
-        next_frame.max(start_frame)
+        next_frame.min(last).max(start_frame)
     }
 
     #[inline]
@@ -942,16 +958,6 @@ impl Player {
         Ok(())
     }
 
-    /// One frame has nothing new to render, so its cycle ends here.
-    fn finish_held_cycle(&mut self) {
-        let endless = self.loop_animation && self.loop_count == 0;
-        let ended = self.loop_ended || (self.holds_one_frame() && !endless);
-
-        if ended && matches!(self.state, State::Playing) && self.is_complete() {
-            self.finish_cycle();
-        }
-    }
-
     fn finish_cycle(&mut self) {
         if self.loop_animation {
             let count_complete =
@@ -1030,7 +1036,9 @@ impl Player {
 
             if let Some(seg) = seg {
                 let _ = self.renderer.set_segment(Some(seg));
+                let seg = self.renderer.segment().unwrap_or(seg);
                 self.active_marker = Some(name.to_owned());
+                self.loop_ended = false;
 
                 let frame = self.current_frame();
                 if frame < seg.start || frame >= seg.end {
@@ -1166,6 +1174,7 @@ impl Player {
             .set_segment(segment)
             .map_err(|_| Error::InvalidParameter)?;
         self.active_marker = None;
+        self.loop_ended = false;
         Ok(())
     }
 
@@ -1538,11 +1547,20 @@ impl Player {
             return false;
         }
 
+        if self.loop_ended {
+            return true;
+        }
+
+        if self.holds_one_frame() {
+            return matches!(self.state, State::Stopped);
+        }
+
+        self.wrap_end().is_none() && self.is_at_end()
+    }
+
+    fn is_at_end(&self) -> bool {
         match self.mode {
-            Mode::Forward => {
-                self.loop_ended
-                    || (self.wrap_end().is_none() && self.current_frame() >= self.end_frame())
-            }
+            Mode::Forward => self.current_frame() >= self.end_frame(),
             Mode::Reverse => self.current_frame() <= self.start_frame(),
             Mode::Bounce => {
                 // Enables firing loop_complete if loop_count is enabled.
@@ -1899,6 +1917,7 @@ impl Player {
         self.renderer.tween_go(0.0)?;
 
         self.tween_outcome = None;
+        self.loop_ended = false;
         self.state = State::Tweening { tween, resume };
         Ok(())
     }
@@ -2018,7 +2037,9 @@ impl Player {
             let next_frame = self.next_frame();
 
             if next_frame == self.current_frame() && !self.renderer.updated() {
-                self.finish_held_cycle();
+                if self.loop_ended {
+                    self.finish_cycle();
+                }
                 return Ok(false);
             }
 

@@ -161,7 +161,9 @@ impl App {
 
             let last_frame = (player.total_frames() - 1.0).max(0.0);
             let mut frame = player.current_frame();
-            let slider = egui::Slider::new(&mut frame, 0.0..=last_frame).text("frame");
+            let slider = egui::Slider::new(&mut frame, 0.0..=last_frame)
+                .clamping(egui::SliderClamping::Edits)
+                .text("frame");
             if ui.add(slider).changed() {
                 let _ = player.set_frame(frame);
                 let _ = player.render();

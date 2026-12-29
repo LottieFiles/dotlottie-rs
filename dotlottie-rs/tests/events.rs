@@ -67,19 +67,20 @@ mod tests {
             if rendered {
                 expected_events.push(format!("on_frame: {}", player.current_frame()));
                 expected_events.push(format!("on_render: {}", player.current_frame()));
-                if player.is_complete() {
-                    if player.loop_animation() {
-                        let loop_count = player.current_loop_count();
-                        expected_events.push(format!("on_loop: {loop_count}"));
+            }
+            // A loop can end on a tick that has nothing new to render.
+            if player.is_complete() {
+                if player.loop_animation() {
+                    let loop_count = player.current_loop_count();
+                    expected_events.push(format!("on_loop: {loop_count}"));
 
-                        if loop_count == 1 {
-                            let _ = player.pause();
-                            break;
-                        }
-                    } else {
-                        expected_events.push("on_complete".to_string());
+                    if loop_count == 1 {
+                        let _ = player.pause();
                         break;
                     }
+                } else {
+                    expected_events.push("on_complete".to_string());
+                    break;
                 }
             }
             drain(&mut player, &mut events);
@@ -88,6 +89,8 @@ mod tests {
         let _ = player.stop();
 
         expected_events.push("on_pause".to_string());
+        // Stop set_frame to 0.0 before seding stop event
+        expected_events.push("on_frame: 0".to_string());
         expected_events.push("on_stop".to_string());
 
         drain(&mut player, &mut events);

@@ -1401,7 +1401,7 @@ mod tests {
                 let (frames, loops, completes) = run_ticks(&mut player, 880, 10.0);
 
                 let case = format!("marker {use_marker}, interpolate {interpolate}");
-                let last = if interpolate { 21.75 } else { 21.0 };
+                let last = if interpolate { 21.999 } else { 21.0 };
                 assert_eq!(last_shown(&frames), last, "{case}");
                 assert_eq!((loops, completes), (10, 0), "{case}");
             }
@@ -1418,7 +1418,7 @@ mod tests {
         player.set_loop(true);
         player.play().unwrap();
         let (frames, loops, _) = run_ticks(&mut player, 888, 10.0);
-        assert_eq!((last_shown(&frames), loops), (110.75, 2));
+        assert_eq!((last_shown(&frames), loops), (110.999, 2));
 
         player.set_segment(Some(whole)).unwrap();
         player.set_loop(false);
@@ -1474,22 +1474,118 @@ mod tests {
     }
 
     #[test]
-    fn a_one_frame_marker_holds_its_frame_and_completes() {
+    fn a_one_frame_marker_holds_its_frame_and_ends_each_cycle_once() {
         for mode in [
             Mode::Forward,
             Mode::Reverse,
             Mode::Bounce,
             Mode::ReverseBounce,
         ] {
-            let mut player = load_lottie(POSES);
-            player.set_mode(mode);
-            set_marker("pose_up", &mut player);
-            player.render().unwrap();
+            // One frame lasts 1000 / 60 ms, so 4 ticks of 5 ms.
+            for (looping, count, expected) in
+                [(false, 0, (0, 1)), (true, 0, (10, 0)), (true, 3, (3, 1))]
+            {
+                let mut player = load_lottie(POSES);
+                player.set_mode(mode);
+                player.set_loop(looping);
+                player.set_loop_count(count);
+                set_marker("pose_up", &mut player);
+                player.play().unwrap();
+
+                let (frames, loops, completes) = run_ticks(&mut player, 40, 5.0);
+                let case = format!("{mode:?}, looping {looping}, count {count}");
+                assert!(frames.iter().all(|frame| *frame == 30.0), "{case}");
+                assert_eq!((loops, completes), expected, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_segment_past_the_end_stops_with_the_animation() {
+        for looping in [false, true] {
+            let mut player = load_lottie(PIGEON);
+            player.set_loop(looping);
+            player
+                .set_segment(Some(Segment {
+                    start: 0.0,
+                    end: 200.0,
+                }))
+                .unwrap();
             player.play().unwrap();
 
-            let (frames, _, completes) = run_ticks(&mut player, 50, 16.0);
-            assert!(frames.iter().all(|frame| *frame == 30.0), "{mode:?}");
-            assert_eq!(completes, 1, "{mode:?}");
+            // `run_ticks` fails on a tick that returns an error.
+            let (frames, loops, completes) = run_ticks(&mut player, 1000, 10.0);
+            assert!(last_shown(&frames) < 111.0);
+            assert_eq!(completes, usize::from(!looping));
+            assert_eq!(loops > 1, looping);
+        }
+    }
+
+    #[test]
+    fn turning_on_looping_after_the_end_restarts() {
+        let mut player = load_lottie(PIGEON);
+        player.set_segment(Some(BIRD)).unwrap();
+        player.play().unwrap();
+        run_ticks(&mut player, 100, 10.0);
+        assert_eq!(player.current_frame(), 21.0);
+
+        player.set_loop(true);
+        player.play().unwrap();
+        let (frames, loops, _) = run_ticks(&mut player, 2, 10.0);
+        assert_eq!((frames, loops), (vec![0.25, 0.5], 0));
+    }
+
+    #[test]
+    fn leaving_on_loop_complete_starts_from_the_last_pose_and_acts_once() {
+        for tweened in ["", r#""duration": 0.2, "easing": [0, 0, 1, 1],"#] {
+            let kind = if tweened.is_empty() {
+                "Transition"
+            } else {
+                "Tweened"
+            };
+            let machine = format!(
+                r#"{{
+                "initial": "A",
+                "states": [
+                    {{ "type": "PlaybackState", "name": "A", "animation": "pigeon",
+                      "loop": true, "autoplay": true, "segment": "explosion",
+                      "transitions": [{{ "type": "{kind}", {tweened} "toState": "B",
+                        "guards": [{{ "type": "Event", "inputName": "leave" }}] }}] }},
+                    {{ "type": "PlaybackState", "name": "B", "animation": "pigeon",
+                      "loop": true, "autoplay": true, "segment": "bird", "transitions": [] }}
+                ],
+                "inputs": [
+                    {{ "type": "Event", "name": "leave" }},
+                    {{ "type": "Numeric", "name": "loops", "value": 0 }}
+                ],
+                "interactions": [{{ "type": "OnLoopComplete", "stateName": "A", "actions": [
+                    {{ "type": "Increment", "inputName": "loops", "value": 1 }},
+                    {{ "type": "Fire", "inputName": "leave" }}
+                ] }}]
+            }}"#
+            );
+            let mut player = load_lottie(PIGEON);
+            let mut sm = player.state_machine_load_data(&machine).unwrap();
+            sm.start(&OpenUrlPolicy::default()).unwrap();
+
+            let mut rendered = vec![];
+            for _ in 0..100 {
+                sm.tick(10.0).unwrap();
+                while let Some(event) = sm.player.poll_event() {
+                    if let PlayerEvent::Render { frame_no } = event {
+                        rendered.push(frame_no);
+                    }
+                }
+                if sm.get_current_state_name() == "B" {
+                    break;
+                }
+            }
+
+            assert_eq!(sm.get_current_state_name(), "B");
+            assert_eq!(sm.get_numeric_input("loops"), Some(1.0), "{kind}");
+            assert_eq!(last_shown(&rendered), 32.999, "{kind}");
+            let last = rendered.iter().rposition(|frame| *frame == 32.999).unwrap();
+            assert!(!rendered[last..].contains(&22.0), "{kind}");
         }
     }
 
@@ -1526,9 +1622,9 @@ mod tests {
             set_marker("still", &mut player);
             player.play().unwrap();
 
-            let (frames, loops, _) = run_ticks(&mut player, 50, 16.0);
+            let (frames, _, completes) = run_ticks(&mut player, 50, 16.0);
             assert!(frames.iter().all(|frame| *frame == 12.0));
-            assert!(loops <= 1, "{loops} loops");
+            assert_eq!(completes, usize::from(!looping));
         }
     }
 }

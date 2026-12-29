@@ -226,6 +226,8 @@ pub struct Player {
     tween_outcome: Option<TweenOutcome>,
     elapsed_frames: f32,
     current_loop_count: u32,
+    /// The last tick wrapped a looping segment back to its start.
+    loop_ended: bool,
     #[cfg(feature = "dotlottie")]
     dotlottie_manager: Option<DotLottieManager>,
     #[cfg(feature = "audio")]
@@ -314,6 +316,7 @@ impl Player {
             tween_outcome: None,
             elapsed_frames: 0.0,
             current_loop_count: 0,
+            loop_ended: false,
             mode: Mode::Forward,
             loop_animation: false,
             loop_count: 0,
@@ -489,9 +492,32 @@ impl Player {
         self.renderer.segment().map_or(0.0, |seg| seg.start)
     }
 
+    /// The last frame playback rests on or turns at.
     #[inline]
     pub(crate) fn end_frame(&self) -> f32 {
-        self.renderer.segment().map_or(0.0, |seg| seg.end)
+        match self.explicit_segment() {
+            Some(seg) => seg.last_frame(),
+            None => self.renderer.segment().map_or(0.0, |seg| seg.end),
+        }
+    }
+
+    pub(crate) fn explicit_segment(&self) -> Option<crate::Segment> {
+        self.renderer.explicit_segment()
+    }
+
+    /// Where a segment wraps when another forward cycle follows. Everything before
+    /// it is shown, so interpolated frames past `end_frame` are not lost.
+    fn wrap_end(&self) -> Option<f32> {
+        let seg = self.explicit_segment()?;
+        let another_cycle = self.loop_animation
+            && (self.loop_count == 0 || self.current_loop_count + 1 < self.loop_count);
+
+        (self.mode == Mode::Forward && another_cycle && seg.end > seg.start).then_some(seg.end)
+    }
+
+    /// A segment of one frame or less, where playback has nowhere to go.
+    fn holds_one_frame(&self) -> bool {
+        self.explicit_segment().is_some() && self.end_frame() <= self.start_frame()
     }
 
     #[inline]
@@ -611,6 +637,7 @@ impl Player {
         }
 
         self.state = State::Stopped;
+        self.loop_ended = false;
 
         let start_frame = self.start_frame();
         let end_frame = self.end_frame();
@@ -657,6 +684,8 @@ impl Player {
     }
 
     fn next_frame(&mut self) -> f32 {
+        self.loop_ended = false;
+
         if !matches!(self.state, State::Playing) {
             return self.current_frame();
         }
@@ -669,6 +698,10 @@ impl Player {
             Direction::Forward => start_frame + self.elapsed_frames,
             Direction::Reverse => end_frame - self.elapsed_frames,
         };
+
+        if let Some(wrap_end) = self.wrap_end() {
+            return self.next_looped_frame(next_frame, start_frame, wrap_end);
+        }
 
         // Apply frame interpolation
         next_frame = if self.use_frame_interpolation {
@@ -691,6 +724,26 @@ impl Player {
         };
 
         next_frame
+    }
+
+    fn next_looped_frame(&mut self, next_frame: f32, start_frame: f32, wrap_end: f32) -> f32 {
+        // Dividing keeps whole frames exact, so a frame just below the end can't be
+        // rounded up to it by the renderer.
+        let next_frame = (next_frame * 1000.0).round() / 1000.0;
+
+        if next_frame >= wrap_end {
+            self.current_loop_count += 1;
+            self.elapsed_frames = 0.0;
+            self.loop_ended = true;
+            return start_frame;
+        }
+
+        let next_frame = if self.use_frame_interpolation {
+            next_frame
+        } else {
+            next_frame.round().min(wrap_end.ceil() - 1.0)
+        };
+        next_frame.max(start_frame)
     }
 
     #[inline]
@@ -832,7 +885,8 @@ impl Player {
     /// Internal: set the renderer frame and push events.
     /// Does NOT update `elapsed_frames`.
     fn apply_frame(&mut self, no: f32) -> Result<()> {
-        if no < self.start_frame() || no > self.end_frame() {
+        let end = self.renderer.segment().map_or(0.0, |seg| seg.end);
+        if no < self.start_frame() || no > end {
             return Err(Error::InvalidParameter);
         }
 
@@ -850,6 +904,7 @@ impl Player {
     /// Playback will continue from this frame on the next `tick()`.
     pub fn set_frame(&mut self, no: f32) -> Result<()> {
         self.apply_frame(no)?;
+        self.loop_ended = false;
         self.elapsed_frames = match self.direction {
             Direction::Forward => no - self.start_frame(),
             Direction::Reverse => self.end_frame() - no,
@@ -888,41 +943,55 @@ impl Player {
         // Completion logic only applies during active playback — not when the
         // caller renders manually (e.g. scrubbing while paused/stopped).
         if matches!(self.state, State::Playing) && self.is_complete() {
-            if self.loop_animation {
-                let count_complete =
-                    self.loop_count > 0 && self.current_loop_count() >= self.loop_count;
-
-                if count_complete {
-                    // Put the animation in a stop state, otherwise we can keep looping if we call tick()
-                    // Do it before emiting complete, otherwise it will pause the animation at the wrong stages in state machines
-                    let _ = self.stop();
-                }
-
-                // The resolver won't re-announce layers that stay in range
-                // across the wrap, so resync to the new cycle's start.
-                #[cfg(feature = "audio")]
-                if !count_complete {
-                    let wrap_frame = match self.mode {
-                        Mode::Forward | Mode::Bounce => self.start_frame(),
-                        Mode::Reverse | Mode::ReverseBounce => self.end_frame(),
-                    };
-                    self.audio_set_playhead(wrap_frame);
-                    self.audio_sync();
-                }
-
-                self.emit_on_loop();
-
-                if count_complete {
-                    self.emit_on_complete();
-                    self.reset_current_loop_count();
-                }
-            } else {
-                self.state = State::Stopped;
-                self.emit_on_complete();
-            }
+            self.finish_cycle();
         }
 
         Ok(())
+    }
+
+    /// A segment of one frame has nothing new to render, so its cycle ends here.
+    fn finish_held_cycle(&mut self) {
+        let endless = self.loop_animation && self.loop_count == 0;
+        let ended = self.loop_ended || (self.holds_one_frame() && !endless);
+
+        if ended && matches!(self.state, State::Playing) && self.is_complete() {
+            self.finish_cycle();
+        }
+    }
+
+    fn finish_cycle(&mut self) {
+        if self.loop_animation {
+            let count_complete =
+                self.loop_count > 0 && self.current_loop_count() >= self.loop_count;
+
+            if count_complete {
+                // Put the animation in a stop state, otherwise we can keep looping if we call tick()
+                // Do it before emiting complete, otherwise it will pause the animation at the wrong stages in state machines
+                let _ = self.stop();
+            }
+
+            // The resolver won't re-announce layers that stay in range
+            // across the wrap, so resync to the new cycle's start.
+            #[cfg(feature = "audio")]
+            if !count_complete {
+                let wrap_frame = match self.mode {
+                    Mode::Forward | Mode::Bounce => self.start_frame(),
+                    Mode::Reverse | Mode::ReverseBounce => self.end_frame(),
+                };
+                self.audio_set_playhead(wrap_frame);
+                self.audio_sync();
+            }
+
+            self.emit_on_loop();
+
+            if count_complete {
+                self.emit_on_complete();
+                self.reset_current_loop_count();
+            }
+        } else {
+            self.state = State::Stopped;
+            self.emit_on_complete();
+        }
     }
 
     pub fn total_frames(&self) -> f32 {
@@ -971,7 +1040,7 @@ impl Player {
                 self.active_marker = Some(name.to_owned());
 
                 let frame = self.current_frame();
-                if frame < seg.start || frame > seg.end {
+                if frame < seg.start || frame >= seg.end {
                     self.elapsed_frames = 0.0;
                     let _ = self.apply_frame(seg.start);
                     #[cfg(feature = "audio")]
@@ -1095,7 +1164,11 @@ impl Player {
         self.use_frame_interpolation
     }
 
+    /// Plays only the frames from `start` up to, but not including, `end`.
     pub fn set_segment(&mut self, segment: Option<crate::Segment>) -> Result<()> {
+        if segment.is_some_and(|seg| seg.start >= seg.end) {
+            return Err(Error::InvalidParameter);
+        }
         self.renderer
             .set_segment(segment)
             .map_err(|_| Error::InvalidParameter)?;
@@ -1266,6 +1339,7 @@ impl Player {
         self.state = State::Idle;
         self.elapsed_frames = 0.0;
         self.current_loop_count = 0;
+        self.loop_ended = false;
 
         let loaded = loader(&mut *self.renderer);
         let laid_out = self.renderer.set_layout(&self.layout);
@@ -1472,7 +1546,10 @@ impl Player {
         }
 
         match self.mode {
-            Mode::Forward => self.current_frame() >= self.end_frame(),
+            Mode::Forward => {
+                self.loop_ended
+                    || (self.wrap_end().is_none() && self.current_frame() >= self.end_frame())
+            }
             Mode::Reverse => self.current_frame() <= self.start_frame(),
             Mode::Bounce => {
                 // Enables firing loop_complete if loop_count is enabled.
@@ -1948,6 +2025,7 @@ impl Player {
             let next_frame = self.next_frame();
 
             if next_frame == self.current_frame() && !self.renderer.updated() {
+                self.finish_held_cycle();
                 return Ok(false);
             }
 

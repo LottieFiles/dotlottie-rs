@@ -407,7 +407,7 @@ impl<'a> StateMachineEngine<'a> {
             cached_autoplay: player.autoplay(),
             cached_use_frame_interpolation: player.use_frame_interpolation(),
             cached_background: player.background(),
-            cached_segment: player.segment().ok(),
+            cached_segment: player.explicit_segment(),
             cached_marker: player.active_marker().map(CStr::to_owned),
             cached_layout: player.layout(),
             player, // `player` Moved. Don't use after this point
@@ -791,7 +791,7 @@ impl<'a> StateMachineEngine<'a> {
 
                                 marker_lookup.map(|m| {
                                     if is_reverse {
-                                        m.segment.end.min(self.player.total_frames() - 1.0)
+                                        m.segment.last_frame().min(self.player.total_frames() - 1.0)
                                     } else {
                                         m.segment.start
                                     }

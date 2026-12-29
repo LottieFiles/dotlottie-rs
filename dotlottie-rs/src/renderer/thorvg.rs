@@ -1059,6 +1059,10 @@ impl Animation for TvgAnimation {
             }),
         }
     }
+
+    fn explicit_segment(&self) -> Option<Segment> {
+        self.segment
+    }
 }
 
 impl Drop for TvgAnimation {

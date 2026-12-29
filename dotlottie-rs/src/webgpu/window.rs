@@ -259,10 +259,9 @@ pub unsafe extern "C" fn wgpuSurfaceConfigure(
     of: *const WGPUSurfaceConfiguration,
 ) {
     let (surface, of) = unsafe { (it.get(), &*of) };
-    let modes = surface.raw.as_ref().map(|raw| {
-        let can = raw.get_capabilities(&surface.device.adapter);
-        can.alpha_modes
-    });
+    let can = surface.raw.as_ref();
+    let can = can.map(|raw| raw.get_capabilities(&surface.device.adapter));
+    let can = can.unwrap_or_default();
     surface.config = Some(wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::from_bits_truncate(of.usage as u32) | SEEN,
         format: surface.device.screen,
@@ -271,13 +270,22 @@ pub unsafe extern "C" fn wgpuSurfaceConfigure(
         present_mode: if of.presentMode == WGPUPresentMode_Immediate {
             wgpu::PresentMode::AutoNoVsync
         } else {
-            wgpu::PresentMode::Fifo
+            present_mode(&can.present_modes)
         },
         desired_maximum_frame_latency: 2,
-        alpha_mode: alpha_mode(&modes.unwrap_or_default()),
+        alpha_mode: alpha_mode(&can.alpha_modes),
         view_formats: Vec::new(),
     });
     surface.configure();
+}
+
+fn present_mode(can: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+    let is_paced = cfg!(target_os = "android");
+    if is_paced && can.contains(&wgpu::PresentMode::Mailbox) {
+        return wgpu::PresentMode::Mailbox;
+    }
+
+    wgpu::PresentMode::Fifo
 }
 
 fn alpha_mode(can: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMode {

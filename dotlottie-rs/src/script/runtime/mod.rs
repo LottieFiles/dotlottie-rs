@@ -9,11 +9,7 @@ mod engine;
 
 #[cfg(all(
     not(target_arch = "wasm32"),
-    any(
-        script_wamr,
-        target_os = "android",
-        all(target_vendor = "apple", not(target_os = "macos"))
-    )
+    any(script_wamr, target_os = "android", target_os = "ios")
 ))]
 #[path = "wamr.rs"]
 mod engine;

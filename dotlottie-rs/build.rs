@@ -646,7 +646,7 @@ mod wamr {
             && !is("CARGO_CFG_TARGET_ARCH", "wasm32")
             && (env::var("CARGO_CFG_SCRIPT_WAMR").is_ok()
                 || is("CARGO_CFG_TARGET_OS", "android")
-                || is("CARGO_CFG_TARGET_VENDOR", "apple") && !is("CARGO_CFG_TARGET_OS", "macos"))
+                || is("CARGO_CFG_TARGET_OS", "ios"))
     }
 
     pub fn build() -> io::Result<()> {

@@ -1940,7 +1940,7 @@ unsafe extern "C" fn wgpuQueueWriteTexture(
 ) {
     let queue = &*queue;
     #[cfg(feature = "experimental-scripting")]
-    if crate::gpu::lent::replace(&mut *(*destination).texture, data) {
+    if crate::script::gpu::lent::replace(&mut *(*destination).texture, data) {
         return;
     }
     let destination = &convert_wgpu_image_copy_texture(&*destination);
@@ -2180,7 +2180,7 @@ unsafe extern "C" fn wgpuTextureCreateView(
 unsafe extern "C" fn wgpuTextureDestroy(texture: *mut GpuTexture) {
     let texture = &*texture;
     #[cfg(feature = "experimental-scripting")]
-    if crate::gpu::lent::has(texture) {
+    if crate::script::gpu::lent::has(texture) {
         return;
     }
     texture.destroy();

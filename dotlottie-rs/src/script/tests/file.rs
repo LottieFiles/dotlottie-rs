@@ -1,9 +1,9 @@
 use std::ffi::{CStr, CString};
 
-use super::draw_tests::script;
-use super::ScriptError;
+use super::draw::script;
 use crate::dotlottie::build_zip;
 use crate::player::Error;
+use crate::script::ScriptError;
 use crate::{ColorSlot, ColorSpace, Player, PlayerEvent, Rgba};
 
 const SIDE: u32 = 100;

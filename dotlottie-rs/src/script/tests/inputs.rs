@@ -1,9 +1,9 @@
 use std::ffi::CStr;
 
-use super::contract::{Num, FUNCTIONS};
-use super::inputs::{Inputs, Kind};
-use super::{Given, InputValue, Script, ScriptError};
 use crate::assets::Assets;
+use crate::script::contract::{Num, FUNCTIONS};
+use crate::script::inputs::{Inputs, Kind};
+use crate::script::{Given, InputValue, Script, ScriptError};
 use crate::{ColorSpace, Player};
 
 const PLAIN: [f32; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -476,7 +476,13 @@ fn a_script_has_to_make_room() {
     assert!(matches!(run(other), Err(ScriptError::Unsupported(_))));
 
     let end = 40 << 16;
-    for at in [end - 1, end, -1, -(super::mailbox::SIZE as i32), i32::MIN] {
+    for at in [
+        end - 1,
+        end,
+        -1,
+        -(crate::script::mailbox::SIZE as i32),
+        i32::MIN,
+    ] {
         let ran = run(&realloc(&format!("(i32.const {at})")));
         assert!(matches!(ran, Err(ScriptError::Refused(_))), "{at}: {ran:?}");
     }

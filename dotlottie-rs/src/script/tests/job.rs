@@ -1,5 +1,5 @@
-use super::{link::link, Script, ScriptError};
 use crate::assets::Assets;
+use crate::script::{link::link, Script, ScriptError};
 use crate::{ColorSpace, Player};
 
 const AT: u32 = 60_000;
@@ -301,7 +301,7 @@ fn the_stack_pointer_is_found() {
                 (local $a i32) {body}))"#
         );
         let script = link(&wat::parse_str(text).unwrap(), false, true)?;
-        let name = super::link::STACK.as_bytes();
+        let name = crate::script::link::STACK.as_bytes();
         let at = script.code.windows(name.len()).position(|at| at == name);
         Ok(at.map(|at| script.code[at + name.len() + 1]))
     };

@@ -4,20 +4,14 @@ mod audio;
 #[cfg(feature = "dotlottie")]
 pub mod dotlottie;
 mod event_queue;
-#[cfg(feature = "experimental-scripting")]
-mod gpu;
 pub(crate) mod json;
 mod layout;
 mod pixels;
 pub mod player;
 pub mod renderer;
-#[cfg(feature = "experimental-scripting")]
-mod scene;
 /// cbindgen:ignore
 #[cfg(feature = "experimental-scripting")]
 mod script;
-#[cfg(feature = "experimental-scripting")]
-mod sound;
 #[cfg(feature = "state-machines")]
 pub mod state_machine;
 pub mod string;

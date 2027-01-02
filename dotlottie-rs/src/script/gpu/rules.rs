@@ -1,4 +1,4 @@
-use crate::scene::{Refused, NOT_FINITE};
+use crate::script::scene::{Refused, NOT_FINITE};
 
 pub(crate) const GONE: Refused = "a thing of the GPU that is no more";
 pub(crate) const NOT_SHOWN: Refused = "a surface to show that is not of colors";

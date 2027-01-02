@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use super::runtime::workers::{len, Message, Worker};
 pub(crate) use super::runtime::Program;
 use super::ScriptError;
-use crate::scene::Refused;
+use crate::script::scene::Refused;
 
 const MAX_WORKERS: usize = 16;
 const FRAMES: i32 = 4;

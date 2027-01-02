@@ -1,53 +1,32 @@
 mod check;
 mod contract;
 mod device;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod device_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod draw_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod file_tests;
+pub(crate) mod gpu;
 mod host;
 mod inputs;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod inputs_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod job_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod kind_tests;
 mod link;
 mod mailbox;
 mod runtime;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod simd_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod slot_tests;
+mod scene;
+pub(crate) mod sound;
 mod system;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod system_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod version_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod whole_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod worker_tests;
 mod workers;
 
 use std::sync::atomic::Ordering;
 
 use crate::assets::Assets;
-use crate::gpu::{self, Gpu};
-use crate::scene::Scene;
-use crate::sound::{Output, Sounds};
 use device::Device;
 pub use device::InputEvent;
+use gpu::Gpu;
 use host::Host;
 pub use inputs::InputValue;
 pub(crate) use inputs::Inputs;
 pub(crate) use inputs::Kept;
 use runtime::Vm;
+use scene::Scene;
+use sound::{Output, Sounds};
 pub(crate) use system::{random, Log};
 
 pub(crate) const LIMIT: u32 = 1 << 28;

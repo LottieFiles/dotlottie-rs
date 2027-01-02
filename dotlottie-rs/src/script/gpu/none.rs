@@ -3,7 +3,7 @@ use super::rules::{
     HALF, NOT_SHOWN,
 };
 use crate::renderer::tvg::Tvg_Paint;
-use crate::scene::{Refused, Scene};
+use crate::script::scene::{Refused, Scene};
 
 #[derive(Clone, Default)]
 pub(crate) struct Source(());

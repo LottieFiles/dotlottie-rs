@@ -7,7 +7,7 @@ use web_sys::*;
 use super::rules::{HALF, MAX_VALUES};
 use super::verdict::{Mistakes, Verdict};
 use super::web::{Canvas, Look, Material, Mesh, Shader};
-use crate::scene::Refused;
+use crate::script::scene::Refused;
 
 pub(super) const SLOTS: usize = 8;
 pub(super) const VALUES_ROOM: usize = 1 << 20;

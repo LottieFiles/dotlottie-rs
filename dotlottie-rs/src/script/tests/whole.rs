@@ -1,12 +1,12 @@
 use std::sync::OnceLock;
 
-use super::{Assets, Script, ScriptError};
+use crate::script::{Assets, Script, ScriptError};
 use crate::{ColorSpace, Fit, Layout, Player};
 
-#[path = "../../tests/script/guest.rs"]
+#[path = "../../../tests/script/guest.rs"]
 mod guest;
 
-const LOTTIE: &str = include_str!("../../assets/animations/lottie/test.json");
+const LOTTIE: &str = include_str!("../../../assets/animations/lottie/test.json");
 const FRAME: f32 = 1000.0 / 60.0;
 
 fn guest(has_simd: bool) -> &'static [u8] {

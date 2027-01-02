@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use super::tests::{player, run, run_within, script};
-use super::Script;
+use super::{player, run, run_within, script};
 use crate::assets::Assets;
+use crate::script::Script;
 
-const EXPECTED: &str = include_str!("simd_tests.txt");
+const EXPECTED: &str = include_str!("simd.txt");
 
 const INPUTS: [[u32; 4]; 18] = [
     [0, 0x8000_0000, 0x3f80_0000, 0xbf80_0000],

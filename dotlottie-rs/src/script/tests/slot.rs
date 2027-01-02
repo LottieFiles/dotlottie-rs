@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use super::draw_tests::{scripted, SIDE};
+use super::draw::{scripted, SIDE};
 use crate::assets::Assets;
-use crate::scene::Scene;
+use crate::script::scene::Scene;
 use crate::{ColorSpace, Player};
 
 const COLOR: u32 = 0;
@@ -175,7 +175,7 @@ fn each_node_has_its_own_slots() {
 
 fn assets() -> Assets {
     Assets {
-        user: Some(Rc::new(super::kind_tests::asset)),
+        user: Some(Rc::new(super::kind::asset)),
         ..Assets::default()
     }
 }
@@ -297,7 +297,7 @@ fn a_script_fills_what_it_found() {
     player
         .set_sw_target(SIDE, SIDE, ColorSpace::ABGR8888)
         .unwrap();
-    player.set_asset_resolver(super::kind_tests::asset);
+    player.set_asset_resolver(super::kind::asset);
     let wasm = wat::parse_str(text).unwrap();
     let side = SIDE as f32;
     player.load_script_data(&wasm, side, side).unwrap();
@@ -565,7 +565,7 @@ fn every_slot_that_is_found_can_be_filled() {
     assert!(ids.len() > 70);
 
     let mut player = player();
-    player.set_asset_resolver(super::kind_tests::asset);
+    player.set_asset_resolver(super::kind::asset);
     let start = START.replace("open", "every");
     let mut scene = Scene::new(assets()).unwrap();
     let id = shown(&mut scene, "every");

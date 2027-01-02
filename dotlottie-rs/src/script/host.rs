@@ -5,10 +5,10 @@ use super::mailbox::{self, ANSWER, IDS, IDS_LEN, TAPE_END, TAPE_LEN};
 use super::mailbox::{MAX_ANSWER, MAX_IDS};
 use super::system::{self, Log};
 use super::workers::Workers;
-use crate::scene::{finite, Along, Kind, Refused, Scene, TOO_MANY};
-use crate::sound::Sounds;
+use crate::script::scene::{finite, Along, Kind, Refused, Scene, TOO_MANY};
+use crate::script::sound::Sounds;
 
-use crate::gpu::Gpu;
+use crate::script::gpu::Gpu;
 
 pub(crate) const OUTSIDE: Refused = "an address outside the script's memory";
 const NO_INPUTS: Refused = "an input, and has none";

@@ -12,7 +12,7 @@ use super::rules::{
 use super::verdict::{Mistakes, Verdict};
 use super::wgsl::Uses;
 use crate::renderer::tvg::Tvg_Paint;
-use crate::scene::{Refused, Scene};
+use crate::script::scene::{Refused, Scene};
 
 pub(crate) type Source = Option<GpuDevice>;
 

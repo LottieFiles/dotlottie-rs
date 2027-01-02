@@ -1,5 +1,5 @@
-use super::{Script, ScriptError};
 use crate::assets::Assets;
+use crate::script::{Script, ScriptError};
 use crate::{ColorSpace, Player};
 
 const IMPORTS: &str = r#"
@@ -100,7 +100,7 @@ fn a_script_is_told_the_time() {
     assert_eq!([first, last], [77, 88]);
     let time = f64::from(seconds) + f64::from(f32::from_bits(fraction));
     assert!((before - 1e-3..=after + 1e-3).contains(&time), "{time}");
-    assert_eq!(offset as i32, super::system::now().offset);
+    assert_eq!(offset as i32, crate::script::system::now().offset);
     for at in [65_532, -4] {
         let mut script = load("", &format!("(call $now (i32.const {at}))"));
         assert!(script.update(0.0).is_err(), "{at}");

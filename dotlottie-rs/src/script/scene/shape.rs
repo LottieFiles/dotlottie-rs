@@ -554,16 +554,16 @@ pub(super) mod tests {
     use crate::assets::Assets;
     use crate::{ColorSpace, Player};
 
-    pub(in crate::scene) const SIDE: u32 = 60;
+    pub(in crate::script::scene) const SIDE: u32 = 60;
 
-    pub(in crate::scene) struct Canvas(tvg::Tvg_Canvas, Vec<u32>);
+    pub(in crate::script::scene) struct Canvas(tvg::Tvg_Canvas, Vec<u32>);
 
     impl Canvas {
         fn of(scene: &Scene) -> Self {
             Self::zoomed(scene, 1)
         }
 
-        pub(in crate::scene) fn zoomed(scene: &Scene, by: u32) -> Self {
+        pub(in crate::script::scene) fn zoomed(scene: &Scene, by: u32) -> Self {
             let side = SIDE * by;
             let mut pixels = vec![0_u32; (side * side) as usize];
             unsafe {
@@ -577,7 +577,7 @@ pub(super) mod tests {
             }
         }
 
-        pub(in crate::scene) fn draw(&mut self, scene: &mut Scene) -> Vec<u32> {
+        pub(in crate::script::scene) fn draw(&mut self, scene: &mut Scene) -> Vec<u32> {
             scene.flush().unwrap();
             unsafe {
                 tvg::tvg_canvas_update(self.0);

@@ -8,8 +8,8 @@ use crate::{ColorSpace, Player};
 
 const SIDE: u32 = 512;
 const DECODED: usize = 4 * (SIDE * SIDE) as usize;
-const LOTTIE: &[u8] = include_bytes!("../../assets/animations/lottie/walk.json");
-const FONT: &[u8] = include_bytes!("../../deps/thorvg/test/res/PublicSans-Regular.ttf");
+const LOTTIE: &[u8] = include_bytes!("../../../assets/animations/lottie/walk.json");
+const FONT: &[u8] = include_bytes!("../../../deps/thorvg/test/res/PublicSans-Regular.ttf");
 
 type Asked = Rc<RefCell<Vec<String>>>;
 

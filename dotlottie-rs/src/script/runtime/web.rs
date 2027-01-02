@@ -10,7 +10,7 @@ use js_sys::{
 };
 use wasm_bindgen::prelude::*;
 
-use crate::scene::Refused;
+use crate::script::scene::Refused;
 use crate::script::{
     host::{Answer, Host, Memory, Taken, OUTSIDE},
     link::{stacks, Script, FLUSH, FUEL, MEMORY, PLACE, REFUEL},

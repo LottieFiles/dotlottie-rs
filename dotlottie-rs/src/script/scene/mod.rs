@@ -7,8 +7,6 @@ mod compose;
 mod copy;
 mod gradient;
 mod held;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod held_tests;
 mod image;
 mod lent;
 mod picture;
@@ -18,6 +16,8 @@ mod shape;
 mod sides;
 mod slots;
 mod sprite;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
 mod text;
 
 pub(crate) use gradient::Along;

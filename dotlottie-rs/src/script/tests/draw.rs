@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-use super::contract::{Function, How, Num, Param, FUNCTIONS};
-use super::{Script, ScriptError};
 use crate::assets::Assets;
 use crate::renderer::tvg::*;
+use crate::script::contract::{Function, How, Num, Param, FUNCTIONS};
+use crate::script::{Script, ScriptError};
 use crate::{ColorSpace, Fit, Layout, Player};
 
 pub(super) const SIDE: u32 = 100;
@@ -17,7 +17,7 @@ pub(super) fn player() -> Player {
     player
         .set_layout(Layout::new(Fit::None, [0.0, 0.0]))
         .unwrap();
-    player.set_asset_resolver(super::kind_tests::asset);
+    player.set_asset_resolver(super::kind::asset);
     player
 }
 

@@ -62,7 +62,7 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{assets::Assets, scene::Kind, Player};
+    use crate::{assets::Assets, script::scene::Kind, Player};
 
     #[test]
     fn a_node_is_for_the_stage_or_for_surfaces() {

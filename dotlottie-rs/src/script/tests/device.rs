@@ -1,5 +1,5 @@
-use super::{mailbox, InputEvent, Script, ScriptError};
 use crate::assets::Assets;
+use crate::script::{mailbox, InputEvent, Script, ScriptError};
 use crate::{ColorSpace, Fit, Layout, Player};
 
 const IMPORTS: &str = r#"

@@ -6,7 +6,7 @@ use super::device::{image, Device, Image, SLOTS};
 use super::rules::{pixel_bytes, COLOR};
 use super::web::{Canvas, Look, Material, Shader};
 use crate::renderer::tvg;
-use crate::scene::Refused;
+use crate::script::scene::Refused;
 
 const BYTES_A_PIXEL: u64 = 10;
 const NORMAL: u32 = 1;

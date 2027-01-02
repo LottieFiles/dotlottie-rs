@@ -1,9 +1,10 @@
 use super::*;
 use crate::{
-    gpu::Source,
     renderer::{multiply_matrices, Overlay},
-    script::{self, Given, InputEvent, InputValue, Inputs, Kept, Log, Script, ScriptError},
-    sound::Output,
+    script::{
+        self, gpu::Source, sound::Output, Given, InputEvent, InputValue, Inputs, Kept, Log, Script,
+        ScriptError,
+    },
     ManifestInputValue, ManifestScript,
 };
 
@@ -19,7 +20,7 @@ pub(super) struct Scripting {
     volume: f32,
     gpu: Source,
     #[cfg(target_arch = "wasm32")]
-    audio: Option<crate::sound::ScriptAudio>,
+    audio: Option<crate::script::sound::ScriptAudio>,
 }
 
 impl Default for Scripting {
@@ -187,7 +188,7 @@ impl Player {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn set_script_audio(&mut self, page: Option<crate::sound::ScriptAudio>) {
+    pub fn set_script_audio(&mut self, page: Option<crate::script::sound::ScriptAudio>) {
         self.scripting.audio = page;
     }
 

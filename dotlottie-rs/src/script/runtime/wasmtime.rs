@@ -5,7 +5,7 @@ use wasmtime::{
     MemoryType, Module, SharedMemory, Store, TypedFunc, Val,
 };
 
-use crate::scene::Refused;
+use crate::script::scene::Refused;
 use crate::script::{
     host::{close, drain, open, tell, Host, OUTSIDE},
     link::{

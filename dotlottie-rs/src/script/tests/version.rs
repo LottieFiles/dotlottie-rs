@@ -3,10 +3,10 @@ use std::fmt::Write;
 
 use wit_parser::{Resolve, Type, TypeDef, TypeDefKind, TypeId, TypeOwner, WorldItem};
 
-use super::contract::{self, Named, CASES};
-use super::draw_tests::script as calls;
-use super::{Script, ScriptError};
+use super::draw::script as calls;
 use crate::assets::Assets;
+use crate::script::contract::{self, Named, CASES};
+use crate::script::{Script, ScriptError};
 use crate::{ColorSpace, Player};
 
 const AT: u32 = 1024;

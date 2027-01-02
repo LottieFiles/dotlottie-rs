@@ -3,7 +3,7 @@ use std::ffi::CString;
 use wasm_bindgen::prelude::*;
 
 use super::wasm_bindgen_api::DotLottiePlayerWasm;
-use crate::{sound::ScriptAudio, InputEvent, InputValue, ScriptError};
+use crate::{script::sound::ScriptAudio, InputEvent, InputValue, ScriptError};
 
 #[wasm_bindgen(typescript_custom_section)]
 const SCRIPT_INPUT: &str = "export type ScriptInput = number | boolean | string | Float32Array;";

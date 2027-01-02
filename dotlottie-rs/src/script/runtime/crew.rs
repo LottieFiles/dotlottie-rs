@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::{Program, ThreadEnv, WorkerVm};
-use crate::scene::Refused;
+use crate::script::scene::Refused;
 use crate::script::{
     contract::{Call, FAR},
     host::OUTSIDE,

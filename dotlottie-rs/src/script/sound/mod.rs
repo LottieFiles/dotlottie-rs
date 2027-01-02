@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicUsize;
 
 use crate::assets::Assets;
-use crate::scene::{Refused, Rows};
+use crate::script::scene::{Refused, Rows};
 
 mod file;
 #[cfg(target_arch = "wasm32")]

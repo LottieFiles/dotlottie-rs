@@ -1,3 +1,16 @@
+mod device;
+mod draw;
+mod file;
+mod inputs;
+mod job;
+mod kind;
+mod simd;
+mod slot;
+mod system;
+mod version;
+mod whole;
+mod worker;
+
 use super::contract::{Function, Hook, How, Num, FUNCTIONS};
 use super::{check, link, mailbox, Given, Script, ScriptError, LIMIT};
 use crate::assets::Assets;

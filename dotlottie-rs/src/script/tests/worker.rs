@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use super::tests::load_within;
-use super::{Script, ScriptError, LIMIT};
+use super::load_within;
+use crate::script::{Script, ScriptError, LIMIT};
 use crate::{ColorSpace, Player};
 
 const AT: u32 = 60_000;
@@ -157,7 +157,7 @@ fn a_message_can_be_long() {
 
 #[test]
 fn a_worker_that_fails_stops_the_script() {
-    use super::workers::APART;
+    use crate::script::workers::APART;
 
     let fails = |more: &str, message: &str| run(more, message, &post_once(4)).unwrap_err();
     let refused = ScriptError::Refused(APART);
@@ -186,7 +186,7 @@ fn a_worker_that_fails_stops_the_script() {
     }
     let room = ROOM.replace("131072", "3932159");
     let message = fails(&room, "");
-    assert_eq!(message, ScriptError::Refused(super::host::OUTSIDE));
+    assert_eq!(message, ScriptError::Refused(crate::script::host::OUTSIDE));
     let more = format!(
         "{ROOM} (func (export \"_initialize\") (if (global.get $is) (then (unreachable))))
         (global $is i32 (i32.const 0))"
@@ -272,7 +272,7 @@ fn there_are_only_so_many_workers() {
 
 #[test]
 fn only_so_many_messages_wait() {
-    use super::workers::{TOO_LONG, TOO_MANY, TOO_MANY_ANSWERS};
+    use crate::script::workers::{TOO_LONG, TOO_MANY, TOO_MANY_ANSWERS};
 
     let slow = "(loop $l (br_if $l (i32.lt_u (local.tee $a (i32.add (local.get $a) (i32.const 1)))
         (i32.const 30000000))))";
@@ -287,7 +287,7 @@ fn only_so_many_messages_wait() {
     assert_eq!(run(ROOM, slow, &many(1000, 4)), Ok(1));
     assert_eq!(run(ROOM, slow, &many(1100, 4)), refused(TOO_MANY));
     assert_eq!(run(ROOM, slow, &many(80, 1 << 20)), refused(TOO_MANY));
-    let long = super::workers::Held::default().add((16 << 20) + 1, TOO_MANY);
+    let long = crate::script::workers::Held::default().add((16 << 20) + 1, TOO_MANY);
     assert_eq!(long, Err(TOO_LONG));
 
     let chatty = "(loop $l (call $answer (i32.const 0) (i32.const 0)) (br $l))";
@@ -324,11 +324,11 @@ fn dropped_workers_do_not_add_threads() {
     for _ in 0..40 {
         script.update(0.0).unwrap();
         std::thread::sleep(Duration::from_millis(2));
-        assert!(super::runtime::workers::threads() < super::link::MAX_LANES);
+        assert!(crate::script::runtime::workers::threads() < crate::script::link::MAX_LANES);
     }
     drop(script);
     let start = Instant::now();
-    while super::runtime::workers::threads() > 0 {
+    while crate::script::runtime::workers::threads() > 0 {
         assert!(start.elapsed() < Duration::from_secs(60));
         std::thread::sleep(Duration::from_millis(5));
     }

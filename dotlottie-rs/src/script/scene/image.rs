@@ -120,7 +120,7 @@ pub(super) fn from_data_url(url: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    const PNG: &[u8] = include_bytes!("../../assets/images/red_and_blue.png");
+    const PNG: &[u8] = include_bytes!("../../../assets/images/red_and_blue.png");
 
     fn size_of(bytes: &[u8]) -> Option<[u32; 2]> {
         header_of(bytes).map(|header| header.size)

@@ -1,17 +1,17 @@
 use std::ffi::CStr;
 use std::ptr;
 
-use super::draw_tests::*;
-use super::{Script, ScriptError};
+use super::draw::*;
 use crate::assets::Assets;
 use crate::renderer::tvg::*;
-use crate::scene::Scene;
+use crate::script::scene::Scene;
+use crate::script::{Script, ScriptError};
 use crate::{Layout, Rgba};
 
-const PNG: &[u8] = include_bytes!("../../assets/images/red.png");
-const FONT: &[u8] = include_bytes!("../../deps/thorvg/test/res/PublicSans-Regular.ttf");
-const SQUARES: &[u8] = include_bytes!("../../assets/images/red_and_blue.png");
-const LOTTIE: &[u8] = include_bytes!("../../assets/animations/lottie/walk.json");
+const PNG: &[u8] = include_bytes!("../../../assets/images/red.png");
+const FONT: &[u8] = include_bytes!("../../../deps/thorvg/test/res/PublicSans-Regular.ttf");
+const SQUARES: &[u8] = include_bytes!("../../../assets/images/red_and_blue.png");
+const LOTTIE: &[u8] = include_bytes!("../../../assets/animations/lottie/walk.json");
 
 pub(super) fn asset(name: &str) -> Option<Vec<u8>> {
     let name = name.trim_start_matches(['.', '/']);
@@ -23,7 +23,7 @@ pub(super) fn asset(name: &str) -> Option<Vec<u8>> {
         "empty" => b"",
         "broken" => b"\x89PNG and no more",
         "words" => b"neither of the two",
-        _ => return super::slot_tests::asset(name),
+        _ => return super::slot::asset(name),
     };
     Some(bytes.to_vec())
 }
@@ -929,11 +929,12 @@ fn what_is_long_is_drawn_too() {
 
 #[test]
 fn a_script_loads_what_is_in_the_container() {
-    let images: &[u8] = include_bytes!("../../assets/animations/dotlottie/v2/set_random.lottie");
-    let fonts: &[u8] = include_bytes!("../../assets/animations/dotlottie/v2/elapsed_time.lottie");
+    let images: &[u8] = include_bytes!("../../../assets/animations/dotlottie/v2/set_random.lottie");
+    let fonts: &[u8] =
+        include_bytes!("../../../assets/animations/dotlottie/v2/elapsed_time.lottie");
     let several: &[u8] =
-        include_bytes!("../../assets/animations/dotlottie/v2/multi_anim_theme.lottie");
-    let old: &[u8] = include_bytes!("../../assets/animations/dotlottie/v1/star_rating.lottie");
+        include_bytes!("../../../assets/animations/dotlottie/v2/multi_anim_theme.lottie");
+    let old: &[u8] = include_bytes!("../../../assets/animations/dotlottie/v1/star_rating.lottie");
     let star = "animation.load t '251e9c3e-3cd5-4c75-b935-199dafd8ac4f' 512";
     let text = "t = node.new 2\n text.set-text t 'Hey'\n text.set-font t";
     for (what, container, call) in [
@@ -1044,7 +1045,7 @@ fn what_is_no_shape_is_found_by_its_box() {
     scene.set_visible(animation, false).unwrap();
     assert_eq!(scene.pick([15.0, 20.0]), Ok(Some(picture)));
     let group = made(&mut scene, |scene, id| {
-        scene.create(id, crate::scene::Kind::Group)
+        scene.create(id, crate::script::scene::Kind::Group)
     });
     scene.add(group, picture).unwrap();
     assert_eq!(scene.contains(group, [11.0, 49.0]), Ok(true));
@@ -1203,7 +1204,8 @@ fn a_text_is_measured_up_to_what_goes_after_it() {
 
 #[test]
 fn a_script_draws_an_animation_as_the_player_does() {
-    let container: &[u8] = include_bytes!("../../assets/animations/dotlottie/v2/set_random.lottie");
+    let container: &[u8] =
+        include_bytes!("../../../assets/animations/dotlottie/v2/set_random.lottie");
     let mut player = player();
     player.clear_asset_resolver();
     player.set_layout(Layout::default()).unwrap();

@@ -3,9 +3,9 @@ use std::rc::Rc;
 use super::file::{Format, Info};
 use super::*;
 
-const TONE: &[u8] = include_bytes!("../../assets/audio/tone.wav");
-const TONE_MP3: &[u8] = include_bytes!("../../assets/audio/tone.mp3");
-const TWO_TONES: &[u8] = include_bytes!("../../assets/audio/two_tones.mp3");
+const TONE: &[u8] = include_bytes!("../../../assets/audio/tone.wav");
+const TONE_MP3: &[u8] = include_bytes!("../../../assets/audio/tone.mp3");
+const TWO_TONES: &[u8] = include_bytes!("../../../assets/audio/two_tones.mp3");
 
 fn sounds() -> Sounds {
     let user = |name: &str| match name {

@@ -14,7 +14,7 @@ use wasm_bindgen::prelude::*;
 use super::{
     close, cores, export, lanes, memory, object, said, threads_url, uncompiled, Bytes, Thread,
 };
-use crate::scene::Refused;
+use crate::script::scene::Refused;
 use crate::script::{
     contract::{Call, FAR},
     host::OUTSIDE,

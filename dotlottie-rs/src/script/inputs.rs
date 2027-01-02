@@ -3,7 +3,7 @@ use std::ffi::CStr;
 use rustc_hash::FxHashMap;
 
 use super::mailbox::{MAX_INPUTS, TABLE};
-use crate::scene::{finite, Refused};
+use crate::script::scene::{finite, Refused};
 
 const MAX_HELD: usize = 1 << 24;
 const SPARE: usize = 1 << 10;
